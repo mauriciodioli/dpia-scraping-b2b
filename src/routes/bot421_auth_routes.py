@@ -129,7 +129,7 @@ def delegate(action):
             or not isinstance(body['session_ref'], str) or not re.fullmatch(r'[a-f0-9]{64}', body['session_ref'])
             or (action in ('start', 'verify', 'billing_credit', 'generate') and not canonical_uuid(body['idempotency_key']))
             or (action == 'start' and type(body['resend']) is not bool)
-            or (action == 'verify' and (not isinstance(body['code'], str) or not re.fullmatch(r'[0-9]{8}', body['code'])))):
+            or (action == 'verify' and (not isinstance(body['code'], str) or not re.fullmatch(r'[0-9]{6}', body['code'])))):
         return jsonify(error='invalid_request'), 400
     if body['jwt_exp'] <= now:
         return jsonify(error='session_expired'), 401
