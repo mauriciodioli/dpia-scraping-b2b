@@ -78,7 +78,7 @@ def send_mail(host,sender,email,code):
 
 
 def new_code():
-    return str(secrets.randbelow(100000000)).zfill(8)
+    return str(secrets.randbelow(1000000)).zfill(6)
 
 
 def allow_attempt(redis, secret, name, limit):
@@ -129,7 +129,7 @@ def verify():
     body=request.get_json(silent=True)
     code=body.get('code') if isinstance(body,dict) else None
     challenge=session.get('email_login_challenge')
-    if not isinstance(code,str) or not re.fullmatch(r'[0-9]{8}',code) or not isinstance(challenge,str):
+    if not isinstance(code,str) or not re.fullmatch(r'[0-9]{6}',code) or not isinstance(challenge,str):
         return jsonify(error='Código inválido o vencido.'),401
     try:
         redis,secret,_,_=setup();key='dpia:email-login:code:'+digest(secret,challenge)
