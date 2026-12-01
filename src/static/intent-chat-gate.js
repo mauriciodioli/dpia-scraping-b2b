@@ -84,8 +84,52 @@
   const action=(label,fn)=>{const b=node('button',label);b.type='button';b.className='primary';b.addEventListener('click',fn);return b;};
   function close(){clearTimeout(timer);dialog.close();dialog.remove();button.focus();}
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+  async function pauseRequest(command){
+   const options={credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)};
+   if(command)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-DPIA-Action':'pause-agent'},body:JSON.stringify(command)});
+   const response=await fetch('/api/agente/pausa',options);
+   const data=await response.json();
+   if(!response.ok||data.success!==true)throw Error(data.error||'No se pudo activar el agente.');
+   return data.agent;
+  }
+  async function pausedPanel(){
+   dialog.replaceChildren();node('h2','Preparando tu negocio');
+   const message=node('p','Consultando estado…');
+   action('Cerrar',close);
+   const current=()=>dialog.isConnected&&account===identity();
+   try{
+    const agent=await pauseRequest();
+    if(!current())return;
+    if(agent?.state==='admin_paused'){message.textContent='Agente bloqueado por el administrador.';return;}
+    if(agent?.state==='active'){message.textContent='Agente activo.';action('Continuar',()=>load(true));return;}
+    if(agent?.state!=='paused'||!Number.isSafeInteger(agent.engine_revision)){message.textContent='No se pudo activar el agente.';return;}
+    message.textContent='Para continuar, activá el agente.';
+    const label=node('label','');label.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0';
+    node('span','Activar agente',label);
+    const toggle=node('input','',label);toggle.type='checkbox';toggle.setAttribute('role','switch');toggle.setAttribute('aria-label','Activar agente');
+    toggle.style.cssText='appearance:none;width:46px;height:26px;border-radius:20px;background:#777;cursor:pointer;flex:none;position:relative';
+    const knob=node('span','',label);knob.style.cssText='pointer-events:none;width:20px;height:20px;border-radius:50%;background:white;position:absolute;right:49px';
+    label.style.position='relative';knob.style.right='23px';
+    toggle.addEventListener('change',async()=>{
+     if(!toggle.checked||!current())return;
+     toggle.disabled=true;toggle.style.background='#7950e8';knob.style.right='3px';message.textContent='Activando…';
+     try{
+      const latest=await pauseRequest();
+      if(!current())return;
+      if(latest?.state==='admin_paused'){await pausedPanel();return;}
+      if(latest?.state==='paused'){
+       const resumed=await pauseRequest({paused:false,expected_revision:latest.engine_revision,operation_id:crypto.randomUUID()});
+       if(!current())return;
+       if(resumed?.state!=='active')throw Error('No se confirmó la activación.');
+      }else if(latest?.state!=='active')throw Error('No se confirmó la activación.');
+      if(current()){dialog.replaceChildren();node('h2','Preparando tu negocio');node('p','Iniciando…');await load(true);}
+     }catch(error){if(current()){toggle.checked=false;toggle.disabled=false;toggle.style.background='#777';knob.style.right='23px';message.textContent=error.message;}}
+    });
+   }catch(error){if(current()){message.textContent=error.message;action('Reintentar',pausedPanel);}}
+  }
   function progress(plan,error){
    dialog.replaceChildren();node('h2','Preparando tu negocio');
+   if(error==='agent_paused'&&start){pausedPanel();return;}
    if(error)node('p',businessErrors[error]||error);
    const bar=node('progress','');bar.max=businessStepCount;bar.value=0;
    const state=plan?.job?.state;
