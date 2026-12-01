@@ -79,7 +79,7 @@
   if(document.getElementById('businessPrototype'))return;
   const dialog=document.createElement('dialog');dialog.id='businessPrototype';dialog.className='business-prototype';
   const original=objective, account=identity();
-  let timer, scheduleId;
+  let timer, scheduleId, lastPlan=null, retryDelay=6000;
   const node=(tag,value,parent=dialog)=>{const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;};
   const action=(label,fn)=>{const b=node('button',label);b.type='button';b.className='primary';b.addEventListener('click',fn);return b;};
   function close(){clearTimeout(timer);dialog.close();dialog.remove();button.focus();}
@@ -127,10 +127,11 @@
     });
    }catch(error){if(current()){message.textContent=error.message;action('Reintentar',pausedPanel);}}
   }
-  function progress(plan,error){
+  function progress(plan,error,reconnecting=false){
    dialog.replaceChildren();node('h2','Preparando tu negocio');
    if(error==='agent_paused'&&start){pausedPanel();return;}
-   if(error)node('p',businessErrors[error]||error);
+   if(reconnecting)node('p','Conexión temporalmente interrumpida. Reconectando automáticamente…');
+   else if(error)node('p',businessErrors[error]||error);
    const bar=node('progress','');bar.max=businessStepCount;bar.value=0;
    const state=plan?.job?.state;
    const failed=plan?.job?.error||plan?.error||(['FAILED','CANCELLED'].includes(state)?state:null);
@@ -183,7 +184,7 @@
      new Date(plan.schedule.next_run_at).toLocaleString('es-AR'):'Sin próxima corrida'));
    if(!plan&&!error)node('p','Todavía no hay un negocio en preparación.');
    const bot=node('a','Abrir Bot421 para gestionar el micrositio y su catálogo');bot.href='https://dpia.site/';
-   if(error&&start)action('Reintentar',()=>load(true));
+   if(error&&!reconnecting)action('Reintentar',()=>load(start&&!scheduleId));
    action('Ver mis tareas',()=>{close();show('agentPage');});
    action('Cerrar',close);
   }
@@ -195,15 +196,27 @@
     const query=!create&&scheduleId?'?schedule_id='+encodeURIComponent(scheduleId):'';
     const response=await fetch('/api/consultas/negocio/progreso'+query,options);
     const data=await response.json();
-    if(!response.ok)throw Error(data.error||'business_integration_unavailable');
+    if(!response.ok){const failure=Error(data.error||'business_integration_unavailable');failure.httpStatus=response.status;throw failure;}
     if(!dialog.isConnected||account!==identity())return;
     scheduleId=data.business?.schedule?.id||scheduleId;
-    progress(data.business);
+    lastPlan=data.business;retryDelay=6000;
+    progress(lastPlan);
     if(data.business&&!data.business.error&&!data.business.job?.result_id&&
       !['DELIVERED','FAILED','CANCELLED','CORRECTION_REQUIRED'].includes(data.business.job?.state)){
      timer=setTimeout(()=>{if(dialog.isConnected&&account===identity())load();},6000);
     }
-   }catch(error){if(dialog.isConnected&&account===identity())progress(null,error.message);}
+   }catch(error){
+    if(!dialog.isConnected||account!==identity())return;
+    const transient=error.name==='TimeoutError'||error.name==='AbortError'||error instanceof TypeError||error.httpStatus>=500||error.httpStatus===429;
+    if(!create&&transient){
+     progress(lastPlan,null,true);
+     timer=setTimeout(()=>{if(dialog.isConnected&&account===identity())load(false);},retryDelay);
+     retryDelay=Math.min(retryDelay*2,30000);
+    }else if(create&&transient){
+     progress(lastPlan,'No se confirmó el inicio. Consultá el estado antes de volver a crear el negocio.',true);
+     action('Consultar estado',()=>load(false));
+    }else progress(lastPlan,error.message);
+   }
   }
   document.body.append(dialog);dialog.showModal();
   if(start){
