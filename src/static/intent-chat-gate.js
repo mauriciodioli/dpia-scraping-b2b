@@ -25,20 +25,22 @@
   const content=document.createElement('div');content.className='intent-preview-content';
   const add=(label,value)=>{if(!value)return;const row=document.createElement('div');row.className='intent-preview-row';const name=document.createElement('strong');name.textContent=label;const detail=document.createElement('div');detail.className='intent-preview-value';detail.textContent=value;row.append(name,detail);content.append(row);};
   if(phase==='READY_TO_CONFIRM'||phase==='CONFIRMED'){
-   state.textContent=phase==='CONFIRMED'?'CONFIRMED · Confirmada':'READY_TO_CONFIRM · Lista para confirmar';
+   state.textContent=phase==='CONFIRMED'?'Confirmada':'Lista para confirmar';
    add('Título',taskTitle);add('Objetivo',objective);add('Tipo de investigación',fields.search_type);
    add('Mercado de búsqueda',fields.search_market);add('Categoría o producto',fields.product_category);
    add('Presupuesto',fields.budget);add('Resultado esperado',fields.expected_result);
    const note=document.createElement('p');note.className='intent-preview-pending';note.textContent=phase==='CONFIRMED'?'Objetivo confirmado. Podés continuar.':'¿La tarea está lista? Respondé «sí» o indicá qué querés agregar.';content.append(note);
   }else{
-   state.textContent='NEEDS_CLARIFICATION · En preparación';
+   state.textContent='En preparación';
    const pending=document.createElement('p');pending.className='intent-preview-pending';pending.textContent='Objetivo por definir. La vista previa se completará con tus respuestas.';content.append(pending);
   }
-  preview.replaceChildren(heading,state,content);
+  const wasOpen=preview.querySelector('details')?.open===true;
+  const disclosure=document.createElement('details');disclosure.className='intent-preview-disclosure';disclosure.open=wasOpen;
+  const summary=document.createElement('summary');summary.append(heading,state);disclosure.append(summary,content);preview.replaceChildren(disclosure);
   if(!messages.childElementCount && phase==='DRAFT')bubble('assistant',firstQuestion());
   button.title=phase==='CONFIRMED'?'Continuar con la tarea':'Enviar mensaje al chat';button.setAttribute('aria-label',button.title);button.disabled=busy;
  }
- function reset(){loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
+ function reset(){preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
  async function request(text,confirmed){const proposed=confirmed?history:[...history,text];const first=savedPrompt;const response=await fetch('/api/consultas/resolver-intencion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({situation:queryJourney,action:action(),message:first,answers:proposed,messages:confirmed?conversation:[...conversation,{role:'user',content:text}],confirmed,proposed_objective:confirmed?objective:null}),signal:AbortSignal.timeout(12000)});const data=await response.json();if(!response.ok)throw Error(data.error||'No se pudo interpretar el pedido');return data;}
  async function submit(){
   if(busy)return;
