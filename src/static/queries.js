@@ -96,6 +96,7 @@ function suggestedTaskName(context){
  return subject+suffix;
 }
 async function completeGenericProductContext(){
+ if(window.DPIAIntentGateState?.()==='CONFIRMED'&&window.DPIAConfirmedObjective?.trim())return true;
  const input=document.querySelector('#promptText');
  if(isEmploymentQuery()||document.querySelector('#queryCategory').value||
    !/^(Sugerí productos útiles|Buscá novedades y productos relevantes) para /i.test(input.value))return true;
