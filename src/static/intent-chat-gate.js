@@ -44,9 +44,9 @@
 
  // UI-only prototype. No provider, persistence or billing calls.
  const isBusiness=()=>queryJourney==='start'&&/\b(?:abrir|crear|montar|iniciar|preparar)\b[\s\S]*\b(?:negocio|tienda|ferreter[ií]a|comercio|micrositio|empresa|local)\b/i.test(history.join(' '));
- const businessStages=[
- ['Interpretar el objetivo comercial','Investigar el mercado','Buscar proveedores y productos','Seleccionar productos y categorías','Crear micrositio en DPIA','Cargar catálogo con imágenes y precios','Generar descripción y video promocional','Habilitar carrito de compras','Programar búsquedas periódicas'],
- ['Relacionar proveedores con productos','Analizar costos y stock','Actualizar precios según márgenes','Generar presupuestos mayoristas']];
+ const businessStages=[["Interpretar el objetivo comercial","Investigar mercado y competencia","Identificar proveedores, productos e insumos","Seleccionar productos y categorías","Crear identidad comercial","Crear micrositio en DPIA","Generar catálogo, imágenes y descripciones","Habilitar carrito de compras"],["Relacionar productos, insumos y proveedores","Calcular inversión inicial y capital de trabajo","Analizar costos unitarios y stock","Establecer precios, márgenes y punto de equilibrio","Preparar presupuestos comerciales y ganancias estimadas","Configurar entregas y medios de pago"],["Crear imágenes para redes sociales","Generar video promocional con HeyGen","Preparar campaña publicitaria","Programar calendario de marketing"],["Programar actualización de proveedores","Monitorear costos, precios y disponibilidad","Detectar oportunidades comerciales","Programar informes de ventas y rentabilidad"]];
+ const businessStageNames=["Creación del negocio","Inteligencia comercial","Marketing y lanzamiento","Automatización"];
+ const businessStepCount=businessStages.reduce((sum,items)=>sum+items.length,0);
  function openBusinessPrototype(){
   if(document.getElementById('businessPrototype'))return;
   const dialog=document.createElement('dialog');dialog.id='businessPrototype';dialog.className='business-prototype';
@@ -57,13 +57,13 @@
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   function progress(){
    dialog.replaceChildren();node('h2','Preparando tu negocio');node('p','Simulación · Sin consumo de puntos');
-   const bar=node('progress','');bar.max=13;bar.value=step;node('p',Math.round(step/13*100)+'%');
+   const bar=node('progress','');bar.max=businessStepCount;bar.value=step;node('p',Math.round(step/businessStepCount*100)+'%');
    let index=0;
-   businessStages.forEach((items,p)=>{node('h3',p===0?'Etapa 1 — Creación del negocio':'Etapa 2 — Inteligencia comercial');items.forEach(item=>{const row=node('div','');row.className='business-step';const state=index<step?'Simulado':index===step?'Procesando':'Pendiente';node('span',(index<step?'✓ ':index===step?'◌ ':'○ ')+item,row);const status=node('small',state,row);status.dataset.state=state;index++;});});
-   if(step<13)timer=setTimeout(()=>{step++;progress();},850);else timer=setTimeout(result,650);
+   businessStages.forEach((items,p)=>{node('h3','Etapa '+(p+1)+' — '+businessStageNames[p]);items.forEach(item=>{const row=node('div','');row.className='business-step';const state=index<step?'Simulado':index===step?'Procesando':'Pendiente';node('span',(index<step?'✓ ':index===step?'◌ ':'○ ')+item,row);const status=node('small',state,row);status.dataset.state=state;index++;});});
+   if(step<businessStepCount)timer=setTimeout(()=>{step++;progress();},850);else timer=setTimeout(result,650);
   }
-  function result(){dialog.replaceChildren();node('h2','Tu negocio está preparado');node('p','Resultado simulado — no se creó ningún negocio real.');['Micrositio creado','Catálogo organizado','Proveedores identificados','Precios iniciales preparados','Video promocional generado','Carrito habilitado','Presupuestos comerciales preparados','Actualizaciones automáticas programadas'].forEach(t=>node('p','✓ '+t));const b=action('Ir a mi negocio · próximamente',()=>{});b.disabled=true;node('p','La conexión con DPIA se incorporará posteriormente.');action('Volver al chat',close);}
-  node('h2','Vamos a preparar tu negocio');node('p',original);node('p','Prototipo: las dos etapas se simularán automáticamente, sin ejecutar tareas ni consumir puntos.');action('Aceptar',progress);document.body.append(dialog);dialog.showModal();
+  function result(){dialog.replaceChildren();node('h2','Tu negocio está preparado');node('p','Resultado simulado — no se creó ningún negocio real.');["Micrositio y catálogo preparados","Identidad comercial e imágenes generadas","Proveedores e insumos identificados","Costos, stock y precios analizados","Márgenes y rentabilidad estimados","Presupuestos comerciales preparados","Carrito y logística configurados","Imágenes para redes sociales preparadas","Video promocional generado","Campaña de marketing creada y programada","Actualizaciones e informes automáticos programados"].forEach(t=>node('p','✓ '+t));const b=action('Ir a mi negocio · próximamente',()=>{});b.disabled=true;node('p','La conexión con DPIA se incorporará posteriormente.');action('Volver al chat',close);}
+  node('h2','Vamos a preparar tu negocio');node('p',original);node('p','Prototipo: las cuatro etapas se simularán automáticamente, sin ejecutar tareas ni consumir puntos.');action('Aceptar',progress);document.body.append(dialog);dialog.showModal();
  }
 
  function reset(){preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
