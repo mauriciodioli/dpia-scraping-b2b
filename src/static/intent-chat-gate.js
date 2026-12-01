@@ -37,10 +37,35 @@
   const wasOpen=preview.querySelector('details')?.open===true;
   const disclosure=document.createElement('details');disclosure.className='intent-preview-disclosure';disclosure.open=wasOpen;
   const summary=document.createElement('summary');summary.append(heading,state);disclosure.append(summary,content);preview.replaceChildren(disclosure);
-  if(phase==='READY_TO_CONFIRM'||phase==='CONFIRMED'){const next=document.createElement('button');next.type='button';next.className='primary';next.style.margin='8px';next.textContent=phase==='CONFIRMED'?'Continuar':'Confirmar y continuar';next.disabled=busy;next.addEventListener('click',()=>{if(busy)return;if(phase==='CONFIRMED'){window.DPIAOpenConfirmedSubmit?.();return;}if(chatInput.value.trim()){chatInput.focus();return;}chatInput.value='sí';submit();});preview.append(next);}
+
   if(!messages.childElementCount && phase==='DRAFT')bubble('assistant',firstQuestion());
-  button.title=phase==='CONFIRMED'?'Continuar con la tarea':'Enviar mensaje al chat';button.setAttribute('aria-label',button.title);button.disabled=busy;
+  button.title=phase==='CONFIRMED'?'Continuar con la tarea':'Enviar mensaje al chat';button.setAttribute('aria-label',button.title);button.disabled=busy;button.classList.toggle('business-confirmed',phase==='CONFIRMED');
  }
+
+ // UI-only prototype. No provider, persistence or billing calls.
+ const isBusiness=()=>queryJourney==='start'&&/\b(?:abrir|crear|montar|iniciar|preparar)\b[\s\S]*\b(?:negocio|tienda|ferreter[ií]a|comercio|micrositio|empresa|local)\b/i.test(history.join(' '));
+ const businessStages=[
+ ['Interpretar el objetivo comercial','Investigar el mercado','Buscar proveedores y productos','Seleccionar productos y categorías','Crear micrositio en DPIA','Cargar catálogo con imágenes y precios','Generar descripción y video promocional','Habilitar carrito de compras','Programar búsquedas periódicas'],
+ ['Relacionar proveedores con productos','Analizar costos y stock','Actualizar precios según márgenes','Generar presupuestos mayoristas']];
+ function openBusinessPrototype(){
+  if(document.getElementById('businessPrototype'))return;
+  const dialog=document.createElement('dialog');dialog.id='businessPrototype';dialog.className='business-prototype';
+  const original=history.join('\n')||objective;let timer=null,step=0;
+  const node=(tag,value,parent=dialog)=>{const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;};
+  const action=(label,fn)=>{const b=node('button',label);b.type='button';b.className='primary';b.addEventListener('click',fn);return b;};
+  function close(){clearTimeout(timer);dialog.close();dialog.remove();button.focus();}
+  dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+  function progress(){
+   dialog.replaceChildren();node('h2','Preparando tu negocio');node('p','Simulación · Sin consumo de puntos');
+   const bar=node('progress','');bar.max=13;bar.value=step;node('p',Math.round(step/13*100)+'%');
+   let index=0;
+   businessStages.forEach((items,p)=>{node('h3',p===0?'Etapa 1 — Creación del negocio':'Etapa 2 — Inteligencia comercial');items.forEach(item=>{const row=node('div','');row.className='business-step';const state=index<step?'Simulado':index===step?'Procesando':'Pendiente';node('span',(index<step?'✓ ':index===step?'◌ ':'○ ')+item,row);const status=node('small',state,row);status.dataset.state=state;index++;});});
+   if(step<13)timer=setTimeout(()=>{step++;progress();},850);else timer=setTimeout(result,650);
+  }
+  function result(){dialog.replaceChildren();node('h2','Tu negocio está preparado');node('p','Resultado simulado — no se creó ningún negocio real.');['Micrositio creado','Catálogo organizado','Proveedores identificados','Precios iniciales preparados','Video promocional generado','Carrito habilitado','Presupuestos comerciales preparados','Actualizaciones automáticas programadas'].forEach(t=>node('p','✓ '+t));const b=action('Ir a mi negocio · próximamente',()=>{});b.disabled=true;node('p','La conexión con DPIA se incorporará posteriormente.');action('Volver al chat',close);}
+  node('h2','Vamos a preparar tu negocio');node('p',original);node('p','Prototipo: las dos etapas se simularán automáticamente, sin ejecutar tareas ni consumir puntos.');action('Aceptar',progress);document.body.append(dialog);dialog.showModal();
+ }
+
  function reset(){preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
  async function request(text,confirmed){const proposed=confirmed?history:[...history,text];const first=savedPrompt;const response=await fetch('/api/consultas/resolver-intencion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({situation:queryJourney,action:action(),message:first,answers:proposed,messages:confirmed?conversation:[...conversation,{role:'user',content:text}],confirmed,proposed_objective:confirmed?objective:null}),signal:AbortSignal.timeout(12000)});const data=await response.json();if(!response.ok)throw Error(data.error||'No se pudo interpretar el pedido');return data;}
  async function submit(){
@@ -58,14 +83,14 @@
    }else{
     const confirming=previous==='READY_TO_CONFIRM'&&/^(s[ií]|confirmo|confirmar|empez[aá]|adelante|ok|dale|est[aá] lista|la tarea est[aá] lista|lista)$/i.test(text);
     const data=await request(text,confirming);
-    if(confirming){if(data.state!=='CONFIRMED')throw Error('El objetivo todavía no está confirmado');phase='CONFIRMED';objective=data.objective||objective;taskFields=data.task_preview||taskFields;window.DPIAConfirmedObjective=objective;bubble('assistant','Objetivo confirmado. Elegí cómo querés continuar.');window.DPIAOpenConfirmedSubmit?.();}
+    if(confirming){if(data.state!=='CONFIRMED')throw Error('El objetivo todavía no está confirmado');phase='CONFIRMED';objective=data.objective||objective;taskFields=data.task_preview||taskFields;window.DPIAConfirmedObjective=objective;bubble('assistant','Objetivo confirmado. Pulsá el botón del chat para continuar.');}
     else{history.push(text);initial=history[0];conversation.push({role:'user',content:text});phase=data.state;objective=data.objective||objective;taskFields=data.task_preview||taskFields;lastReply=data.question||'';const reply=phase==='NEEDS_CLARIFICATION'?(data.question||'¿Podés contarme un poco más?'):(data.confirmation||`${objective} ¿La tarea está lista o querés agregar algo más?`);bubble('assistant',reply);conversation.push({role:'assistant',content:reply});}
    }
    pendingMessage=null;pendingNode=null;
   }catch(error){retryError(error);}
   finally{loading(false);busy=false;render();}
  }
- button.addEventListener('click',event=>{if(!relevant())return;if(fingerprint!==identity())reset();if(phase==='CONFIRMED'&&!chatInput.value.trim()&&!pendingMessage){event.preventDefault();event.stopImmediatePropagation();window.DPIAOpenConfirmedSubmit?.();return;}
+ button.addEventListener('click',event=>{if(!relevant())return;if(fingerprint!==identity())reset();if(phase==='CONFIRMED'&&!chatInput.value.trim()&&!pendingMessage){event.preventDefault();event.stopImmediatePropagation();if(isBusiness())openBusinessPrototype();else window.DPIAOpenConfirmedSubmit?.();return;}
   event.preventDefault();event.stopImmediatePropagation();if(phase==='CONFIRMED'&&chatInput.value.trim()){phase='NEEDS_CLARIFICATION';window.DPIAConfirmedObjective=null;}submit();},true);
  chatInput.addEventListener('keydown',event=>{if(relevant()&&event.key==='Enter'&&!event.shiftKey){event.preventDefault();button.click();}});
  document.getElementById('consultAgent')?.addEventListener('click',event=>{if(relevant()&&phase!=='CONFIRMED'){event.preventDefault();event.stopImmediatePropagation();bubble('assistant','Primero confirmá el objetivo en el chat.');}},true);
