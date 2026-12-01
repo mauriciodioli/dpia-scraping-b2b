@@ -73,3 +73,14 @@ body[data-theme="light"] .intent-chat-messages .intent-bubble.intent-user {backg
 html[data-theme="light"] #queryConversation .intent-prompt-section,body[data-theme="light"] #queryConversation .intent-prompt-section,html[data-theme="light"] #queryConversation .intent-task-preview,body[data-theme="light"] #queryConversation .intent-task-preview{background:#f4f0fa;color:#302344;border-color:#b9a9d2}
 html[data-theme="light"] #queryConversation .intent-chat-input-label,body[data-theme="light"] #queryConversation .intent-chat-input-label{color:#211832}
 html[data-theme="light"] #queryConversation .intent-preview-state,body[data-theme="light"] #queryConversation .intent-preview-state{color:#59329b!important}
+
+#preparePrompt.business-confirmed{background:#793aed!important;color:white!important;opacity:1}
+.business-prototype{width:min(680px,calc(100% - 32px));max-height:85dvh;overflow:auto;box-sizing:border-box;background:#191229;color:#f5f0ff;border:1px solid #55436e;border-radius:20px;padding:24px}
+.business-prototype::backdrop{background:rgba(10,6,20,.78);backdrop-filter:blur(4px)}
+.business-prototype h3{border-top:1px solid #55436e;padding-top:16px;margin-top:20px}
+.business-prototype progress{width:100%;accent-color:#a855f7}
+.business-prototype .business-step{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0}
+.business-prototype small{flex-shrink:0;color:#c9bddc}
+.business-prototype small[data-state="Simulado"]{color:#4ade80}
+.business-prototype small[data-state="Procesando"]{color:#d8b4fe}
+.business-prototype button{width:100%;margin-top:12px}
