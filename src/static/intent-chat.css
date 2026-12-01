@@ -85,11 +85,11 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 .business-prototype small[data-state="Procesando"]{color:#d8b4fe}
 .business-prototype button{width:100%;margin-top:12px}
 
-/* Unified neutral chat canvas and composer, independent of the surrounding theme. */
-#queryConversation{--chat-surface:#e9e9ed;background:var(--chat-surface)!important;color:#252330!important;border-color:#b9b7c2!important}
-#queryConversation .query-chat-field,#queryConversation .intent-chat-messages,#queryConversation .query-chat-toolbar{background:var(--chat-surface)!important;color:#252330!important}
-#queryConversation #intentChatInput,#queryConversation #promptText:not([readonly]){background:var(--chat-surface)!important;color:#252330!important;border-color:#9693a2!important}
-html #queryConversation .intent-chat-input-label,body #queryConversation .intent-chat-input-label{color:#252330!important}
-#queryConversation .query-chat-toolbar .chat-icon-button,#queryConversation .query-budget-toggle{color:#40394f!important}
-#queryConversation .chat-context-pill{background:#dedee5!important;color:#252330!important}
-#queryConversation .chat-context-pill input,#queryConversation .chat-context-pill select{color:#252330!important}
+/* Neutral surfaces only: keep the surrounding panel and controls in their original theme. */
+#queryConversation #intentChatMessages:not([hidden]){
+ background:#e9e9ed;color:#252330;border-radius:12px;padding:12px;box-sizing:border-box;
+}
+#queryConversation #intentChatInput,#queryConversation #promptText:not([readonly]){
+ background:#e9e9ed!important;color:#252330!important;border-color:#9693a2!important;
+}
+#queryConversation #intentChatMessages .intent-loading{color:#40394f}
