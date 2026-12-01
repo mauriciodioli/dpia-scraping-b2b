@@ -47,23 +47,32 @@
  const businessStages=[["Interpretar el objetivo comercial","Investigar mercado, demanda y tendencias","Realizar benchmarking de competidores, precios y promociones","Analizar reputación y necesidades insatisfechas","Evaluar inversión, viabilidad y riesgos","Identificar requisitos legales y habilitaciones"],["Identificar proveedores, productos e insumos","Seleccionar productos y categorías","Crear identidad y posicionamiento comercial","Crear micrositio en DPIA","Generar catálogo, imágenes y descripciones","Habilitar carrito de compras"],["Relacionar productos, insumos y proveedores","Calcular inversión inicial y capital de trabajo","Analizar costos unitarios, recetas y stock según el rubro","Establecer precios, márgenes y punto de equilibrio","Proyectar flujo de caja","Preparar presupuestos comerciales y ganancias estimadas","Configurar entregas y medios de pago"],["Optimizar SEO y posicionamiento local","Crear imágenes para redes sociales","Generar video promocional con HeyGen","Preparar campaña publicitaria","Programar calendario de marketing","Identificar potenciales clientes y oportunidades"],["Programar actualización de proveedores","Monitorear costos, precios y disponibilidad","Programar alertas de reposición y desperdicios según el rubro","Programar seguimiento de campañas y oportunidades"],["Programar benchmarking periódico","Preparar seguimiento de clientes y fidelización","Programar informes de ventas, flujo de caja y rentabilidad","Identificar oportunidades de expansión y optimización"]];
  const businessStageNames=["Investigación y viabilidad","Creación del negocio","Inteligencia comercial","Marketing y lanzamiento","Automatización operativa","Crecimiento y optimización"];
  const businessStepCount=businessStages.reduce((sum,items)=>sum+items.length,0);
+ // Map the existing UI to reusable processes; no fabricated execution events.
+ const businessProcesses=[
+  ['Agents · Planner','Agents · MCP + análisis','Agents · MCP + análisis','Agents · MCP + análisis','Agents · análisis (estimación)','Agents · MCP + análisis'],
+  ['Agents · MCP / Scraping','Agents · análisis','Agents · análisis (borrador)','Bot421 · Publicaciones','Bot421 · Catálogo / imágenes','Bot421 · Carrito'],
+  ['Relación proveedor / insumo pendiente','Agents · análisis (estimación)','Costos / recetas / stock pendientes','Agents · análisis (estimación)','Agents · análisis (proyección)','Cotización operativa pendiente','Bot421 · entregas / pagos (verificar)'],
+  ['Bot421 · SEO (verificar)','Generación de imágenes pendiente','Agents · VIDEO_GENERAR / HeyGen','Campaña operativa pendiente','Programación de marketing pendiente','Agents · MCP + análisis'],
+  ['Agents · Programaciones','Agents · Programaciones / búsqueda','Stock / reposición pendiente','Programación de campañas pendiente'],
+  ['Agents · Programaciones / MCP','Fidelización pendiente','Informes de ventas / rentabilidad pendientes','Agents · MCP + análisis']
+ ];
  function openBusinessPrototype(){
   if(document.getElementById('businessPrototype'))return;
   const dialog=document.createElement('dialog');dialog.id='businessPrototype';dialog.className='business-prototype';
-  const original=history.join('\n')||objective;let timer=null,step=0;
+  const original=history.join('\n')||objective;
   const node=(tag,value,parent=dialog)=>{const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;};
   const action=(label,fn)=>{const b=node('button',label);b.type='button';b.className='primary';b.addEventListener('click',fn);return b;};
-  function close(){clearTimeout(timer);dialog.close();dialog.remove();button.focus();}
+  function close(){dialog.close();dialog.remove();button.focus();}
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   function progress(){
-   dialog.replaceChildren();node('h2','Preparando tu negocio');node('p','Simulación · Sin consumo de puntos');
-   const bar=node('progress','');bar.max=businessStepCount;bar.value=step;node('p',Math.round(step/businessStepCount*100)+'%');
-   let index=0;
-   businessStages.forEach((items,p)=>{node('h3','Etapa '+(p+1)+' — '+businessStageNames[p]);items.forEach(item=>{const row=node('div','');row.className='business-step';const state=index<step?'Simulado':index===step?'Procesando':'Pendiente';node('span',(index<step?'✓ ':index===step?'◌ ':'○ ')+item,row);const status=node('small',state,row);status.dataset.state=state;index++;});});
-   if(step<businessStepCount)timer=setTimeout(()=>{step++;progress();},850);else timer=setTimeout(result,650);
+   dialog.replaceChildren();node('h2','Preparando tu negocio');node('p','Mapa de procesos · Sin ejecución ni consumo de puntos');
+   const bar=node('progress','');bar.max=businessStepCount;bar.value=0;node('p','0% · Sin tareas vinculadas a este negocio');
+   businessStages.forEach((items,p)=>{node('h3','Etapa '+(p+1)+' — '+businessStageNames[p]);items.forEach((item,i)=>{const row=node('div','');row.className='business-step';const detail=node('div','',row);node('span','○ '+item,detail);node('small',businessProcesses[p][i],detail);const status=node('small','Pendiente de conexión',row);status.dataset.state='Pendiente';});});
+   node('p','Los procesos existentes todavía no están vinculados a este pedido. No se marcarán como terminados sin resultados reales.');
+   action('Ver mis tareas',()=>{close();show('agentPage');});
+   action('Volver al chat',close);
   }
-  function result(){dialog.replaceChildren();node('h2','Tu negocio está preparado');node('p','Resultado simulado — no se creó ningún negocio real.');["Estudio de mercado, benchmarking y viabilidad preparados","Requisitos legales y riesgos identificados","Micrositio, identidad y catálogo preparados","Proveedores e insumos identificados","Costos, stock, precios y márgenes analizados","Flujo de caja y punto de equilibrio estimados","Presupuestos comerciales preparados","Carrito y logística configurados","SEO y materiales para redes sociales preparados","Video promocional generado","Campaña de marketing creada y programada","Plan de captación y fidelización preparado","Benchmarking, actualizaciones e informes periódicos programados","Oportunidades de crecimiento identificadas"].forEach(t=>node('p','✓ '+t));const b=action('Ir a mi negocio · próximamente',()=>{});b.disabled=true;node('p','La conexión con DPIA se incorporará posteriormente.');action('Volver al chat',close);}
-  node('h2','Vamos a preparar tu negocio');node('p',original);node('p','Prototipo: las seis etapas se simularán automáticamente, sin ejecutar tareas ni consumir puntos.');action('Aceptar',progress);document.body.append(dialog);dialog.showModal();
+  node('h2','Vamos a preparar tu negocio');node('p',original);node('p','Revisá los procesos reutilizables y las conexiones pendientes. Todavía no se crearán tareas automáticamente.');action('Aceptar',progress);document.body.append(dialog);dialog.showModal();
  }
 
  function reset(){preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
