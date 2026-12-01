@@ -37,6 +37,7 @@
   const wasOpen=preview.querySelector('details')?.open===true;
   const disclosure=document.createElement('details');disclosure.className='intent-preview-disclosure';disclosure.open=wasOpen;
   const summary=document.createElement('summary');summary.append(heading,state);disclosure.append(summary,content);preview.replaceChildren(disclosure);
+  if(phase==='READY_TO_CONFIRM'||phase==='CONFIRMED'){const next=document.createElement('button');next.type='button';next.className='primary';next.style.margin='8px';next.textContent=phase==='CONFIRMED'?'Continuar':'Confirmar y continuar';next.disabled=busy;next.addEventListener('click',()=>{if(busy)return;if(phase==='CONFIRMED'){window.DPIAOpenConfirmedSubmit?.();return;}if(chatInput.value.trim()){chatInput.focus();return;}chatInput.value='sí';submit();});preview.append(next);}
   if(!messages.childElementCount && phase==='DRAFT')bubble('assistant',firstQuestion());
   button.title=phase==='CONFIRMED'?'Continuar con la tarea':'Enviar mensaje al chat';button.setAttribute('aria-label',button.title);button.disabled=busy;
  }
@@ -69,6 +70,6 @@
  chatInput.addEventListener('keydown',event=>{if(relevant()&&event.key==='Enter'&&!event.shiftKey){event.preventDefault();button.click();}});
  document.getElementById('consultAgent')?.addEventListener('click',event=>{if(relevant()&&phase!=='CONFIRMED'){event.preventDefault();event.stopImmediatePropagation();bubble('assistant','Primero confirmá el objetivo en el chat.');}},true);
  // Only reset when the actual situation/action/account changes, never on ordinary clicks.
- document.addEventListener('click',()=>{if(fingerprint!==identity())reset();else render();},true);
+ document.addEventListener('click',event=>{if(fingerprint!==identity())reset();else if(!preview.contains(event.target))render();},true);
  window.DPIAIntentGateState=()=>relevant()?phase:'NOT_APPLICABLE';window.DPIAConfirmedObjective=null;render();
 })();
