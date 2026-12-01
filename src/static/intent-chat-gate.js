@@ -70,7 +70,7 @@
   23:'Borrador de campaña. Activación pendiente.',
   24:'Borrador del calendario. Programación pendiente.'
  };
- const labels={pending:'Pendiente',running:'En ejecución',done:'Completado',error:'Error',integration:'Pendiente de integración'};
+ const labels={pending:'Pendiente',running:'En ejecución',done:'Completado',error:'Error',integration:'Pendiente de integración',unconfirmed:'Sin confirmar',blocked:'Sin resultado'};
  const businessErrors={business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
   business_budget_insufficient:'El agente no tiene presupuesto suficiente para preparar el negocio.',
   agent_paused:'El agente está pausado.',session_required:'Iniciá sesión para ver el progreso.',
@@ -134,6 +134,12 @@
    const bar=node('progress','');bar.max=businessStepCount;bar.value=0;
    const state=plan?.job?.state;
    const failed=plan?.job?.error||plan?.error||(['FAILED','CANCELLED'].includes(state)?state:null);
+   const tasks=plan?.tasks||[];
+   const active=tasks.filter(t=>t.state==='RUNNING');
+   if(failed)node('p','Ejecución interrumpida: '+failed+'. No se conoce la operación exacta.');
+   else if(active.length)node('p','En ejecución: '+active.map(t=>t.tool).join(', '));
+   else if(plan?.schedule&&!plan.job)node('p','Esperando inicio de la programación.');
+   else if(plan?.job)node('p','Estado de ejecución: '+state);
    let count=0, index=0;
    businessStages.forEach((items,p)=>{
     node('h3','Etapa '+(p+1)+' — '+businessStageNames[p]);
@@ -146,9 +152,8 @@
      let status=integrations[index]?'integration':'pending';
      if(research.has(index)&&plan){
       if(evidence){status=[15,19,23,24].includes(index)?'integration':'done';if(status==='done')count++;}
-      else if(failed)status='error';
-      else if(['QUEUED','RUNNING'].includes(state))status='running';
-      else if(plan.job?.result_id)status='integration';
+      else if(failed)status='blocked';
+      else if(plan.job?.result_id)status='unconfirmed';
      }
      if(monitor){
       status=monitor.enabled?'done':'pending';if(status==='done')count++;
@@ -159,15 +164,15 @@
       node('p',drafts[index]||'Resultado de Agents',section);node('p',evidence.text,section);
       node('small','Tarea '+evidence.task_id+(evidence.result_id?' · Resultado '+evidence.result_id:''),section);
      }else node('small',integrations[index]||drafts[index]||'Agents · Investigación',detail);
-     if(status==='error')node('small',failed,detail);
+     if(status==='blocked')node('small','Sin resultado confirmado; consultar ejecución.',detail);
      const badge=node('small',labels[status],row);badge.dataset.state=labels[status];
     });
    });
-   bar.value=count;bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
+   bar.value=count;node('p',count+' de '+businessStepCount+' operaciones completadas');bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
    if(plan?.job){
-    const summary=node('details','');node('summary','Ejecución, tareas y consumo',summary);
+    const summary=node('details','');summary.open=!!failed;node('summary','Ejecución, tareas y consumo',summary);
     node('p','Ejecución '+plan.job.id+' · '+state+(plan.job.engine?' · '+plan.job.engine:''),summary);
-    for(const task of plan.tasks||[])node('p',task.tool+' · '+task.state+' · '+task.id,summary);
+    for(const task of tasks)node('p',task.tool+' · '+task.state+' · '+task.id+(task.error?' · '+task.error:''),summary);
     for(const usage of plan.consumption||[]){
      node('p',usage.provider_id+' · '+(usage.calls??'—')+' llamadas · '+(usage.input_tokens??'—')+'/'+
       (usage.output_tokens??'—')+' tokens · '+(usage.verified?'Verificado':'Estimado')+
