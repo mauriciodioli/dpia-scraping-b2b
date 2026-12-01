@@ -1,6 +1,6 @@
 """Deterministic-first intent resolution; model fallback after three vague replies."""
-from flask import Blueprint, current_app, jsonify, request
-from services.intent_resolver import resolve
+from flask import Blueprint, current_app, jsonify, request, session
+from services.intent_resolver import resolve, business_intention
 from services.intent_openai import interpret, IntentProviderError
 
 intent_bp = Blueprint('intent_resolver', __name__, url_prefix='/api/consultas')
@@ -9,6 +9,9 @@ intent_bp = Blueprint('intent_resolver', __name__, url_prefix='/api/consultas')
 def resolve_intention():
     try:
         payload = request.get_json(silent=True)
+        business = business_intention(payload)
+        if business is not None:
+            return jsonify(success=True, **business)
         result = resolve(payload)
         # Confirmation of a previously interpreted objective must not call the model again.
         proposed = payload.get('proposed_objective') if isinstance(payload, dict) else None
@@ -57,3 +60,44 @@ def resolve_intention():
         return jsonify(success=True, **result)
     except ValueError as exc:
         return jsonify(success=False, error=str(exc)), 400
+
+@intent_bp.route('/negocio/progreso', methods=['GET', 'POST'])
+def business_progress():
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from services.business_progress import relay_business
+    from services.query_preparation import PreparationError
+
+    owner = session.get('user_id')
+    if type(owner) is not int or owner < 1:
+        return jsonify(error='session_required'), 401
+    objective = schedule_id = None
+    if request.method == 'GET' and 'schedule_id' in request.args:
+        schedule_id = request.args['schedule_id']
+        try:
+            if str(UUID(schedule_id)) != schedule_id:
+                raise ValueError()
+        except ValueError:
+            return jsonify(error='invalid_schedule'), 400
+    if request.method == 'POST':
+        origin = request.headers.get('Origin')
+        try:
+            same_origin = not origin or urlsplit(origin).netloc == request.host
+        except ValueError:
+            same_origin = False
+        if (request.headers.get('X-DPIA-Action') != 'start-business'
+                or request.headers.get('Sec-Fetch-Site') == 'cross-site'
+                or not same_origin):
+            return jsonify(error='invalid_origin'), 403
+        if not request.is_json or not 0 < (request.content_length or 0) <= 20000:
+            return jsonify(error='invalid_payload'), 400
+        payload = request.get_json(silent=True)
+        objective = payload.get('objective') if isinstance(payload, dict) and set(payload) == {'objective'} else None
+        if not isinstance(objective, str) or not 1 <= len(objective.strip()) <= 4000:
+            return jsonify(error='invalid_objective'), 400
+    try:
+        response = jsonify(business=relay_business(owner, objective, schedule_id))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+    except PreparationError as error:
+        return jsonify(error=str(error)), error.status
