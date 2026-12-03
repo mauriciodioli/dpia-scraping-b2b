@@ -88,7 +88,7 @@
   REVIEWING:'review',APPROVED:'approved',READY_FOR_DELIVERY:'delivery',CORRECTION_REQUIRED:'error'
  };
  const spinning=new Set(['scheduled','queued','running','requesting']);
- const businessErrors={business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
+ const businessErrors={business_image_disabled:'La generación de imágenes no está habilitada en Agents.',business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
   business_budget_insufficient:'El agente no tiene presupuesto suficiente para preparar el negocio.',
   agent_paused:'El agente está pausado.',session_required:'Iniciá sesión para ver el progreso.',
   business_integration_unavailable:'Agents no confirmó la conexión.',
@@ -270,8 +270,9 @@
       else if(research.has(operation)&&plan?.job?.result_id)status='unconfirmed';
       else status='pending';
      }
-     const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true
-       && ['pending','error','blocked','unconfirmed'].includes(status) && !hasResult);
+     const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true);
+     const showContinue=mayContinue || (evidence?.continuation_supported===true && ['pending','error','blocked','unconfirmed','waiting','integration'].includes(status));
+     const waitingFor=evidence?.waiting_for||[];
      const submitting=submissions.has(operation);
      if(status==='done')count++;
      const displayStatus=submitting?'requesting':status;
@@ -282,7 +283,7 @@
      const ownTasks=(plan?.tasks||[]).filter(task=>String(task.operation_id)===String(operation)
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
-     const signature=JSON.stringify([displayStatus,mayContinue,reason,legacyContinuation,site,
+     const signature=JSON.stringify([displayStatus,mayContinue,showContinue,waitingFor,reason,legacyContinuation,site,
        evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
@@ -296,7 +297,8 @@
      }
      const badge=node('small',labels[displayStatus],controls);badge.dataset.state=displayStatus;
      badge.setAttribute('role','status');
-     if(mayContinue&&!submitting)action('Continuar',()=>continueOperation(operation),controls);
+     if(showContinue&&!submitting){const next=action(status==='error'?'Reintentar':'Continuar',()=>continueOperation(operation),controls);next.disabled=!mayContinue;}
+
      const detail=node('div','',row);detail.className='business-step-detail';
      if(monitor){
       node('small','Programación '+monitor.id+' · '+(monitor.next_run_at?
@@ -307,7 +309,9 @@
       node('summary','Ver resultado',section);
       node('strong',drafts[operation]||'Resultado de Agents',section);renderBusinessResult(section,evidence.text);
       
-     }else if(integrations[operation]||drafts[operation]){
+     }else if(waitingFor.length){
+      node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
+     }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
       node('small',integrations[operation]||drafts[operation],detail);
      }
      if(assessment){
