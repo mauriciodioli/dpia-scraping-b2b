@@ -180,4 +180,12 @@ def test_business_modal_tracks_parallel_operations_and_preserves_existing_result
         expect(row(34).locator('[data-state=scheduled]')).to_have_text('Programada')
         expect(row(34).locator('.business-operation-spinner')).to_have_count(1)
         expect(row(7)).to_contain_text('Resultado conservado de proveedores de empanadas en Guadalajara.')
+        page.clock.run_for(6500)
+        plan['operations']['34'] = {'state': 'REVIEWING', 'text': 'Preparación comercial existente',
+            'assessment': {'manager_decision': 'ACCEPT', 'result_classification': 'INSUFFICIENT_EVIDENCE',
+                           'review_status': 'PENDING_REVIEW'}}
+        page.evaluate('(plan) => reply(6,plan)', plan)
+        expect(row(34).locator('[data-state=review]')).to_have_text('En revisión')
+        expect(row(34)).to_contain_text('Pendiente de revisión humana')
+        expect(row(34).get_by_role('button', name='Continuar')).to_have_count(0)
         browser.close()

@@ -80,12 +80,12 @@
  };
  const labels={pending:'Pendiente',scheduled:'Programada',queued:'En cola',running:'En ejecución',
   done:'Completado',error:'Fallido',integration:'Pendiente de integración',waiting:'Esperando dependencias',
-  requesting:'Solicitando…',review:'En revisión',unconfirmed:'Sin confirmar',blocked:'Sin resultado'};
+  requesting:'Solicitando…',review:'En revisión',approved:'Aprobada',delivery:'Lista para entrega',unconfirmed:'Sin confirmar',blocked:'Sin resultado'};
  const businessStates={
   CREATED:'pending',PENDING:'pending',SCHEDULED:'scheduled',QUEUED:'queued',RUNNING:'running',
   COMPLETED:'done',DELIVERED:'done',FAILED:'error',CANCELLED:'error',BLOCKED_UNCERTAIN:'error',
   WAITING_DEPENDENCY:'waiting',WAITING_DEPENDENCIES:'waiting',PENDING_INTEGRATION:'integration',
-  REVIEWING:'review',APPROVED:'review',READY_FOR_DELIVERY:'review',CORRECTION_REQUIRED:'error'
+  REVIEWING:'review',APPROVED:'approved',READY_FOR_DELIVERY:'delivery',CORRECTION_REQUIRED:'error'
  };
  const spinning=new Set(['scheduled','queued','running','requesting']);
  const businessErrors={business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
@@ -241,7 +241,6 @@
       else if(research.has(operation)&&plan?.job?.result_id)status='unconfirmed';
       else status='pending';
      }
-     if(hasResult&&['pending','review','done'].includes(status))status='done';
      const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true
        && ['pending','error','blocked','unconfirmed'].includes(status) && !hasResult);
      const submitting=submissions.has(operation);
@@ -250,8 +249,11 @@
      const reason=operationErrors.get(operation)||evidence?.error||content?.error||task?.error||
        (status==='error'?state:null);
      const legacyContinuation=content?.available===true && state==null && !hasResult && !mayContinue;
+     const assessment=evidence?.assessment;
+     const ownTasks=(plan?.tasks||[]).filter(task=>String(task.operation_id)===String(operation)
+       || (evidence?.task_id&&task.id===evidence.task_id));
      const signature=JSON.stringify([displayStatus,mayContinue,reason,legacyContinuation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor]);
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
      const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
@@ -277,6 +279,29 @@
       if(evidence.task_id)node('small','Tarea '+evidence.task_id+(evidence.result_id?' · Resultado '+evidence.result_id:''),section);
      }else if(integrations[operation]||drafts[operation]){
       node('small',integrations[operation]||drafts[operation],detail);
+     }
+     if(assessment){
+      const reviewLabels={PENDING_REVIEW:'Pendiente de revisión humana',ACCEPTED:'Aceptado por el usuario',REJECTED:'Rechazado por el usuario'};
+      const classificationLabels={INSUFFICIENT_EVIDENCE:'Evidencia insuficiente',SATISFIED:'Objetivo satisfecho',
+        PARTIAL:'Resultado parcial',DIVERGENT:'Resultado divergente',NO_MATCH:'Sin coincidencias',TECHNICAL_ERROR:'Error técnico'};
+      const evaluation=[assessment.manager_decision&&'Manager · '+assessment.manager_decision,
+        classificationLabels[assessment.result_classification],reviewLabels[assessment.review_status]].filter(Boolean);
+      if(evaluation.length)node('p',evaluation.join(' · '),detail);
+      if(assessment.classification_reason)node('small',assessment.classification_reason,detail);
+     }
+     if(ownTasks.some(task=>task.attempts?.length)){
+      const trace=node('details','',detail);trace.dataset.businessDetail='attempts-'+operation;
+      trace.open=expanded.has(trace.dataset.businessDetail);
+      node('summary','Tareas e intentos',trace);
+      for(const task of ownTasks){
+       node('p',task.tool+' · '+(labels[businessStates[task.state]]||task.state),trace);
+       for(const attempt of task.attempts||[]){
+        const timing=[attempt.started_at,attempt.finished_at].filter(Boolean)
+         .map(value=>new Date(value).toLocaleString(document.documentElement.lang||'es'));
+        node('p',[attempt.worker_id&&'Worker '+attempt.worker_id,attempt.provider_id,...timing,
+         attempt.duration_seconds!=null&&attempt.duration_seconds+' s',attempt.error_code].filter(Boolean).join(' · '),trace);
+       }
+      }
      }
      if(legacyContinuation)node('small',businessErrors.business_operation_continuation_unavailable,detail);
      if(typeof reason==='string')node('small',businessErrors[reason]||reason,detail);
