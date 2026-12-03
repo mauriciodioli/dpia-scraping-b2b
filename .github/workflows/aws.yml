@@ -4,6 +4,10 @@ on:
     branches:
       - master
 
+concurrency:
+  group: deploy-ms202611sb2b
+  cancel-in-progress: false
+
 env:
   DEPLOYMENT_VERSION: "ms202611sb2b"
   DOCKER_IMAGE_NAME: "ms202611sb2b"
@@ -45,19 +49,6 @@ jobs:
         script: |
           docker stop ${{ env.DEPLOYMENT_VERSION }} || echo "Container already stopped"
           docker rm ${{ env.DEPLOYMENT_VERSION }} || echo "Container already removed"
-
-    - name: Remove existing Docker image
-      uses: appleboy/ssh-action@master
-      with:
-        host: ${{ env.EC2_HOST }}
-        username: ubuntu
-        key: ${{ secrets.SSH_PRIVATE_KEY }}
-        script: |
-          IMAGE_ID=$(docker images -q ${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }})
-          echo "IMAGE_ID is $IMAGE_ID"
-          if [ ! -z "$IMAGE_ID" ]; then
-            docker rmi $IMAGE_ID
-          fi
 
     - name: Copy Docker image to AWS instance
       uses: appleboy/ssh-action@master
