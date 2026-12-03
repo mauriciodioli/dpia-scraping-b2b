@@ -58,3 +58,54 @@ body[data-theme="light"] .intent-chat-messages .intent-bubble.intent-assistant {
 html[data-theme="light"] .intent-chat-messages .intent-bubble.intent-user,
 body[data-theme="light"] .intent-chat-messages .intent-bubble.intent-user {background:#5428b8!important;color:#fff!important;border:2px solid #351474!important;}
 .intent-chat-messages .intent-bubble {max-width:82%;box-shadow:0 2px 8px rgba(0,0,0,.16);}
+
+/* Separate read-only context from the editable composer. */
+#queryConversation .intent-prompt-section{background:#211b32;border:1px solid #625477;color:#e5def2}
+#queryConversation .intent-chat-input-label{color:#fff;font-size:15px;margin:18px 0 8px}
+#queryConversation #intentChatInput,#queryConversation #promptText:not([readonly]){background:#fff!important;color:#211832!important;border:2px solid #a78bfa!important;border-radius:12px;padding:14px;font-size:16px;min-height:96px;box-sizing:border-box;width:100%}
+#queryConversation #intentChatInput::placeholder,#queryConversation #promptText::placeholder{color:#625970;opacity:1}
+#queryConversation #intentChatInput:focus,#queryConversation #promptText:focus{outline:2px solid #c4b5fd;outline-offset:2px}
+#queryConversation .intent-task-preview{display:block;padding:0;margin:10px 0;background:#211b32;border:1px solid #625477;color:#e5def2}
+#queryConversation .intent-preview-disclosure>summary{cursor:pointer;padding:10px 12px;font-size:13px;font-weight:600;line-height:1.5}
+#queryConversation .intent-preview-disclosure>summary .intent-preview-state{margin-left:8px;color:#d4c3ff}
+#queryConversation .intent-preview-disclosure>.intent-preview-content{padding:0 12px 12px}
+#queryConversation .intent-preview-disclosure>summary:focus-visible{outline:2px solid #a78bfa;outline-offset:2px}
+html[data-theme="light"] #queryConversation .intent-prompt-section,body[data-theme="light"] #queryConversation .intent-prompt-section,html[data-theme="light"] #queryConversation .intent-task-preview,body[data-theme="light"] #queryConversation .intent-task-preview{background:#f4f0fa;color:#302344;border-color:#b9a9d2}
+html[data-theme="light"] #queryConversation .intent-chat-input-label,body[data-theme="light"] #queryConversation .intent-chat-input-label{color:#211832}
+html[data-theme="light"] #queryConversation .intent-preview-state,body[data-theme="light"] #queryConversation .intent-preview-state{color:#59329b!important}
+
+#preparePrompt.business-confirmed{background:#793aed!important;color:white!important;opacity:1}
+.business-prototype{width:min(680px,calc(100% - 32px));max-height:85dvh;overflow:auto;box-sizing:border-box;background:#191229;color:#f5f0ff;border:1px solid #55436e;border-radius:20px;padding:24px}
+.business-prototype::backdrop{background:rgba(10,6,20,.78);backdrop-filter:blur(4px)}
+.business-prototype h3{border-top:1px solid #55436e;padding-top:16px;margin-top:20px}
+.business-prototype progress{width:100%;accent-color:#a855f7}
+.business-prototype .business-step{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0}
+.business-prototype small{flex-shrink:0;color:#c9bddc}
+.business-prototype small[data-state="Simulado"]{color:#4ade80}
+.business-prototype small[data-state="Procesando"]{color:#d8b4fe}
+.business-prototype button{width:100%;margin-top:12px}
+
+/* Neutral surfaces only: keep the surrounding panel and controls in their original theme. */
+#queryConversation #intentChatMessages:not([hidden]){
+ background:#e9e9ed;color:#252330;border-radius:12px;padding:12px;box-sizing:border-box;
+}
+#queryConversation #intentChatInput,#queryConversation #promptText:not([readonly]){
+ background:#e9e9ed!important;color:#252330!important;border-color:#9693a2!important;
+}
+#queryConversation #intentChatMessages .intent-loading{color:#40394f}
+
+.business-prototype { overflow-wrap: anywhere; }
+.business-prototype[aria-busy="true"]::before {
+  content: "";
+  display: block;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: business-progress-spin .8s linear infinite;
+}
+@keyframes business-progress-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .business-prototype[aria-busy="true"]::before { animation: none; }
+}

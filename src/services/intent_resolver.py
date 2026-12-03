@@ -32,6 +32,30 @@ BASE = {'explore': 'Descubrir productos con potencial de reventa',
         'search': 'Investigar productos y oportunidades de reventa'}
 
 
+BUSINESS_REQUEST = re.compile(
+    r'\b(?:abrir|crear|montar|iniciar|preparar|armar|establecer|lanzar)\b.{0,80}'
+    r'\b(?:negocio|tienda|ferreter[ií]a|comercio|micrositio|empresa|local|emprendimiento)\b', re.I)
+
+
+def business_intention(payload):
+    """Preserve the complete user objective without an LLM call in B2B."""
+    if not isinstance(payload, dict) or payload.get('situation') != 'start':
+        return None
+    answers = payload.get('answers')
+    if not isinstance(answers, list) or not 1 <= len(answers) <= 12 or not all(isinstance(a, str) for a in answers):
+        return None
+    objective = '\n'.join(answer.strip() for answer in answers if answer.strip())
+    if not BUSINESS_REQUEST.search(objective):
+        return None
+    if len(objective) > 4000:
+        raise ValueError('El objetivo comercial admite hasta 4000 caracteres.')
+    confirmed = payload.get('confirmed') is True
+    return {'state': 'CONFIRMED' if confirmed else 'READY_TO_CONFIRM', 'intent': 'business_creation',
+            'objective': objective, 'execution_allowed': confirmed,
+            'confirmation': None if confirmed else objective + ' ¿La tarea está lista?',
+            'task_preview': {'task_title': 'Preparar mi negocio', 'expected_result': 'Investigación y plan comercial'}}
+
+
 def resolve(payload):
     if not isinstance(payload, dict):
         raise ValueError('invalid_payload')

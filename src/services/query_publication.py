@@ -68,24 +68,46 @@ def publish_product(quota, operation_id, user_id, body):
             AmbitoCategoriaRelation.ambito_id==ids['ambito_id'],AmbitoCategoriaRelation.ambitoCategoria_id==ids['categoria_id'])).first()
         if not scope or not category or not relation:raise PreparationError('La categoría ya no corresponde al ámbito seleccionado.',409)
         slug='pwa-'+hashlib.sha256(f'{user_id}:{operation_id}:{index}'.encode()).hexdigest()
-        if conn.execute(select(Publicacion.id).where(Publicacion.titulo==payload['titulo'])).first():
-            raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.',409)
-        result=conn.execute(Publicacion.__table__.insert().values(user_id=user_id,titulo=payload['titulo'],texto=slug,
-            ambito=scope['valor'] or context['ambito'],categoria_id=ids['categoria_id'],correo_electronico=user['correo_electronico'],
-            descripcion=payload['descripcion'],color_texto='black',color_titulo='black',
-            fecha_creacion=datetime.now(timezone.utc).replace(tzinfo=None),estado='ACTIVO',
-            codigo_postal_id=ids['codigo_postal_id'],codigoPostal=context['codigoPostal'],idioma=context['idioma'],
-            botonCompra=True,pagoOnline=False,imagen=photos[0],precio=price,moneda=body['moneda'],afiliado_link=''))
-        publication_id=result.inserted_primary_key[0]
-        conn.execute(CategoriaPublicacion.__table__.insert().values(categoria_id=ids['categoria_id'],publicacion_id=publication_id,estado='activo'))
-        conn.execute(PublicacionCodigoPostal.__table__.insert().values(codigoPostal_id=ids['codigo_postal_id'],publicacion_id=publication_id,estado='ACTIVO'))
-        conn.execute(Ambito_usuario.__table__.insert().values(user_id=user_id,ambito_id=ids['ambito_id'],publicacion_id=publication_id,estado='ACTIVO'))
-        for i,photo in enumerate(photos):
-            image=conn.execute(Image.__table__.insert().values(user_id=user_id,title=f'{slug}-{i}.jpg',description=payload['titulo'],
-                colorDescription='black',filepath=photo,randomNumber=0,size=0,mimetype=None))
-            conn.execute(Public_imagen_video.__table__.insert().values(publicacion_id=publication_id,
-                imagen_id=image.inserted_primary_key[0],video_id=0,media_type='imagen',size=0))
+        publication_id = persist_prepared_publication(conn, user=user, slug=slug,
+            title=payload['titulo'], description=payload['descripcion'],
+            ids=ids, context=context, scope=scope['valor'] or context['ambito'],
+            photos=photos, price=price, currency=body['moneda'], purchase_enabled=True)
         stage['publication']={'id':publication_id,'fingerprint':digest}
         conn.execute(update(operaciones).where(operaciones.c.operacion_id==operation_id,
             operaciones.c.usuario_id==user_id).values(resultado_json=json.dumps(outcome,ensure_ascii=False)))
         return {'success':True,'guardado':True,'publicacion_id':publication_id}
+
+
+def persist_prepared_publication(conn, *, user, slug, title, description, ids, context, scope,
+                                 photos, price, currency, purchase_enabled):
+    """Persist validated publication data using the caller's transaction.
+
+    The caller owns authorization, taxonomy resolution, photo provenance and
+    the replay record. This layer writes only the publication and its relations.
+    """
+    user_id = user['id']
+    if conn.execute(select(Publicacion.id).where(Publicacion.titulo == title)).first():
+        raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.', 409)
+    publication = conn.execute(Publicacion.__table__.insert().values(
+        user_id=user_id, titulo=title, texto=slug, ambito=scope,
+        categoria_id=ids['categoria_id'], correo_electronico=user['correo_electronico'],
+        descripcion=description, color_texto='black', color_titulo='black',
+        fecha_creacion=datetime.now(timezone.utc).replace(tzinfo=None), estado='ACTIVO',
+        codigo_postal_id=ids['codigo_postal_id'], codigoPostal=context['codigoPostal'],
+        idioma=context['idioma'], botonCompra=purchase_enabled, pagoOnline=False,
+        imagen=photos[0], precio=price, moneda=currency, afiliado_link=''))
+    publication_id = publication.inserted_primary_key[0]
+    conn.execute(CategoriaPublicacion.__table__.insert().values(
+        categoria_id=ids['categoria_id'], publicacion_id=publication_id, estado='activo'))
+    conn.execute(PublicacionCodigoPostal.__table__.insert().values(
+        codigoPostal_id=ids['codigo_postal_id'], publicacion_id=publication_id, estado='ACTIVO'))
+    conn.execute(Ambito_usuario.__table__.insert().values(
+        user_id=user_id, ambito_id=ids['ambito_id'], publicacion_id=publication_id, estado='ACTIVO'))
+    for position, photo in enumerate(photos):
+        image = conn.execute(Image.__table__.insert().values(
+            user_id=user_id, title=f'{slug}-{position}.jpg', description=title,
+            colorDescription='black', filepath=photo, randomNumber=0, size=0, mimetype=None))
+        conn.execute(Public_imagen_video.__table__.insert().values(
+            publicacion_id=publication_id, imagen_id=image.inserted_primary_key[0],
+            video_id=0, media_type='imagen', size=0))
+    return publication_id
