@@ -205,6 +205,32 @@
     });
    }catch(error){if(current()){message.textContent=error.message;action('Reintentar',pausedPanel);}}
   }
+  function renderBusinessResult(parent,value){
+   const names={title:'Nombre comercial',identity:'Identidad y posicionamiento',description:'Descripción',category:'Categoría',country:'País',city:'Ciudad',postal_code:'Código postal',scope:'Ámbito de atención',language:'Idioma',currency:'Moneda',offers:'Productos y precios',visual_direction:'Dirección visual',video_script:'Guion del video'};
+   function render(target,data){
+    if(data==null||data===''){node('p','Pendiente de confirmar',target);return;}
+    if(Array.isArray(data)){
+     const list=node('ul','',target);
+     for(const item of data)render(node('li','',list),item);
+    }else if(typeof data==='object'){
+     const keys=Object.keys(data);
+     for(const key of [...Object.keys(names).filter(k=>keys.includes(k)),...keys.filter(k=>!Object.prototype.hasOwnProperty.call(names,k))]){
+      const group=node('section','',target);group.style.cssText='margin:12px 0;overflow-wrap:anywhere';
+      node('strong',names[key]||key.replace(/_/g,' '),group);render(group,data[key]);
+     }
+    }else{
+     const p=node('p','',target);
+     for(const part of String(data).split(/(https?:\/\/[^\s|<>]+)/g)){
+      if(/^https?:\/\//i.test(part)){
+       try{const url=new URL(part);const a=node('a',url.hostname.replace(/^www\./,''),p);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';}catch{p.append(document.createTextNode(part));}
+      }else p.append(document.createTextNode(part));
+     }
+    }
+   }
+   let parsed=value;
+   if(typeof value==='string'&&/^\s*[\[{]/.test(value)){try{parsed=JSON.parse(value);}catch{}}
+   render(parent,parsed);
+  }
   function progress(plan,error,reconnecting=false){
    const scroll=dialog.scrollTop;
    const expanded=new Set(Array.from(dialog.querySelectorAll('details[open][data-business-detail]'),
@@ -279,24 +305,28 @@
       const section=node('details','',detail);section.dataset.businessDetail=operation;
       section.open=expanded.has(String(operation));
       node('summary','Ver resultado',section);
-      node('p',drafts[operation]||'Resultado de Agents',section);node('p',evidence.text,section);
-      if(evidence.task_id)node('small','Tarea '+evidence.task_id+(evidence.result_id?' · Resultado '+evidence.result_id:''),section);
+      node('strong',drafts[operation]||'Resultado de Agents',section);renderBusinessResult(section,evidence.text);
+      
      }else if(integrations[operation]||drafts[operation]){
       node('small',integrations[operation]||drafts[operation],detail);
      }
      if(assessment){
+      const evaluationDetail=node('details','',detail);evaluationDetail.dataset.businessDetail='evaluation-'+operation;
+      evaluationDetail.open=expanded.has(evaluationDetail.dataset.businessDetail);
+      node('summary','Evaluación del resultado',evaluationDetail);
       const reviewLabels={PENDING_REVIEW:'Pendiente de revisión humana',ACCEPTED:'Aceptado por el usuario',REJECTED:'Rechazado por el usuario'};
       const classificationLabels={INSUFFICIENT_EVIDENCE:'Evidencia insuficiente',SATISFIED:'Objetivo satisfecho',
         PARTIAL:'Resultado parcial',DIVERGENT:'Resultado divergente',NO_MATCH:'Sin coincidencias',TECHNICAL_ERROR:'Error técnico'};
       const evaluation=[assessment.manager_decision&&'Manager · '+assessment.manager_decision,
         classificationLabels[assessment.result_classification],reviewLabels[assessment.review_status]].filter(Boolean);
-      if(evaluation.length)node('p',evaluation.join(' · '),detail);
-      if(assessment.classification_reason)node('small',assessment.classification_reason,detail);
+      if(evaluation.length)node('p',evaluation.join(' · '),evaluationDetail);
+      if(assessment.classification_reason)node('p',assessment.classification_reason,evaluationDetail);
      }
      if(ownTasks.some(task=>task.attempts?.length)){
       const trace=node('details','',detail);trace.dataset.businessDetail='attempts-'+operation;
       trace.open=expanded.has(trace.dataset.businessDetail);
       node('summary','Tareas e intentos',trace);
+      if(evidence?.task_id)node('p','Tarea '+evidence.task_id+(evidence.result_id?' · Resultado '+evidence.result_id:''),trace);
       for(const task of ownTasks){
        node('p',task.tool+' · '+(labels[businessStates[task.state]]||task.state),trace);
        for(const attempt of task.attempts||[]){
