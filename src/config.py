@@ -91,6 +91,7 @@ ACTIVITY_LOGGING_ENABLED = os.getenv('ACTIVITY_LOGGING_ENABLED', 'true').lower()
 ACTIVITY_TRUSTED_PROXIES = os.getenv('ACTIVITY_TRUSTED_PROXIES', '')
 
 # Dedicated server-to-server PWA provisioning credential; never exposed to the browser.
+DPIA_BUSINESS_MEDIA_ENABLED = os.getenv('DPIA_BUSINESS_MEDIA_ENABLED', '')
 PWA_ACTIVATION_SECRET = os.environ.get('PWA_ACTIVATION_SECRET', '')
 AGENTS_INTERNAL_URL = os.environ.get('AGENTS_INTERNAL_URL', '')
 

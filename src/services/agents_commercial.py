@@ -61,7 +61,9 @@ class AdoptedQuota(MySQLScrapingQuota):
 
 
 def execute():
-    if not request.content_length or request.content_length>65536:
+    media = request.mimetype == 'application/vnd.dpia.business-image'
+    limit = 8 * 1024 * 1024 + 1024 if media else 65536
+    if not request.content_length or request.content_length > limit:
         return jsonify(error='invalid_internal_request'),413
     raw=request.get_data(cache=True)
     key=current_app.config.get('PWA_ACTIVATION_SECRET','')
@@ -69,9 +71,15 @@ def execute():
     try: fresh=abs(time.time()-int(stamp))<=60
     except ValueError: fresh=False
     signature=hmac.new(key.encode(),stamp.encode()+b'\n'+PATH.encode()+b'\n'+raw,hashlib.sha256).hexdigest()
-    if (not key or not fresh or len(raw)>65536 or request.args or
+    if (not key or not fresh or len(raw)>limit or request.args or
         not hmac.compare_digest(signature,request.headers.get('X-DPIA-Signature',''))):
         return jsonify(error='invalid_service_credentials'),401
+    if media:
+        from services.business_media import ingest
+        return ingest(raw)
+    if request.mimetype == 'application/vnd.dpia.business-publication+json':
+        from services.business_publication import publish
+        return publish(raw)
     try:
         body=request.get_json(silent=True)
         required={'owner_id','agent_id','job_id','task_id','operation_id','request','max_output_tokens','model','generation_timeout_seconds','scraping_timeout_seconds'}

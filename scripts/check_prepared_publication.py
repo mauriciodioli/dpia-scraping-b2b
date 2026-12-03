@@ -69,3 +69,35 @@ def test_caller_can_roll_back_publication_and_relations_together(prepared):
         for model in (Publicacion, Image, Ambito_usuario, CategoriaPublicacion,
                       PublicacionCodigoPostal, Public_imagen_video):
             assert conn.execute(select(func.count()).select_from(model)).scalar_one() == 0
+
+
+def test_business_publication_reuses_existing_microsite_without_new_gallery(prepared):
+    from unittest.mock import patch
+    from sqlalchemy import text
+    from services import business_publication as business
+
+    engine, data = prepared
+    with engine.begin() as conn:
+        conn.execute(text('CREATE TABLE usuarios (id INTEGER PRIMARY KEY, activo BOOLEAN, correo_electronico TEXT)'))
+        conn.execute(text("INSERT INTO usuarios VALUES (42, 1, 'owner@example.test')"))
+    # Select just the required fields in this isolated legacy-table fixture.
+    from sqlalchemy import MetaData, Table
+    users = Table('usuarios', MetaData(), autoload_with=engine)
+    from types import SimpleNamespace
+    owner = SimpleNamespace(__table__=users, id=users.c.id, activo=users.c.activo)
+    content = {'title': data['title'], 'description': data['description']}
+    location = {'ids': data['ids'], 'context': {**data['context'], 'ambito': data['scope']}}
+    with patch.object(business, 'db', SimpleNamespace(engine=engine)), patch.object(business, 'Usuario', owner), \
+         patch.object(business, 'content_context', return_value=location) as resolve, \
+         patch.object(business, 'verify_site') as verify:
+        root = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+        first = business.persist_business(42, root, content, data['photos'])
+        second = business.persist_business(42, root, content, data['photos'])
+        assert first == second
+        assert first['url'] == 'https://dpia.site/publicacion/' + str(first['publication_id'])
+        assert first['microsite_id'] == first['publication_id']
+        resolve.assert_called_once()
+        assert verify.call_count == 2
+    with engine.connect() as conn:
+        assert conn.execute(select(func.count()).select_from(Publicacion)).scalar_one() == 1
+        assert conn.execute(select(func.count()).select_from(Public_imagen_video)).scalar_one() == len(data['photos'])

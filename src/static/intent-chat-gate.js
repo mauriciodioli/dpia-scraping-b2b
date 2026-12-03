@@ -94,6 +94,9 @@
   business_integration_unavailable:'Agents no confirmó la conexión.',
   business_dependencies_pending:'Faltan resultados de proveedores, productos o identidad comercial.',
   business_codex_unavailable:'Codex no está disponible para este agente.',
+  business_video_sponsorship_unavailable:'La generación de portada todavía requiere la autorización de costo del negocio.',
+  business_publication_context_missing:'Faltan datos confirmados de ubicación o categoría para publicar.',
+  business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
   business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
   business_operation_not_ready:'Esta operación todavía no puede continuar.',
   business_operation_already_active:'Esta operación ya está activa.'};
@@ -252,7 +255,8 @@
      const assessment=evidence?.assessment;
      const ownTasks=(plan?.tasks||[]).filter(task=>String(task.operation_id)===String(operation)
        || (evidence?.task_id&&task.id===evidence.task_id));
-     const signature=JSON.stringify([displayStatus,mayContinue,reason,legacyContinuation,
+     const site=operation===10 ? evidence?.publication?.url : null;
+     const signature=JSON.stringify([displayStatus,mayContinue,reason,legacyContinuation,site,
        evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
@@ -303,6 +307,9 @@
        }
       }
      }
+     if(typeof site==='string' && /^https:\/\/dpia\.site\/publicacion\/[1-9]\d*$/.test(site)){
+      const link=node('a','Abrir micrositio',detail);link.href=site;
+     }
      if(legacyContinuation)node('small',businessErrors.business_operation_continuation_unavailable,detail);
      if(typeof reason==='string')node('small',businessErrors[reason]||reason,detail);
     });
@@ -321,7 +328,7 @@
    if(plan?.schedule)node('p','Programación '+plan.schedule.id+' · '+(plan.schedule.next_run_at?
      new Date(plan.schedule.next_run_at).toLocaleString('es-AR'):'Sin próxima corrida'));
    if(!plan&&!error)node('p','Todavía no hay un negocio en preparación.');
-   if(plan)node('p',words[3]);
+   if(plan&&!plan.operations?.[10]?.publication)node('p',words[3]);
    if(lastResponse){
     action(words[0],copyJson);
     const feedback=node('p',copyStatus||'');
