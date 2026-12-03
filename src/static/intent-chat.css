@@ -93,3 +93,13 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
  background:#e9e9ed!important;color:#252330!important;border-color:#9693a2!important;
 }
 #queryConversation #intentChatMessages .intent-loading{color:#40394f}
+
+/* Business progress: wrap URLs, UUIDs and status labels without horizontal overflow. */
+.business-prototype{overflow-x:hidden;overflow-y:auto;max-width:calc(100vw - 24px);overflow-wrap:anywhere}
+.business-prototype .business-step{align-items:flex-start;flex-wrap:wrap}
+.business-prototype .business-step>div{flex:1 1 200px;min-width:0;max-width:100%}
+.business-prototype small{flex-shrink:1;white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.business-prototype details,.business-prototype p,.business-prototype a{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.business-prototype .business-json-fallback{box-sizing:border-box;width:100%;min-height:120px;font-size:16px}
+.business-prototype .business-copy-status:empty{display:none}
+@media(max-width:480px){.business-prototype{padding:16px}.business-prototype .business-step{gap:4px}}
