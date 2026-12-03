@@ -81,8 +81,6 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 .business-prototype progress{width:100%;accent-color:#a855f7}
 .business-prototype .business-step{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0}
 .business-prototype small{flex-shrink:0;color:#c9bddc}
-.business-prototype small[data-state="Simulado"]{color:#4ade80}
-.business-prototype small[data-state="Procesando"]{color:#d8b4fe}
 .business-prototype button{width:100%;margin-top:12px}
 
 /* Neutral surfaces only: keep the surrounding panel and controls in their original theme. */
@@ -95,25 +93,26 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 #queryConversation #intentChatMessages .intent-loading{color:#40394f}
 
 .business-prototype { overflow-wrap: anywhere; }
-.business-prototype[aria-busy="true"]::before {
-  content: "";
-  display: block;
-  width: 1rem;
-  height: 1rem;
-  border: 2px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
-  animation: business-progress-spin .8s linear infinite;
-}
-@keyframes business-progress-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .business-prototype[aria-busy="true"]::before { animation: none; }
-}
-
-/* Business progress: wrap URLs, UUIDs and status labels without horizontal overflow. */
 .business-prototype{overflow-x:hidden;overflow-y:auto;max-width:calc(100vw - 24px);overflow-wrap:anywhere}
-.business-prototype .business-step{align-items:flex-start;flex-wrap:wrap}
-.business-prototype .business-step>div{flex:1 1 200px;min-width:0;max-width:100%}
+.business-prototype .business-step{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px 12px}
+.business-step-title,.business-step-detail{min-width:0}
+.business-step-detail{grid-column:1/-1}
+.business-step-detail:empty{display:none}
+.business-step-controls{display:flex;align-items:center;justify-content:flex-end;gap:6px;max-width:50vw}
+.business-prototype .business-step-controls button{width:auto;margin:0;padding:4px 8px;white-space:nowrap}
+.business-prototype small[data-state="scheduled"]{color:#c4b5fd}
+.business-prototype small[data-state="queued"]{color:#93c5fd}
+.business-prototype small[data-state="running"],.business-prototype small[data-state="requesting"]{color:#67e8f9}
+.business-prototype small[data-state="done"]{color:#86efac}
+.business-prototype small[data-state="error"]{color:#fca5a5}
+.business-prototype small[data-state="waiting"]{color:#fde68a}
+.business-prototype small[data-state="integration"]{color:#d0c6d9;border:1px dashed currentColor;border-radius:4px;padding:1px 3px}
+.business-operation-spinner{
+ width:.85em;height:.85em;box-sizing:border-box;flex:none;border:2px solid currentColor;
+ border-inline-end-color:transparent;border-radius:50%;animation:business-progress-spin .8s linear infinite
+}
+@keyframes business-progress-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.business-operation-spinner{animation:none}}
 .business-prototype small{flex-shrink:1;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 .business-prototype details,.business-prototype p,.business-prototype a{min-width:0;max-width:100%;overflow-wrap:anywhere;white-space:normal}
 .business-prototype .business-json-fallback{box-sizing:border-box;width:100%;min-height:120px;font-size:16px}

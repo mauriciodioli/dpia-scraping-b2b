@@ -703,3 +703,17 @@ Object.assign(DPIA_TRANSLATIONS, {
  'Liberados':['Released','Zwolnione','Rilasciati'],
  'Importe sin confirmar':['Unconfirmed amount','Niepotwierdzona kwota','Importo da confermare'],
 });
+
+Object.assign(DPIA_TRANSLATIONS,{
+ 'Continuar':['Continue','Kontynuuj','Continua'],
+ 'Programada':['Scheduled','Zaplanowana','Programmata'],
+ 'En cola':['Queued','W kolejce','In coda'],
+ 'En ejecución':['Running','W trakcie','In esecuzione'],
+ 'Esperando dependencias':['Waiting for dependencies','Oczekiwanie na zależności','In attesa delle dipendenze'],
+ 'Pendiente de integración':['Pending integration','Oczekiwanie na integrację','In attesa di integrazione'],
+ 'En revisión':['In review','W trakcie sprawdzania','In revisione'],
+ 'Solicitando…':['Sending request…','Wysyłanie żądania…','Invio della richiesta…'],
+ 'Agents todavía no admite continuar esta operación por separado.':['Agents does not yet support continuing this operation individually.','Agents nie obsługuje jeszcze indywidualnego wznawiania tej operacji.','Agents non supporta ancora la continuazione di questa operazione singolarmente.'],
+ 'Esta operación todavía no puede continuar.':['This operation cannot continue yet.','Nie można jeszcze kontynuować tej operacji.','Questa operazione non può ancora proseguire.'],
+ 'Esta operación ya está activa.':['This operation is already active.','Ta operacja jest już aktywna.','Questa operazione è già attiva.']
+});

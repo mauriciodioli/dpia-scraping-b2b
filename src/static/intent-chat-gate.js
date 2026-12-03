@@ -42,7 +42,7 @@
   button.title=phase==='CONFIRMED'?'Continuar con la tarea':'Enviar mensaje al chat';button.setAttribute('aria-label',button.title);button.disabled=busy;button.classList.toggle('business-confirmed',phase==='CONFIRMED');
  }
 
- let businessIntent=false;
+ let businessIntent=false, closeBusiness=null;
  const businessStages=[["Interpretar el objetivo comercial","Investigar mercado, demanda y tendencias","Realizar benchmarking de competidores, precios y promociones","Analizar reputación y necesidades insatisfechas","Evaluar inversión, viabilidad y riesgos","Identificar requisitos legales y habilitaciones"],["Identificar proveedores, productos e insumos","Seleccionar productos y categorías","Crear identidad y posicionamiento comercial","Crear micrositio en DPIA","Generar catálogo, imágenes y descripciones","Habilitar carrito de compras"],["Relacionar productos, insumos y proveedores","Calcular inversión inicial y capital de trabajo","Analizar costos unitarios, recetas y stock según el rubro","Establecer precios, márgenes y punto de equilibrio","Proyectar flujo de caja","Preparar presupuestos comerciales y ganancias estimadas","Configurar entregas y medios de pago"],["Optimizar SEO y posicionamiento local","Crear imágenes para redes sociales","Generar video promocional con HeyGen","Preparar campaña publicitaria","Programar calendario de marketing","Identificar potenciales clientes y oportunidades"],["Programar actualización de proveedores","Monitorear costos, precios y disponibilidad","Programar alertas de reposición y desperdicios según el rubro","Programar seguimiento de campañas y oportunidades"],["Programar benchmarking periódico","Preparar seguimiento de clientes y fidelización","Programar informes de ventas, flujo de caja y rentabilidad","Identificar oportunidades de expansión y optimización"]];
  const businessStageNames=["Investigación y viabilidad","Creación del negocio","Inteligencia comercial","Marketing y lanzamiento","Automatización operativa","Crecimiento y optimización"];
  const stageTwo = [
@@ -78,19 +78,37 @@
   23:'Borrador de campaña. Activación pendiente.',
   24:'Borrador del calendario. Programación pendiente.'
  };
- const labels={pending:'Pendiente',running:'En ejecución',done:'Completado',error:'Error',integration:'Pendiente de integración',unconfirmed:'Sin confirmar',blocked:'Sin resultado'};
+ const labels={pending:'Pendiente',scheduled:'Programada',queued:'En cola',running:'En ejecución',
+  done:'Completado',error:'Fallido',integration:'Pendiente de integración',waiting:'Esperando dependencias',
+  requesting:'Solicitando…',review:'En revisión',unconfirmed:'Sin confirmar',blocked:'Sin resultado'};
+ const businessStates={
+  CREATED:'pending',PENDING:'pending',SCHEDULED:'scheduled',QUEUED:'queued',RUNNING:'running',
+  COMPLETED:'done',DELIVERED:'done',FAILED:'error',CANCELLED:'error',BLOCKED_UNCERTAIN:'error',
+  WAITING_DEPENDENCY:'waiting',WAITING_DEPENDENCIES:'waiting',PENDING_INTEGRATION:'integration',
+  REVIEWING:'review',APPROVED:'review',READY_FOR_DELIVERY:'review',CORRECTION_REQUIRED:'error'
+ };
+ const spinning=new Set(['scheduled','queued','running','requesting']);
  const businessErrors={business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
   business_budget_insufficient:'El agente no tiene presupuesto suficiente para preparar el negocio.',
   agent_paused:'El agente está pausado.',session_required:'Iniciá sesión para ver el progreso.',
   business_integration_unavailable:'Agents no confirmó la conexión.',
   business_dependencies_pending:'Faltan resultados de proveedores, productos o identidad comercial.',
-  business_codex_unavailable:'Codex no está disponible para este agente.'};
+  business_codex_unavailable:'Codex no está disponible para este agente.',
+  business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
+  business_operation_not_ready:'Esta operación todavía no puede continuar.',
+  business_operation_already_active:'Esta operación ya está activa.'};
  function openBusiness(start){
   if(document.getElementById('businessPrototype'))return;
   const dialog=document.createElement('dialog');dialog.id='businessPrototype';dialog.className='business-prototype';
   const original=objective, account=identity();
   const requestedSchedule=new URLSearchParams(location.search).get('business_schedule');
-   let timer, scheduleId=(!start&&requestedSchedule)||null, lastPlan=null, lastResponse=null, retryDelay=6000, loadingProgress=false;
+  let timer, scheduleId=(!start&&requestedSchedule)||null, lastPlan=null, lastResponse=null, retryDelay=6000;
+  let progressRequest=null, closed=false, refreshAfterRead=false;
+  const submissions=new Map(), operationErrors=new Map(), renderedRows=new Map();
+  const current=()=>!closed&&dialog.isConnected&&account===identity();
+  function withDeadline(controller, delay){
+   return setTimeout(()=>controller.abort(),delay);
+  }
   const translations={
    es:['Copiar JSON','JSON copiado','No se pudo copiar. Seleccioná el JSON manualmente.','Micrositio pendiente de creación o vinculación'],
    en:['Copy JSON','JSON copied','Could not copy. Select the JSON manually.','Microsite pending creation or linking'],
@@ -124,26 +142,41 @@
   }
   const node=(tag,value,parent=dialog)=>{const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;};
   const action=(label,fn,parent=dialog)=>{const b=node('button',label,parent);b.type='button';b.className='primary';b.addEventListener('click',fn);return b;};
-  function close(){clearTimeout(timer);dialog.close();dialog.remove();button.focus();}
+  function close(restoreFocus=true){
+   if(closed)return;
+   closed=true;
+   clearTimeout(timer);
+   progressRequest?.abort();
+   for(const controller of submissions.values())controller?.abort();
+   submissions.clear();
+   dialog.close();dialog.remove();
+   closeBusiness=null;
+   if(restoreFocus)button.focus();
+  }
+  closeBusiness=close;
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
+  dialog.addEventListener('close',()=>close());
   async function pauseRequest(command){
-   const options={credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000)};
+   const controller=new AbortController();
+   const timeout=withDeadline(controller,20000);
+   const options={credentials:'same-origin',cache:'no-store',signal:controller.signal};
    if(command)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-DPIA-Action':'pause-agent'},body:JSON.stringify(command)});
-   const response=await fetch('/api/agente/pausa',options);
-   const data=await response.json();
-   if(!response.ok||data.success!==true)throw Error(data.error||'No se pudo activar el agente.');
-   return data.agent;
+   try{
+    const response=await fetch('/api/agente/pausa',options);
+    const data=await response.json();
+    if(!response.ok||data.success!==true)throw Error(data.error||'No se pudo activar el agente.');
+    return data.agent;
+   }finally{clearTimeout(timeout);}
   }
   async function pausedPanel(){
    dialog.replaceChildren();node('h2','Preparando tu negocio');
    const message=node('p','Consultando estado…');
    action('Cerrar',close);
-   const current=()=>dialog.isConnected&&account===identity();
    try{
     const agent=await pauseRequest();
     if(!current())return;
     if(agent?.state==='admin_paused'){message.textContent='Agente bloqueado por el administrador.';return;}
-    if(agent?.state==='active'){message.textContent='Agente activo.';action('Continuar',()=>load(true));return;}
+    if(agent?.state==='active'){message.textContent='Agente activo.';action('Iniciar preparación',()=>load(true));return;}
     if(agent?.state!=='paused'||!Number.isSafeInteger(agent.engine_revision)){message.textContent='No se pudo activar el agente.';return;}
     message.textContent='Para continuar, activá el agente.';
     const label=node('label','');label.style.cssText='display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0';
@@ -170,55 +203,88 @@
    }catch(error){if(current()){message.textContent=error.message;action('Reintentar',pausedPanel);}}
   }
   function progress(plan,error,reconnecting=false){
+   const scroll=dialog.scrollTop;
+   const expanded=new Set(Array.from(dialog.querySelectorAll('details[open][data-business-detail]'),
+     detail=>detail.dataset.businessDetail));
+   const focused=document.activeElement?.closest('[data-business-operation]')?.dataset.businessOperation;
+   const copyStatus=dialog.querySelector('.business-copy-status')?.textContent;
    dialog.replaceChildren();node('h2','Preparando tu negocio');
-   if(error==='agent_paused'&&start){pausedPanel();return;}
+   if(error==='agent_paused'&&start&&!scheduleId){pausedPanel();return;}
    if(reconnecting)node('p','Reconectando automáticamente…');
-   else if(error)node('p',businessErrors[error]||error);
+   if(error)node('p',businessErrors[error]||error);
    const bar=node('progress','');bar.max=businessStepCount;bar.value=0;
    const state=plan?.job?.state;
    const failed=plan?.job?.error||plan?.error||(['FAILED','CANCELLED'].includes(state)?state:null);
-   let count=0, index=0;
-   const contentBusy=['CREATED','SCHEDULED','QUEUED','RUNNING'].includes(plan?.content?.state);
-   const canContinue=Boolean(plan?.content?.available && !contentBusy &&
-     !plan?.operations?.[34] && !['REVIEWING','APPROVED','READY_FOR_DELIVERY'].includes(plan?.content?.state));
+   if(failed)node('p',businessErrors[failed]||failed);
+   const tasksById=new Map((plan?.tasks||[]).map(task=>[task.id,task]));
+   const tasksByOperation=new Map((plan?.tasks||[]).filter(task=>task.operation_id!=null)
+     .map(task=>[String(task.operation_id),task]));
+   let count=0,index=0;
    businessStages.forEach((items,p)=>{
     node('h3','Etapa '+(p+1)+' — '+businessStageNames[p]);
     const rows=p===1 ? stageTwo : items.map((item,offset)=>[index+offset+1,item]);
     index+=items.length;
     rows.forEach(([operation,item])=>{
      const evidence=plan?.operations?.[operation];
+     const content=operation===34 ? plan?.content : null;
      const monitor=plan?.monitors?.[operation];
-     const row=node('div','');row.className='business-step';
-     const detail=node('div','',row);node('span',item,detail);
-     let status=integrations[operation]?'integration':'pending';
-     if(research.has(operation)&&plan){
-      if(evidence){status=[15,19,23,24].includes(operation)?'integration':'done';if(status==='done')count++;}
-      else if(failed)status='blocked';
-      else if(['QUEUED','RUNNING'].includes(state))status='running';
-      else if(plan.job?.result_id)status='unconfirmed';
+     const task=tasksByOperation.get(String(operation))||
+       (operation!==1 && evidence?.task_id ? tasksById.get(evidence.task_id) : null);
+     const state=evidence?.state||content?.state||task?.state;
+     const hasResult=typeof evidence?.text==='string'&&evidence.text.trim()!=='';
+     let status=businessStates[state];
+     if(!status){
+      if(hasResult||monitor?.enabled)status='done';
+      else if(content?.available===false)status='waiting';
+      else if(integrations[operation])status='integration';
+      else if(research.has(operation)&&failed)status='blocked';
+      else if(research.has(operation)&&plan?.job?.result_id)status='unconfirmed';
+      else status='pending';
      }
-     if(operation===34){
-      status=evidence?'done':contentBusy?'running':['FAILED','CANCELLED'].includes(plan?.content?.state)?'error':'pending';
-      if(evidence)count++;
+     if(hasResult&&['pending','review','done'].includes(status))status='done';
+     const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true
+       && ['pending','error','blocked','unconfirmed'].includes(status) && !hasResult);
+     const submitting=submissions.has(operation);
+     if(status==='done')count++;
+     const displayStatus=submitting?'requesting':status;
+     const reason=operationErrors.get(operation)||evidence?.error||content?.error||task?.error||
+       (status==='error'?state:null);
+     const legacyContinuation=content?.available===true && state==null && !hasResult && !mayContinue;
+     const signature=JSON.stringify([displayStatus,mayContinue,reason,legacyContinuation,
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor]);
+     const prior=renderedRows.get(operation);
+     if(prior?.signature===signature){dialog.append(prior.row);return;}
+     const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
+     renderedRows.set(operation,{row,signature});
+     node('span',item,row).className='business-step-title';
+     const controls=node('div','',row);controls.className='business-step-controls';
+     if(spinning.has(displayStatus)){
+      const spinner=node('span','',controls);spinner.className='business-operation-spinner';
+      spinner.setAttribute('aria-hidden','true');
      }
+     const badge=node('small',labels[displayStatus],controls);badge.dataset.state=displayStatus;
+     badge.setAttribute('role','status');
+     if(mayContinue&&!submitting)action('Continuar',()=>continueOperation(operation),controls);
+     const detail=node('div','',row);detail.className='business-step-detail';
      if(monitor){
-      status=monitor.enabled?'done':'pending';if(status==='done')count++;
       node('small','Programación '+monitor.id+' · '+(monitor.next_run_at?
-       new Date(monitor.next_run_at).toLocaleString('es-AR'):'Sin próxima corrida'),detail);
-     }else if(evidence){
-      const section=node('details','',detail);node('summary','Ver resultado',section);
+       new Date(monitor.next_run_at).toLocaleString(document.documentElement.lang||'es'):'Sin próxima corrida'),detail);
+     }else if(hasResult){
+      const section=node('details','',detail);section.dataset.businessDetail=operation;
+      section.open=expanded.has(String(operation));
+      node('summary','Ver resultado',section);
       node('p',drafts[operation]||'Resultado de Agents',section);node('p',evidence.text,section);
-      node('small','Tarea '+evidence.task_id+(evidence.result_id?' · Resultado '+evidence.result_id:''),section);
-     }else node('small',integrations[operation]||drafts[operation]||'Agents · Investigación',detail);
-     if(status==='blocked')node('small','Sin resultado confirmado; consultar ejecución.',detail);
-     const badge=node('small',labels[status],row);badge.dataset.state=labels[status];
-     if(operation===34 && canContinue)action('Continuar tarea',()=>load(false,true),detail).disabled=loadingProgress;
-
+      if(evidence.task_id)node('small','Tarea '+evidence.task_id+(evidence.result_id?' · Resultado '+evidence.result_id:''),section);
+     }else if(integrations[operation]||drafts[operation]){
+      node('small',integrations[operation]||drafts[operation],detail);
+     }
+     if(legacyContinuation)node('small',businessErrors.business_operation_continuation_unavailable,detail);
+     if(typeof reason==='string')node('small',businessErrors[reason]||reason,detail);
     });
    });
    bar.value=count;bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
    if(plan?.job){
-    const summary=node('details','');node('summary','Ejecución, tareas y consumo',summary);
+    const summary=node('details','');summary.dataset.businessDetail='execution';summary.open=expanded.has('execution');node('summary','Ejecución, tareas y consumo',summary);
     node('p','Ejecución '+plan.job.id+' · '+state+(plan.job.engine?' · '+plan.job.engine:''),summary);
     for(const task of plan.tasks||[])node('p',task.tool+' · '+task.state+' · '+task.id+(task.error?' · '+task.error:''),summary);
     for(const usage of plan.consumption||[]){
@@ -230,56 +296,85 @@
    if(plan?.schedule)node('p','Programación '+plan.schedule.id+' · '+(plan.schedule.next_run_at?
      new Date(plan.schedule.next_run_at).toLocaleString('es-AR'):'Sin próxima corrida'));
    if(!plan&&!error)node('p','Todavía no hay un negocio en preparación.');
-   if(canContinue)action('Continuar tareas pendientes',()=>load(false,true)).disabled=loadingProgress;
    if(plan)node('p',words[3]);
    if(lastResponse){
     action(words[0],copyJson);
-    const feedback=node('p','');
+    const feedback=node('p',copyStatus||'');
     feedback.className='business-copy-status';
     feedback.setAttribute('role','status');
    }
    if(error&&!reconnecting)action('Reintentar',()=>load(start&&!scheduleId));
    action('Ver mis tareas',()=>{close();show('agentPage');});
    action('Cerrar',close);
+   if(focused)dialog.querySelector('[data-business-operation="'+focused+'"] :is(button,summary)')?.focus({preventScroll:true});
+   dialog.scrollTop=scroll;
   }
-  async function load(create=false,resume=false){
-   if(loadingProgress)return;
-   loadingProgress=true;
+  function scheduleRead(delay){
    clearTimeout(timer);
-   dialog.setAttribute('aria-busy','true');
+   if(current())timer=setTimeout(()=>{if(current())load();},delay);
+  }
+  async function continueOperation(operation){
+   if(!current()||submissions.has(operation)||!scheduleId)return;
+   const controller=new AbortController();
+   const timeout=withDeadline(controller,18000);
+   submissions.set(operation,controller);
+   operationErrors.delete(operation);
+   progress(lastPlan);
    try{
-    const options={credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(18000)};
+    const response=await fetch('/api/consultas/negocio/progreso',{
+     method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
+     headers:{'Content-Type':'application/json','X-DPIA-Action':'continue-operation'},
+     body:JSON.stringify({schedule_id:scheduleId,operation_id:operation})
+    });
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'business_integration_unavailable');
+   }catch(error){
+    if(current())operationErrors.set(operation,error.name==='AbortError'||error instanceof TypeError ?
+      'No se confirmó la solicitud. Consultá el estado.' : error.message);
+   }finally{
+    clearTimeout(timeout);
+    if(current()){
+     // Hold this operation's control until a GET begun after its POST settles.
+     submissions.set(operation,null);
+     if(progressRequest)refreshAfterRead=true;
+     else scheduleRead(0);
+    }
+   }
+  }
+  async function load(create=false){
+   if(progressRequest||!current())return;
+   clearTimeout(timer);
+   const controller=new AbortController();
+   progressRequest=controller;
+   const settled=[...submissions].filter(([,request])=>request===null).map(([operation])=>operation);
+   const timeout=withDeadline(controller,18000);
+   let nextDelay;
+   try{
+    const options={credentials:'same-origin',cache:'no-store',signal:controller.signal};
     if(create)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-DPIA-Action':'start-business'},body:JSON.stringify({objective:original})});
-    if(resume)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-DPIA-Action':'continue-business'},body:JSON.stringify({schedule_id:scheduleId})});
-    const query=!create&&!resume&&scheduleId?'?schedule_id='+encodeURIComponent(scheduleId):'';
+    const query=!create&&scheduleId?'?schedule_id='+encodeURIComponent(scheduleId):'';
     const response=await fetch('/api/consultas/negocio/progreso'+query,options);
     const data=await response.json();
     if(!response.ok){const failure=Error(data.error||'business_integration_unavailable');failure.httpStatus=response.status;throw failure;}
-    if(!dialog.isConnected||account!==identity())return;
+    if(!current())return;
     scheduleId=data.business?.schedule?.id||scheduleId;
-    loadingProgress=false;
+    for(const operation of settled)submissions.delete(operation);
     lastResponse=data;lastPlan=data.business;retryDelay=6000;
     progress(lastPlan);
-    if(['CREATED','SCHEDULED','QUEUED','RUNNING'].includes(lastPlan?.content?.state) ||
-      (lastPlan&&!lastPlan.error&&!lastPlan.job?.result_id&&
-      !['DELIVERED','FAILED','CANCELLED','CORRECTION_REQUIRED'].includes(lastPlan.job?.state))){
-     timer=setTimeout(()=>{if(dialog.isConnected&&account===identity())load();},6000);
-    }
+    if(lastPlan)nextDelay=6000;
    }catch(error){
-    loadingProgress=false;
-    if(!dialog.isConnected||account!==identity())return;
+    if(!current())return;
     const transient=error.name==='TimeoutError'||error.name==='AbortError'||error instanceof TypeError||error.httpStatus>=500||error.httpStatus===429;
-    if(!create&&!resume&&transient){
-     progress(lastPlan,null,true);
-     timer=setTimeout(()=>{if(dialog.isConnected&&account===identity())load(false);},retryDelay);
+    if(transient){
+     progress(lastPlan,create?'No se confirmó la solicitud. Consultá el estado.':null,true);
+     nextDelay=retryDelay;
      retryDelay=Math.min(retryDelay*2,30000);
-    }else if((create||resume)&&transient){
-     progress(lastPlan,'No se confirmó la solicitud. Consultá el estado.',true);
-     action('Consultar estado',()=>load(false));
     }else progress(lastPlan,error.message);
    }finally{
-    loadingProgress=false;
-    dialog.removeAttribute('aria-busy');
+    clearTimeout(timeout);
+    progressRequest=null;
+    if(refreshAfterRead){refreshAfterRead=false;scheduleRead(0);}
+    else if(nextDelay!=null)scheduleRead(nextDelay);
    }
   }
   document.body.append(dialog);dialog.showModal();
@@ -295,7 +390,7 @@
   const resume=document.createElement('button');resume.type='button';resume.className='action-button';
   resume.textContent='Preparando tu negocio';resume.onclick=()=>openBusiness(false);agentHead.append(resume);
  }
- function reset(){document.getElementById('businessPrototype')?.remove();businessIntent=false;preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
+ function reset(){closeBusiness?.(false);businessIntent=false;preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}
  async function request(text,confirmed){const proposed=confirmed?history:[...history,text];const first=savedPrompt;const response=await fetch('/api/consultas/resolver-intencion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({situation:queryJourney,action:action(),message:first,answers:proposed,messages:confirmed?conversation:[...conversation,{role:'user',content:text}],confirmed,proposed_objective:confirmed?objective:null}),signal:AbortSignal.timeout(12000)});const data=await response.json();if(!response.ok)throw Error(data.error||'No se pudo interpretar el pedido');return data;}
  async function submit(){
   if(busy)return;

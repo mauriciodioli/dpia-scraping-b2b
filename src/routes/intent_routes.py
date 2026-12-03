@@ -73,6 +73,7 @@ def business_progress():
         return jsonify(error='session_required'), 401
     objective = schedule_id = None
     resume = False
+    operation_id = None
     if request.method == 'GET' and 'schedule_id' in request.args:
         schedule_id = request.args['schedule_id']
         try:
@@ -87,16 +88,23 @@ def business_progress():
         except ValueError:
             same_origin = False
         action = request.headers.get('X-DPIA-Action')
-        if (action not in ('start-business', 'continue-business')
+        if (action not in ('start-business', 'continue-business', 'continue-operation')
                 or request.headers.get('Sec-Fetch-Site') == 'cross-site'
                 or not same_origin):
             return jsonify(error='invalid_origin'), 403
         if not request.is_json or not 0 < (request.content_length or 0) <= 20000:
             return jsonify(error='invalid_payload'), 400
         payload = request.get_json(silent=True)
-        resume = action == 'continue-business'
+        resume = action in ('continue-business', 'continue-operation')
         if resume:
-            schedule_id = payload.get('schedule_id') if isinstance(payload, dict) and set(payload) == {'schedule_id'} else None
+            fields = {'schedule_id', 'operation_id'} if action == 'continue-operation' else {'schedule_id'}
+            if not isinstance(payload, dict) or set(payload) != fields:
+                return jsonify(error='invalid_payload'), 400
+            schedule_id = payload['schedule_id']
+            if action == 'continue-operation':
+                operation_id = payload['operation_id']
+                if type(operation_id) is not int or not 1 <= operation_id <= 36:
+                    return jsonify(error='invalid_operation'), 400
             try:
                 if str(UUID(schedule_id)) != schedule_id:
                     raise ValueError()
@@ -107,7 +115,7 @@ def business_progress():
             if not isinstance(objective, str) or not 1 <= len(objective.strip()) <= 4000:
                 return jsonify(error='invalid_objective'), 400
     try:
-        response = jsonify(business=relay_business(owner, objective, schedule_id, resume=resume))
+        response = jsonify(business=relay_business(owner, objective, schedule_id, resume=resume, operation_id=operation_id))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
     except PreparationError as error:
