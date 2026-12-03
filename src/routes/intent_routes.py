@@ -72,10 +72,7 @@ def business_progress():
     if type(owner) is not int or owner < 1:
         return jsonify(error='session_required'), 401
     objective = schedule_id = None
-<<<<<<< HEAD
     resume = False
-=======
->>>>>>> origin/master
     if request.method == 'GET' and 'schedule_id' in request.args:
         schedule_id = request.args['schedule_id']
         try:
@@ -89,19 +86,14 @@ def business_progress():
             same_origin = not origin or urlsplit(origin).netloc == request.host
         except ValueError:
             same_origin = False
-<<<<<<< HEAD
         action = request.headers.get('X-DPIA-Action')
         if (action not in ('start-business', 'continue-business')
-=======
-        if (request.headers.get('X-DPIA-Action') != 'start-business'
->>>>>>> origin/master
                 or request.headers.get('Sec-Fetch-Site') == 'cross-site'
                 or not same_origin):
             return jsonify(error='invalid_origin'), 403
         if not request.is_json or not 0 < (request.content_length or 0) <= 20000:
             return jsonify(error='invalid_payload'), 400
         payload = request.get_json(silent=True)
-<<<<<<< HEAD
         resume = action == 'continue-business'
         if resume:
             schedule_id = payload.get('schedule_id') if isinstance(payload, dict) and set(payload) == {'schedule_id'} else None
@@ -116,13 +108,6 @@ def business_progress():
                 return jsonify(error='invalid_objective'), 400
     try:
         response = jsonify(business=relay_business(owner, objective, schedule_id, resume=resume))
-=======
-        objective = payload.get('objective') if isinstance(payload, dict) and set(payload) == {'objective'} else None
-        if not isinstance(objective, str) or not 1 <= len(objective.strip()) <= 4000:
-            return jsonify(error='invalid_objective'), 400
-    try:
-        response = jsonify(business=relay_business(owner, objective, schedule_id))
->>>>>>> origin/master
         response.headers['Cache-Control'] = 'private, no-store'
         return response
     except PreparationError as error:

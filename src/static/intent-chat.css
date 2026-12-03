@@ -94,7 +94,6 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 }
 #queryConversation #intentChatMessages .intent-loading{color:#40394f}
 
-<<<<<<< HEAD
 .business-prototype { overflow-wrap: anywhere; }
 .business-prototype[aria-busy="true"]::before {
   content: "";
@@ -110,7 +109,7 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 @media (prefers-reduced-motion: reduce) {
   .business-prototype[aria-busy="true"]::before { animation: none; }
 }
-=======
+
 /* Business progress: wrap URLs, UUIDs and status labels without horizontal overflow. */
 .business-prototype{overflow-x:hidden;overflow-y:auto;max-width:calc(100vw - 24px);overflow-wrap:anywhere}
 .business-prototype .business-step{align-items:flex-start;flex-wrap:wrap}
@@ -120,4 +119,3 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 .business-prototype .business-json-fallback{box-sizing:border-box;width:100%;min-height:120px;font-size:16px}
 .business-prototype .business-copy-status:empty{display:none}
 @media(max-width:480px){.business-prototype{padding:16px}.business-prototype .business-step{gap:4px}}
->>>>>>> origin/master
