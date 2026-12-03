@@ -79,7 +79,38 @@
   if(document.getElementById('businessPrototype'))return;
   const dialog=document.createElement('dialog');dialog.id='businessPrototype';dialog.className='business-prototype';
   const original=objective, account=identity();
-  let timer, scheduleId, lastPlan=null, retryDelay=6000;
+  let timer, scheduleId, lastPlan=null, lastResponse=null, retryDelay=6000;
+  const translations={
+   es:['Copiar JSON','JSON copiado','No se pudo copiar. Seleccioná el JSON manualmente.','Micrositio pendiente de creación o vinculación'],
+   en:['Copy JSON','JSON copied','Could not copy. Select the JSON manually.','Microsite pending creation or linking'],
+   it:['Copia JSON','JSON copiato','Copia non riuscita. Seleziona il JSON manualmente.','Microsito in attesa di creazione o collegamento'],
+   pt:['Copiar JSON','JSON copiado','Não foi possível copiar. Selecione o JSON manualmente.','Microsite aguardando criação ou vinculação'],
+   fr:['Copier le JSON','JSON copié','Copie impossible. Sélectionnez le JSON manuellement.','Microsite en attente de création ou de liaison'],
+   de:['JSON kopieren','JSON kopiert','Kopieren fehlgeschlagen. JSON manuell auswählen.','Microsite noch nicht erstellt oder verknüpft'],
+   pl:['Kopiuj JSON','Skopiowano JSON','Nie udało się skopiować. Zaznacz JSON ręcznie.','Mikrowitryna oczekuje na utworzenie lub powiązanie']
+  };
+  const words=translations[(document.documentElement.lang||'es').split('-')[0]]||translations.es;
+  function exportJson(){
+   // Preserve the server projection, not the rendered DOM. Drop credential fields recursively.
+   return JSON.stringify(lastResponse,(key,value)=>{
+    if(/(?:password|passwd|secret|credential|authorization|cookie|signature|api.?key|access.?token|refresh.?token|auth.?token|bearer|private.?key|session.?token)/i.test(key)||/^(token|headers)$/i.test(key))return undefined;
+    if(typeof value==='string')return value.replace(/Bearer\s+[^\s,;"']+/gi,'Bearer [REDACTED]').replace(/([?&](?:token|key|signature|secret|password|code|access_token|api_key)=)[^&#\s]+/gi,'$1[REDACTED]');
+    return value;
+   },2);
+  }
+  async function copyJson(){
+   if(!lastResponse||account!==identity())return;
+   const value=exportJson();
+   try{
+    await navigator.clipboard.writeText(value);
+    if(dialog.isConnected&&account===identity())dialog.querySelector('.business-copy-status')?.replaceChildren(words[1]);
+   }catch{
+    if(!dialog.isConnected||account!==identity())return;
+    const field=node('textarea','');field.className='business-json-fallback';field.readOnly=true;field.value=value;
+    field.setAttribute('aria-label',words[0]);field.focus();field.select();
+    dialog.querySelector('.business-copy-status')?.replaceChildren(words[2]);
+   }
+  }
   const node=(tag,value,parent=dialog)=>{const n=document.createElement(tag);n.textContent=value;parent.append(n);return n;};
   const action=(label,fn)=>{const b=node('button',label);b.type='button';b.className='primary';b.addEventListener('click',fn);return b;};
   function close(){clearTimeout(timer);dialog.close();dialog.remove();button.focus();}
@@ -171,7 +202,7 @@
    });
    bar.value=count;node('p',count+' de '+businessStepCount+' operaciones completadas');bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
    if(plan?.job){
-    const summary=node('details','');summary.open=!!failed;node('summary','Ejecución, tareas y consumo',summary);
+    const summary=node('details','');summary.open=false;node('summary','Ejecución, tareas y consumo',summary);
     node('p','Ejecución '+plan.job.id+' · '+state+(plan.job.engine?' · '+plan.job.engine:''),summary);
     for(const task of tasks)node('p',task.tool+' · '+task.state+' · '+task.id+(task.error?' · '+task.error:''),summary);
     for(const usage of plan.consumption||[]){
@@ -183,7 +214,13 @@
    if(plan?.schedule)node('p','Programación '+plan.schedule.id+' · '+(plan.schedule.next_run_at?
      new Date(plan.schedule.next_run_at).toLocaleString('es-AR'):'Sin próxima corrida'));
    if(!plan&&!error)node('p','Todavía no hay un negocio en preparación.');
-   const bot=node('a','Abrir Bot421 para gestionar el micrositio y su catálogo');bot.href='https://dpia.site/';
+   // The current Agents projection has no verified microsite/editor contract.
+   // Do not redirect to the generic landing page as if creation had succeeded.
+   if(plan)node('p',words[3]);
+   if(lastResponse){
+    action(words[0],copyJson);
+    const feedback=node('p','');feedback.className='business-copy-status';feedback.setAttribute('role','status');
+   }
    if(error&&!reconnecting)action('Reintentar',()=>load(start&&!scheduleId));
    action('Ver mis tareas',()=>{close();show('agentPage');});
    action('Cerrar',close);
@@ -199,7 +236,7 @@
     if(!response.ok){const failure=Error(data.error||'business_integration_unavailable');failure.httpStatus=response.status;throw failure;}
     if(!dialog.isConnected||account!==identity())return;
     scheduleId=data.business?.schedule?.id||scheduleId;
-    lastPlan=data.business;retryDelay=6000;
+    lastResponse=data;lastPlan=data.business;retryDelay=6000;
     progress(lastPlan);
     if(data.business&&!data.business.error&&!data.business.job?.result_id&&
       !['DELIVERED','FAILED','CANCELLED','CORRECTION_REQUIRED'].includes(data.business.job?.state)){
