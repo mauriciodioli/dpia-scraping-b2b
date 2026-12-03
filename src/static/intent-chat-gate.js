@@ -351,12 +351,38 @@
    bar.value=count;bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
    if(plan?.job){
     const summary=node('details','');summary.dataset.businessDetail='execution';summary.open=expanded.has('execution');node('summary','Ejecución, tareas y consumo',summary);
-    node('p','Ejecución '+plan.job.id+' · '+state+(plan.job.engine?' · '+plan.job.engine:''),summary);
-    for(const task of plan.tasks||[])node('p',task.tool+' · '+task.state+' · '+task.id+(task.error?' · '+task.error:''),summary);
-    for(const usage of plan.consumption||[]){
-     node('p',usage.provider_id+' · '+(usage.calls??'—')+' llamadas · '+(usage.input_tokens??'—')+'/'+
-      (usage.output_tokens??'—')+' tokens · '+(usage.verified?'Verificado':'Estimado')+
-      (usage.cost!=null?' · '+usage.cost+' '+usage.currency:''),summary);
+    const usages=plan.consumption||[];
+    const fmt=value=>value==null?'—':Number(value).toLocaleString('es-AR');
+    const total=key=>usages.reduce((sum,u)=>sum+(Number(u[key])||0),0);
+    const input=total('input_tokens'),output=total('output_tokens');
+    node('h3','Consumo de recursos',summary);
+    const wrap=node('div','',summary);wrap.style.overflowX='auto';
+    const table=node('table','',wrap);table.style.cssText='width:100%;border-collapse:collapse;font-size:13px';
+    const addRow=(parent,values,header=false)=>{
+     const tr=node('tr','',parent);
+     values.forEach((value,i)=>{const cell=node(header?'th':'td',String(value),tr);cell.style.cssText='padding:9px 6px;border-bottom:1px solid #e1e3ea;text-align:'+(i===0?'left':'right');if(header)cell.style.fontWeight='700';});
+    };
+    addRow(node('thead','',table),['Proveedor','Llamadas','Entrada','Salida','Medición'],true);
+    const tbody=node('tbody','',table);
+    for(const u of usages)addRow(tbody,[u.provider_id==='openai.codex'?'Codex':u.provider_id==='mcp'?'MCP':u.provider_id,fmt(u.calls),fmt(u.input_tokens),fmt(u.output_tokens),u.verified?'Verificado':'Estimado']);
+    addRow(node('tfoot','',table),['Total',fmt(total('calls')),fmt(input),fmt(output),''],true);
+    const card=node('div','',summary);card.style.cssText='background:#fff;border:1px solid #d9dce5;border-radius:12px;padding:16px;margin:16px 0';
+    node('p',usages.some(u=>!u.verified&&(u.input_tokens!=null||u.output_tokens!=null))?'Consumo total de tokens (incluye estimaciones)':'Consumo total de tokens registrados',card);
+    const amount=node('strong',fmt(input+output)+' tokens',card);amount.style.fontSize='24px';
+    if(input+output>0){
+     const track=node('div','',card);track.style.cssText='display:flex;height:12px;border-radius:8px;overflow:hidden;margin:12px 0';
+     const left=node('div','',track);left.style.cssText='background:#ffb719;width:'+(100*input/(input+output))+'%';
+     const right=node('div','',track);right.style.cssText='background:#55518c;flex:1';
+     track.setAttribute('role','img');track.setAttribute('aria-label','Entrada '+fmt(input)+' tokens; salida '+fmt(output)+' tokens');
+     node('p','Entrada: '+fmt(input)+' · Salida: '+fmt(output),card);
+    }
+    node('small','Los tokens estimados no representan un cargo confirmado.',card);
+    for(const u of usages.filter(u=>u.cost!=null))node('p',u.provider_id+' · Costo registrado: '+u.cost+' '+(u.currency||'')+' · '+(u.verified?'Verificado':'Estimado'),card);
+    const technical=node('details','',summary);technical.dataset.businessDetail='execution-technical';technical.open=expanded.has('execution-technical');
+    node('summary','Detalle técnico de ejecuciones y tareas',technical);
+    for(const run of plan.executions?.length?plan.executions:[plan.job]){
+     node('p','Ejecución '+run.id+' · '+(run.state||'')+' · '+(run.engine||''),technical);
+     for(const task of (run.tasks||plan.tasks||[]))node('p',task.tool+' · '+(labels[businessStates[task.state]]||task.state)+' · '+task.id+(task.error?' · '+task.error:''),technical);
     }
    }
    if(plan?.schedule)node('p','Programación '+plan.schedule.id+' · '+(plan.schedule.next_run_at?
