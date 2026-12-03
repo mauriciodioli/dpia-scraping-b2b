@@ -11,15 +11,23 @@ from services.agent_activation import PATH
 from services.query_preparation import PreparationError
 
 
+<<<<<<< HEAD
 def relay_business(owner, objective=None, schedule_id=None, *, resume=False):
+=======
+def relay_business(owner, objective=None, schedule_id=None):
+>>>>>>> origin/master
     base = current_app.config.get('AGENTS_INTERNAL_URL', '').rstrip('/')
     secret = current_app.config.get('PWA_ACTIVATION_SECRET', '')
     location = urlsplit(base)
     if (not secret or location.scheme not in ('http', 'https') or not location.hostname
             or location.username or location.password or location.path or location.query or location.fragment):
         raise PreparationError('business_integration_unavailable', 503)
+<<<<<<< HEAD
     operation = 'continue_business' if resume else 'start_business' if objective is not None else 'business_progress'
     payload = {'operation': operation, 'owner_id': owner}
+=======
+    payload = {'operation': 'business_progress' if objective is None else 'start_business', 'owner_id': owner}
+>>>>>>> origin/master
     if objective is not None:
         payload['objective'] = objective
     elif schedule_id is not None:
@@ -36,8 +44,12 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False):
         if response.status_code == 409 and isinstance(data, dict):
             error = data.get('error')
             code = error.get('code') if isinstance(error, dict) else error
+<<<<<<< HEAD
             if code in ('business_agent_required', 'business_budget_insufficient', 'agent_paused',
                         'business_dependencies_pending', 'business_codex_unavailable'):
+=======
+            if code in ('business_agent_required', 'business_budget_insufficient', 'agent_paused'):
+>>>>>>> origin/master
                 raise PreparationError(code, 409)
         if response.status_code != 200 or not isinstance(data, dict) or data.get('owner_id') != owner:
             raise ValueError()
