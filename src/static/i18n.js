@@ -717,3 +717,20 @@ Object.assign(DPIA_TRANSLATIONS,{
  'Esta operación todavía no puede continuar.':['This operation cannot continue yet.','Nie można jeszcze kontynuować tej operacji.','Questa operazione non può ancora proseguire.'],
  'Esta operación ya está activa.':['This operation is already active.','Ta operacja jest już aktywna.','Questa operazione è già attiva.']
 });
+
+Object.assign(DPIA_TRANSLATIONS, {
+ 'Código postal':['Postal code','Kod pocztowy','Codice postale'],
+ 'Ámbito':['Interest area','Obszar','Ambito'],
+ 'Categoría':['Category','Kategoria','Categoria'],
+ 'Descripción':['Description','Opis','Descrizione'],
+ 'Confirmá los datos del micrositio':['Confirm microsite details','Potwierdź dane mikrowitryny','Conferma i dati del microsito'],
+ 'Confirmar y crear micrositio':['Confirm and create microsite','Potwierdź i utwórz mikrowitrynę','Conferma e crea il microsito'],
+ 'Título de la publicación':['Publication title','Tytuł publikacji','Titolo della pubblicazione'],
+ 'Imagen comercial ilustrativa':['Illustrative business image','Ilustracyjne zdjęcie firmy','Immagine illustrativa dell’attività'],
+ 'Seleccioná una opción':['Choose an option','Wybierz opcję','Seleziona un’opzione'],
+ 'No se pudieron cargar los datos comerciales.':['Could not load business details.','Nie udało się wczytać danych firmy.','Impossibile caricare i dati dell’attività.'],
+ 'No se pudo confirmar la creación del micrositio.':['Could not confirm microsite creation.','Nie udało się potwierdzić utworzenia mikrowitryny.','Impossibile confermare la creazione del microsito.'],
+ 'Creando micrositio…':['Creating microsite…','Tworzenie mikrowitryny…','Creazione del microsito…'],
+ 'Ámbito sugerido':['Suggested interest','Sugerowany obszar','Ambito suggerito'],
+ 'Categoría sugerida':['Suggested category','Sugerowana kategoria','Categoria suggerita']
+});

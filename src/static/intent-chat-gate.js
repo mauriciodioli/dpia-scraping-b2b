@@ -54,7 +54,7 @@
  const businessStepCount=businessStages.reduce((sum,items)=>sum+items.length,0)+3;
  const research=new Set([1,2,3,4,5,6,7,8,9,14,15,16,17,19,20,23,24,25,33]);
  const integrations={
-  10:'Falta integrar la creación autorizada del perfil del micrositio en Bot421.',
+  10:'La publicación del micrositio no está disponible.',
   35:'Falta conectar los artefactos de Codex con la galería multimedia.',
   36:'Requiere un micrositio verificado y una tarea de video autorizada.',
   11:'Catálogo de Bot421. Falta importar el catálogo y confirmar sus imágenes.',
@@ -152,6 +152,7 @@
    progressRequest?.abort();
    for(const controller of submissions.values())controller?.abort();
    submissions.clear();
+   dialog.querySelector('.business-publication-dialog')?.close();
    dialog.close();dialog.remove();
    closeBusiness=null;
    if(restoreFocus)button.focus();
@@ -172,7 +173,8 @@
    }finally{clearTimeout(timeout);}
   }
   async function pausedPanel(){
-   dialog.replaceChildren();node('h2','Preparando tu negocio');
+   for(const child of [...dialog.children])if(!child.matches('.business-publication-dialog'))child.remove();
+   node('h2','Preparando tu negocio');
    const message=node('p','Consultando estado…');
    action('Cerrar',close);
    try{
@@ -237,7 +239,8 @@
      detail=>detail.dataset.businessDetail));
    const focused=document.activeElement?.closest('[data-business-operation]')?.dataset.businessOperation;
    const copyStatus=dialog.querySelector('.business-copy-status')?.textContent;
-   dialog.replaceChildren();node('h2','Preparando tu negocio');
+   for(const child of [...dialog.children])if(!child.matches('.business-publication-dialog'))child.remove();
+   node('h2','Preparando tu negocio');
    if(error==='agent_paused'&&start&&!scheduleId){pausedPanel();return;}
    if(reconnecting)node('p','Reconectando automáticamente…');
    if(error)node('p',businessErrors[error]||error);
@@ -283,7 +286,7 @@
      const ownTasks=(plan?.tasks||[]).filter(task=>String(task.operation_id)===String(operation)
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
-     const signature=JSON.stringify([displayStatus,mayContinue,showContinue,waitingFor,reason,legacyContinuation,site,
+     const signature=JSON.stringify([displayStatus,mayContinue,showContinue,waitingFor,reason,legacyContinuation,site,evidence?.needs_confirmation,
        evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
@@ -297,8 +300,12 @@
      }
      const badge=node('small',labels[displayStatus],controls);badge.dataset.state=displayStatus;
      badge.setAttribute('role','status');
-     if(showContinue&&!submitting){const next=action(status==='error'?'Reintentar':'Continuar',()=>continueOperation(operation),controls);next.disabled=!mayContinue;}
-
+     if(showContinue&&!submitting){
+      const needsConfirmation=operation===10&&evidence?.needs_confirmation;
+      const next=action(status==='error'&&!needsConfirmation?'Reintentar':'Continuar',
+       ()=>needsConfirmation?confirmMicrosite(plan):continueOperation(operation),controls);
+      next.disabled=!mayContinue;
+     }
      const detail=node('div','',row);detail.className='business-step-detail';
      if(monitor){
       node('small','Programación '+monitor.id+' · '+(monitor.next_run_at?
@@ -308,7 +315,6 @@
       section.open=expanded.has(String(operation));
       node('summary','Ver resultado',section);
       node('strong',drafts[operation]||'Resultado de Agents',section);renderBusinessResult(section,evidence.text);
-      
      }else if(waitingFor.length){
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
@@ -405,7 +411,154 @@
    clearTimeout(timer);
    if(current())timer=setTimeout(()=>{if(current())load();},delay);
   }
-  async function continueOperation(operation){
+  async function confirmMicrosite(plan){
+   if(dialog.querySelector('.business-publication-dialog')||submissions.has(10))return;
+   const tr=text=>window.DPIAI18N?.translate(text)||text;
+   const editor=node('dialog','');editor.className='business-publication-dialog';
+   const controller=new AbortController();
+   editor.addEventListener('close',()=>{controller.abort();editor.remove();});
+   const heading=node('h2',tr('Confirmá los datos del micrositio'),editor);
+   heading.id='business-publication-heading';editor.setAttribute('aria-labelledby',heading.id);
+   const form=node('form','',editor);
+   const draft=plan.operations?.[10]?.confirmed_context||plan.operations?.[34]?.content||{};
+   const objective=plan.schedule?.configuration?.request?.objective||'';
+   const key=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase();
+   const mentions=value=>key(value)&&(' '+key(objective).replace(/[^\p{L}\p{N}]+/gu,' ')+' ')
+     .includes(' '+key(value).replace(/[^\p{L}\p{N}]+/gu,' ')+' ');
+   const choose=(items,predicate)=>{const matches=items.filter(predicate);return matches.length===1?matches[0]:null;};
+   const field=(label,tag='select')=>{
+    const wrapper=node('label',tr(label),form);
+    const input=node(tag,'',wrapper);input.required=true;return input;
+   };
+   const country=field('País'),city=field('Ciudad'),postal=field('Código postal'),language=field('Idioma');
+   const scope=field('Ámbito'),suggestScope=node('small','',form);
+   const category=field('Categoría'),suggestCategory=node('small','',form);
+   const title=field('Título de la publicación','input'),description=field('Descripción','textarea');
+   title.maxLength=120;title.value=draft.title||'';
+   description.maxLength=1000;description.value=draft.description||'';
+   const gallery=node('div','',form);gallery.className='business-publication-gallery';
+   for(const picture of plan.operations?.[35]?.images||[]){
+    if(!/^https:\/\/storage\.googleapis\.com\/bucket_202404\/business\/[1-9]\d*\/[0-9a-f-]{36}-[0-9a-f]{64}\.png$/.test(picture.url))continue;
+    const image=node('img','',gallery);image.alt=tr('Imagen comercial ilustrativa');
+    image.referrerPolicy='no-referrer';image.src=picture.url;
+   }
+   const message=node('p','',form);message.setAttribute('role','status');
+   const confirm=node('button',tr('Confirmar y crear micrositio'),form);confirm.className='primary';
+   const cancel=action(tr('Cancelar'),()=>editor.close(),form);
+   let countries=[],locations=[],revision=0;
+   const options=(select,items,selected)=>{
+    select.replaceChildren(new Option(tr('Seleccioná una opción'),''),
+      ...items.map(([id,label])=>new Option(label,id)));
+    select.value=String(selected??'');
+   };
+   const reset=(...fields)=>fields.forEach(select=>options(select,[]));
+   reset(country,city,postal,language,scope,category);
+   async function fetchData(url){
+    const response=await fetch(url,{credentials:'same-origin',cache:'no-store',signal:controller.signal});
+    if(!response.ok)throw Error('catalog');
+    return response.json();
+   }
+   function refresh(update){
+    const id=++revision;confirm.disabled=true;message.textContent='';
+    return Promise.resolve().then(()=>update(id)).catch(()=>{
+     if(id===revision&&!controller.signal.aborted)message.textContent=tr('No se pudieron cargar los datos comerciales.');
+    }).finally(()=>{if(id===revision)confirm.disabled=!form.checkValidity();});
+   }
+   async function loadCategories(id,initial){
+    reset(category);suggestCategory.textContent='';
+    if(!scope.value)return;
+    const args=new URLSearchParams({idioma:language.value,codigo_postal_id:postal.value,ambito_id:scope.value});
+    const {categorias}=await fetchData('/api/catalogos/categorias?'+args);
+    if(id!==revision)return;
+    const rows=categorias.filter(item=>item.ambito_ids.includes(Number(scope.value)));
+    const categoryHint=key(draft.category||objective).includes('empanadas')?'Empanadas':draft.category;
+    const match=initial&&choose(rows,item=>item.categoria_id===draft.categoria_id||
+     key(item.nombre)===key(draft.category)||key(item.nombre)===key(categoryHint));
+    if(!match&&categoryHint)suggestCategory.textContent=tr('Categoría sugerida')+' · '+categoryHint;
+    options(category,rows.map(item=>[item.categoria_id,item.nombre]),match?.categoria_id);
+   }
+   async function loadScopes(id,initial){
+    reset(scope,category);suggestScope.textContent=suggestCategory.textContent='';
+    if(!postal.value||!language.value)return;
+    const args=new URLSearchParams({idioma:language.value,codigo_postal_id:postal.value});
+    const {ambitos}=await fetchData('/api/catalogos/ambitos?'+args);
+    if(id!==revision)return;
+    const hint=choose(ambitos,item=>mentions(item.nombre) || (/empanadas/.test(key(draft.category||objective))
+      && /^(alimentos|gastronomia)$/.test(key(item.nombre))));
+    const match=initial&&(choose(ambitos,item=>item.ambito_id===draft.ambito_id||key(item.nombre)===key(draft.scope))||hint);
+    const scopeHint=draft.scope||(/empanadas/.test(key(draft.category||objective))?'Gastronomía':'');
+    if(!match&&scopeHint)suggestScope.textContent=tr('Ámbito sugerido')+' · '+scopeHint;
+    options(scope,ambitos.map(item=>[item.ambito_id,item.nombre]),match?.ambito_id);
+    await loadCategories(id,initial);
+   }
+   async function chooseCity(id,initial){
+    const rows=locations.filter(row=>key(row.ciudad)===city.value);
+    const match=initial&&choose(rows,row=>row.id===draft.codigo_postal_id||row.codigoPostal===String(draft.postal_code??''));
+    options(postal,rows.map(row=>[row.id,row.codigoPostal]),match?.id||(rows.length===1?rows[0].id:null));
+    await loadScopes(id,initial);
+   }
+   async function loadCountry(id,initial){
+    reset(city,postal,language,scope,category);locations=[];
+    suggestScope.textContent=suggestCategory.textContent='';
+    const selected=countries.find(item=>item.pais===country.value);
+    if(!selected)return;
+    const {locations:rows}=await fetchData('/api/consultas/negocio/ubicaciones?'+new URLSearchParams({country:country.value}));
+    if(id!==revision)return;
+    locations=rows;
+    const normalizeLanguage=value=>({in:'en',espanol:'es',english:'en',italiano:'it',polski:'pl'}[key(value)]||value);
+    const codes=[...new Set([...(selected.idiomas||[]), ...rows.map(row=>row.idioma)]
+     .map(normalizeLanguage).filter(code=>/^[a-z]{2,3}(?:-[a-zA-Z0-9]{2,8})?$/.test(code)))];
+    const names=typeof Intl.DisplayNames==='function' ?
+     new Intl.DisplayNames([document.documentElement.lang||'es'],{type:'language',fallback:'code'}) : null;
+    const preferred=initial&&normalizeLanguage(draft.language);
+    options(language,codes.map(code=>[code,names?.of(code)||code]),
+     codes.includes(preferred)?preferred:codes.length===1?codes[0]:null);
+    const grouped=new Map();
+    for(const row of rows){
+     const cityKey=key(row.ciudad);
+     if(!grouped.has(cityKey))grouped.set(cityKey,{name:row.ciudad,postcodes:[]});
+     grouped.get(cityKey).postcodes.push(row.codigoPostal);
+    }
+    const match=initial&&(choose([...grouped],([value])=>value===key(draft.city))||
+      choose([...grouped],([,value])=>mentions(value.name)));
+    options(city,[...grouped].sort((a,b)=>a[1].name.localeCompare(b[1].name)).map(([id,value])=>
+     [id,value.name+' · '+value.postcodes.slice(0,3).join(', ')+(value.postcodes.length>3?'…':'')]),match?.[0]);
+    await chooseCity(id,initial);
+   }
+   country.onchange=()=>refresh(id=>loadCountry(id,false));
+   city.onchange=()=>refresh(id=>chooseCity(id,false));
+   postal.onchange=language.onchange=()=>refresh(id=>loadScopes(id,true));
+   scope.onchange=()=>refresh(id=>loadCategories(id,true));
+   form.addEventListener('input',()=>{if(!submissions.has(10)&&!cancel.disabled)confirm.disabled=!form.checkValidity();});
+   form.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if(confirm.disabled||submissions.has(10))return;
+    confirm.disabled=cancel.disabled=true;
+    const controls=[...form.elements].filter(control=>control!==confirm&&control!==cancel);
+    controls.forEach(control=>control.disabled=true);
+    const indicator=node('span','',message);indicator.className='business-operation-spinner';
+    indicator.setAttribute('aria-hidden','true');message.append(' '+tr('Creando micrositio…'));
+    try{
+     if(await continueOperation(10,{codigo_postal_id:Number(postal.value),ambito_id:Number(scope.value),
+      categoria_id:Number(category.value),language:language.value,title:title.value,description:description.value}))editor.close();
+    }catch(error){
+     message.textContent=tr(businessErrors[error.message]||'No se pudo confirmar la creación del micrositio.');
+    }finally{
+     indicator.remove();controls.forEach(control=>control.disabled=false);confirm.disabled=cancel.disabled=false;
+    }
+   });
+   editor.addEventListener('cancel',event=>{event.stopPropagation();if(cancel.disabled)event.preventDefault();});
+   editor.showModal();
+   await refresh(async id=>{
+    ({locations:countries}=await fetchData('/api/consultas/negocio/ubicaciones'));
+    if(id!==revision)return;
+    const match=choose(countries,item=>mentions(item.pais))||
+     choose(countries,item=>key(item.pais)===key(draft.country));
+    options(country,countries.map(item=>[item.pais,item.pais]),match?.pais);
+    await loadCountry(id,true);
+   });
+  }
+  async function continueOperation(operation, publicationContext){
    if(!current()||submissions.has(operation)||!scheduleId)return;
    const controller=new AbortController();
    const timeout=withDeadline(controller,18000);
@@ -416,11 +569,14 @@
     const response=await fetch('/api/consultas/negocio/progreso',{
      method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,
      headers:{'Content-Type':'application/json','X-DPIA-Action':'continue-operation'},
-     body:JSON.stringify({schedule_id:scheduleId,operation_id:operation})
+     body:JSON.stringify({schedule_id:scheduleId,operation_id:operation,
+      ...(publicationContext&&{publication_context:publicationContext})})
     });
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'business_integration_unavailable');
+    return true;
    }catch(error){
+    if(publicationContext)throw error;
     if(current())operationErrors.set(operation,error.name==='AbortError'||error instanceof TypeError ?
       'No se confirmó la solicitud. Consultá el estado.' : error.message);
    }finally{

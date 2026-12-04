@@ -11,7 +11,7 @@ from services.agent_activation import PATH
 from services.query_preparation import PreparationError
 
 
-def relay_business(owner, objective=None, schedule_id=None, *, resume=False, operation_id=None):
+def relay_business(owner, objective=None, schedule_id=None, *, resume=False, operation_id=None, publication_context=None):
     base = current_app.config.get('AGENTS_INTERNAL_URL', '').rstrip('/')
     secret = current_app.config.get('PWA_ACTIVATION_SECRET', '')
     location = urlsplit(base)
@@ -26,6 +26,8 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
         payload['schedule_id'] = schedule_id
     if operation_id is not None:
         payload['operation_id'] = operation_id
+    if publication_context is not None:
+        payload['publication_context'] = publication_context
     raw = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     stamp = str(int(time.time()))
     signature = hmac.new(secret.encode(), stamp.encode() + b'\n' + PATH.encode() + b'\n' + raw,
@@ -42,7 +44,7 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
                 raise PreparationError('business_operation_continuation_unavailable', 409)
             if code in ('business_agent_required', 'business_budget_insufficient', 'agent_paused',
                         'business_dependencies_pending', 'business_codex_unavailable',
-                        'business_operation_not_ready', 'business_operation_already_active', 'schedule_not_found'):
+                        'business_publication_context_missing', 'business_operation_not_ready', 'business_operation_already_active', 'schedule_not_found'):
                 raise PreparationError(code, response.status_code)
         if response.status_code != 200 or not isinstance(data, dict) or data.get('owner_id') != owner:
             raise ValueError()

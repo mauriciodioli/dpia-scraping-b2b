@@ -61,6 +61,24 @@ def resolve_intention():
     except ValueError as exc:
         return jsonify(success=False, error=str(exc)), 400
 
+@intent_bp.get('/negocio/ubicaciones')
+def business_locations():
+    from services.business_publication import publication_locations
+    from services.query_preparation import PreparationError
+
+    if type(session.get('user_id')) is not int:
+        return jsonify(error='session_required'), 401
+    country = request.args.get('country')
+    if country is not None and not 1 <= len(country.strip()) <= 100:
+        return jsonify(error='invalid_payload'), 400
+    try:
+        response = jsonify(locations=publication_locations(country))
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
+    except PreparationError as error:
+        return jsonify(error=str(error)), error.status
+
+
 @intent_bp.route('/negocio/progreso', methods=['GET', 'POST'])
 def business_progress():
     from urllib.parse import urlsplit
@@ -74,6 +92,7 @@ def business_progress():
     objective = schedule_id = None
     resume = False
     operation_id = None
+    publication_context = None
     if request.method == 'GET' and 'schedule_id' in request.args:
         schedule_id = request.args['schedule_id']
         try:
@@ -98,6 +117,11 @@ def business_progress():
         resume = action in ('continue-business', 'continue-operation')
         if resume:
             fields = {'schedule_id', 'operation_id'} if action == 'continue-operation' else {'schedule_id'}
+            if isinstance(payload, dict) and action == 'continue-operation' and 'publication_context' in payload:
+                if payload.get('operation_id') != 10 or not isinstance(payload['publication_context'], dict):
+                    return jsonify(error='invalid_payload'), 400
+                fields.add('publication_context')
+                publication_context = payload['publication_context']
             if not isinstance(payload, dict) or set(payload) != fields:
                 return jsonify(error='invalid_payload'), 400
             schedule_id = payload['schedule_id']
@@ -115,7 +139,19 @@ def business_progress():
             if not isinstance(objective, str) or not 1 <= len(objective.strip()) <= 4000:
                 return jsonify(error='invalid_objective'), 400
     try:
-        response = jsonify(business=relay_business(owner, objective, schedule_id, resume=resume, operation_id=operation_id))
+        if publication_context is not None:
+            from services.business_publication import confirm_publication
+
+            plan = relay_business(owner, schedule_id=schedule_id)
+            operation = (plan or {}).get('operations', {}).get('10', {})
+            if not plan:
+                return jsonify(error='schedule_not_found'), 404
+            if operation.get('can_continue'):
+                publication_context = confirm_publication(publication_context, owner)
+            else:
+                publication_context = None
+        response = jsonify(business=relay_business(owner, objective, schedule_id, resume=resume,
+            operation_id=operation_id, publication_context=publication_context))
         response.headers['Cache-Control'] = 'private, no-store'
         return response
     except PreparationError as error:

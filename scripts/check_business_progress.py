@@ -160,7 +160,7 @@ def test_business_modal_tracks_parallel_operations_and_preserves_existing_result
         expect(row(34).locator('[data-state=running]')).to_have_text('En ejecución')
         expect(row(35).locator('[data-state=queued]')).to_have_text('En cola')
         expect(row(23)).to_contain_text('Proveedor no disponible')
-        expect(row(23).get_by_role('button',name='Continuar')).to_be_enabled()
+        expect(row(23).get_by_role('button',name='Reintentar')).to_be_enabled()
         expect(row(7).locator('details')).to_have_attribute('open', '')
         expect(row(7)).to_contain_text('Resultado conservado de proveedores de empanadas en Guadalajara.')
         assert modal.evaluate('(node) => node.scrollTop') == scroll
@@ -189,3 +189,180 @@ def test_business_modal_tracks_parallel_operations_and_preserves_existing_result
         expect(row(34)).to_contain_text('Pendiente de revisión humana')
         expect(row(34).get_by_role('button', name='Continuar')).to_have_count(0)
         browser.close()
+
+
+def test_microsite_confirmation_reuses_bot_locations_and_validates_catalog_ids():
+    from types import SimpleNamespace
+    from model.codigoPostal import CodigoPostal
+    from model.usuario import Usuario
+    from services.business_publication import confirm_publication
+    from utils.db import db
+
+    app = Flask(__name__)
+    app.config.update(SECRET_KEY='test-session', SQLALCHEMY_DATABASE_URI='sqlite:///:memory:')
+    db.init_app(app)
+    app.register_blueprint(intent_bp)
+    client = app.test_client()
+    path = '/api/consultas/negocio/ubicaciones'
+    assert client.get(path).status_code == 401
+    with client.session_transaction() as state:
+        state['user_id'] = 7
+    cities = [{'id': 42, 'pais': 'México', 'ciudad': 'Guadalajara', 'codigoPostal': '44100', 'idioma': 'es'},
+              {'id': 43, 'pais': 'México', 'ciudad': 'Guadalajara', 'codigoPostal': '44200', 'idioma': 'es'}]
+    countries = [{'pais': 'México', 'code': 'MX', 'idiomas': ['es']}]
+    with patch('services.business_publication.requests.post') as bot:
+        def reply(url, **options):
+            data = cities if options['json'] else countries
+            assert options['allow_redirects'] is False
+            return SimpleNamespace(status_code=200, raise_for_status=lambda: None,
+                                   json=lambda: {'ok': True, 'data': data})
+        bot.side_effect = reply
+        assert client.get(path).json['locations'] == countries
+        assert client.get(path, query_string={'country': 'México'}).json['locations'] == cities
+        assert bot.call_count == 2
+
+    catalog = {'ambitos': [{'ambito_id': 10, 'nombre': 'Gastronomía'}],
+               'categorias': [{'categoria_id': 11, 'ambito_ids': [10], 'nombre': 'Empanadas'}]}
+    payload = {'codigo_postal_id': 42, 'ambito_id': 10, 'categoria_id': 11,
+               'language': 'es', 'title': 'Empanadas GDL', 'description': 'Recién horneadas.'}
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    url = '/api/consultas/negocio/progreso'
+    body = {'schedule_id': schedule, 'operation_id': 10, 'publication_context': payload}
+    headers = {'X-DPIA-Action': 'continue-operation'}
+    with app.app_context(), patch('services.business_publication.DPIAClient.catalog',
+                                 side_effect=lambda name, filters: {name: catalog[name]}):
+        Usuario.__table__.create(db.engine)
+        CodigoPostal.__table__.create(db.engine)
+        db.session.execute(Usuario.__table__.insert().values(id=7, correo_electronico='fixture@example.test', activo=True))
+        db.session.add(CodigoPostal('44100', 'Guadalajara', 'México'))
+        db.session.flush()
+        db.session.query(CodigoPostal).update({'id': 42})
+        db.session.commit()
+        verified = confirm_publication(payload, 7)
+        assert verified['country'] == 'México' and verified['postal_code'] == '44100'
+        with patch('services.business_progress.relay_business') as relay:
+            relay.return_value = None
+            assert client.post(url, json=body, headers=headers).status_code == 404
+            relay.assert_called_once_with(7, schedule_id=schedule)
+            relay.reset_mock()
+            relay.return_value = {'operations': {'10': {'can_continue': True}}}
+            bad = {**payload, 'categoria_id': 999}
+            assert client.post(url, json={**body, 'publication_context': bad}, headers=headers).status_code == 400
+            relay.assert_called_once_with(7, schedule_id=schedule)
+            relay.reset_mock()
+            assert client.post(url, json=body, headers=headers).status_code == 200
+            assert relay.call_args.kwargs['publication_context'] == verified
+
+
+def test_microsite_modal_cancels_then_confirms_the_selected_guadalajara_postal_code():
+    from pathlib import Path
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = '''
+    <div id="agentPage"><div class="page-head"></div></div>
+    <button id="preparePrompt"></button><textarea id="promptText"></textarea>
+    <div id="queryConversation"></div><div id="intentPromptSection"></div>
+    <div id="intentPromptDisplay"></div><div id="intentChatMessages"></div>
+    <div id="intentTaskPreview"></div><textarea id="intentChatInput"></textarea><label id="intentChatInputLabel"></label>
+    '''
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    plan = {'schedule': {'id': schedule, 'configuration': {'request': {
+        'objective': 'Crear un negocio de empanadas en Guadalajara, México.'}}}, 'operations': {
+        '10': {'state': 'PENDING', 'can_continue': True, 'needs_confirmation': True},
+        '34': {'text': 'Contenido preparado', 'content': {'title': 'Empanadas GDL',
+                'description': 'Recién horneadas.', 'category': 'Empanadas horneadas (preliminar)'}},
+        '35': {'text': 'Galería existente', 'images': [
+            {'url': f'https://storage.googleapis.com/bucket_202404/business/7/{schedule}-{char*64}.png'}
+            for char in 'abc']}}}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page(viewport={'width': 390, 'height': 720})
+        submissions = []
+
+        def routes(route):
+            from urllib.parse import urlsplit
+            path = urlsplit(route.request.url).path
+            if path == '/api/consultas/negocio/progreso':
+                if route.request.method == 'POST':
+                    submissions.append(route.request.post_data_json)
+                    plan['operations']['10'] = {'state': 'SCHEDULED', 'can_continue': False}
+                route.fulfill(json={'business': plan})
+            elif path == '/api/consultas/negocio/ubicaciones':
+                data = [{'pais': 'México', 'code': 'MX', 'idiomas': ['es']}]
+                if '?country=' in route.request.url:
+                    data = [{'id': number, 'pais': 'México', 'ciudad': 'Guadalajara', 'codigoPostal': code}
+                            for number, code in ((42, '44100'), (43, '44200'))]
+                route.fulfill(json={'locations': data})
+            elif path == '/api/catalogos/ambitos':
+                route.fulfill(json={'ambitos': [{'ambito_id': 10, 'nombre': 'Gastronomía'}]})
+            elif path == '/api/catalogos/categorias':
+                route.fulfill(json={'categorias': [{'categoria_id': 11, 'ambito_ids': [10], 'nombre': 'Empanadas'}]})
+            else:
+                route.fulfill(content_type='text/html', body=fixture)
+
+        page.route('https://storage.googleapis.com/**', lambda route: route.abort())
+        page.route('http://b2b.test/**', routes)
+        page.goto('http://b2b.test/?business_schedule=' + schedule)
+        page.evaluate("window.currentEmail='owner@example.test';window.queryJourney='start';window.queryMode='buscar'")
+        page.add_style_tag(path=root / 'src/static/intent-chat.css')
+        page.add_script_tag(path=root / 'src/static/intent-chat-gate.js')
+        page.get_by_role('button', name='Preparando tu negocio').click()
+        row = page.locator('[data-business-operation="10"]')
+        editor = page.get_by_role('dialog', name='Confirmá los datos del micrositio')
+        row.get_by_role('button', name='Continuar').click()
+        expect(editor.get_by_label('País')).to_have_value('México')
+        expect(editor.get_by_role('combobox', name='Ciudad', exact=True)).to_have_value('guadalajara')
+        expect(editor.get_by_role('combobox', name='Ciudad', exact=True)).to_contain_text('44100, 44200')
+        expect(editor.get_by_label('Código postal')).to_have_value('')
+        expect(editor.get_by_label('Idioma')).to_have_value('es')
+        expect(editor.get_by_role('img')).to_have_count(3)
+        editor.get_by_role('button', name='Cancelar').click()
+        expect(editor).to_have_count(0)
+        assert not submissions
+        row.get_by_role('button', name='Continuar').click()
+        editor.get_by_label('Código postal').select_option('43')
+        expect(editor.get_by_role('combobox', name='Ámbito', exact=True)).to_have_value('10')
+        expect(editor.get_by_role('combobox', name='Categoría', exact=True)).to_have_value('11')
+        editor.get_by_role('button', name='Confirmar y crear micrositio').click()
+        expect(row.locator('.business-operation-spinner')).to_be_visible()
+        expect(editor).to_have_count(0)
+        assert submissions == [{'schedule_id': schedule, 'operation_id': 10, 'publication_context': {
+            'codigo_postal_id': 43, 'ambito_id': 10, 'categoria_id': 11, 'language': 'es',
+            'title': 'Empanadas GDL', 'description': 'Recién horneadas.'}}]
+        browser.close()
+
+
+def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay():
+    from model.codigoPostal import CodigoPostal
+    from model.publicaciones.publicacion_imagen_video import Public_imagen_video
+    from model.publicaciones.publicaciones import Publicacion
+    from model.usuario import Usuario
+    from services.business_publication import publish
+    from utils.db import db
+
+    app = Flask(__name__)
+    app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
+    db.init_app(app)
+    context = {'country': 'México', 'city': 'Guadalajara', 'postal_code': '44100', 'language': 'es',
+               'scope': 'Gastronomía', 'category': 'Empanadas', 'title': 'Empanadas GDL',
+               'description': 'Recién horneadas.', 'codigo_postal_id': 1, 'ambito_id': 10, 'categoria_id': 11}
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    photos = [f'https://storage.googleapis.com/bucket_202404/business/7/{schedule}-{char*64}.png'
+              for char in 'abc']
+    body = {'owner_id': 7, 'business_id': schedule, 'content': context, 'photos': photos}
+    with app.app_context(), patch('services.business_publication.confirm_publication', return_value=context), \
+            patch('services.business_publication.verify_site') as verify:
+        db.create_all()
+        db.session.execute(Usuario.__table__.insert().values(id=7, correo_electronico='fixture@example.test', activo=True))
+        db.session.add(CodigoPostal('44100', 'Guadalajara', 'México'))
+        db.session.commit()
+        first = publish(json.dumps(body)).json
+        second = publish(json.dumps(body)).json
+        assert first == second
+        assert first['url'] == f"https://dpia.site/publicacion/{first['publication_id']}"
+        assert Publicacion.query.count() == 1
+        assert Public_imagen_video.query.count() == 3
+        assert publish(json.dumps({**body, 'owner_id': 8}))[1] == 400
+        assert verify.call_count == 2
