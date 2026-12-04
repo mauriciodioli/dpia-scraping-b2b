@@ -468,27 +468,26 @@
     reset(category);suggestCategory.textContent='';
     if(!scope.value)return;
     const args=new URLSearchParams({idioma:language.value,codigo_postal_id:postal.value,ambito_id:scope.value});
-    const {categorias}=await fetchData('/api/catalogos/categorias?'+args);
+    const {items:rows}=await fetchData('/api/consultas/negocio/catalogo-micrositio?'+args);
     if(id!==revision)return;
-    const rows=categorias.filter(item=>item.ambito_ids.includes(Number(scope.value)));
     const categoryHint=key(draft.category||objective).includes('empanadas')?'Empanadas':draft.category;
-    const match=initial&&choose(rows,item=>item.categoria_id===draft.categoria_id||
+    const match=initial&&choose(rows,item=>item.id===draft.categoria_id||
      key(item.nombre)===key(draft.category)||key(item.nombre)===key(categoryHint));
     if(!match&&categoryHint)suggestCategory.textContent=tr('Categoría sugerida')+' · '+categoryHint;
-    options(category,rows.map(item=>[item.categoria_id,item.nombre]),match?.categoria_id);
+    options(category,rows.map(item=>[item.id,item.nombre]),match?.id);
    }
    async function loadScopes(id,initial){
     reset(scope,category);suggestScope.textContent=suggestCategory.textContent='';
     if(!postal.value||!language.value)return;
     const args=new URLSearchParams({idioma:language.value,codigo_postal_id:postal.value});
-    const {ambitos}=await fetchData('/api/catalogos/ambitos?'+args);
+    const {items:ambitos}=await fetchData('/api/consultas/negocio/catalogo-micrositio?'+args);
     if(id!==revision)return;
     const hint=choose(ambitos,item=>mentions(item.nombre) || (/empanadas/.test(key(draft.category||objective))
       && /^(alimentos|gastronomia)$/.test(key(item.nombre))));
-    const match=initial&&(choose(ambitos,item=>item.ambito_id===draft.ambito_id||key(item.nombre)===key(draft.scope))||hint);
+    const match=initial&&(choose(ambitos,item=>item.id===draft.ambito_id||key(item.nombre)===key(draft.scope))||hint);
     const scopeHint=draft.scope||(/empanadas/.test(key(draft.category||objective))?'Gastronomía':'');
     if(!match&&scopeHint)suggestScope.textContent=tr('Ámbito sugerido')+' · '+scopeHint;
-    options(scope,ambitos.map(item=>[item.ambito_id,item.nombre]),match?.ambito_id);
+    options(scope,ambitos.map(item=>[item.id,item.nombre]),match?.id);
     await loadCategories(id,initial);
    }
    async function chooseCity(id,initial){

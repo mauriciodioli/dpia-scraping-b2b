@@ -79,6 +79,24 @@ def business_locations():
         return jsonify(error=str(error)), error.status
 
 
+@intent_bp.get('/negocio/catalogo-micrositio')
+def business_publication_catalog():
+    from services.business_publication import publication_catalog
+    from services.query_preparation import PreparationError
+
+    if type(session.get('user_id')) is not int or session['user_id'] < 1:
+        return jsonify(error='session_required'), 401
+    args = request.args
+    scope_id = args.get('ambito_id', type=int)
+    if 'ambito_id' in args and scope_id is None:
+        return jsonify(error='invalid_business_publication'), 400
+    try:
+        rows = publication_catalog(args.get('codigo_postal_id', type=int), args.get('idioma'), scope_id)
+    except PreparationError as error:
+        return jsonify(error=str(error)), error.status
+    return jsonify(items=rows), 200, {'Cache-Control': 'private, no-store'}
+
+
 @intent_bp.route('/negocio/progreso', methods=['GET', 'POST'])
 def business_progress():
     from urllib.parse import urlsplit

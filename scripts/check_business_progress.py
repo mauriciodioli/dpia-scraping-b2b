@@ -221,25 +221,44 @@ def test_microsite_confirmation_reuses_bot_locations_and_validates_catalog_ids()
         assert client.get(path, query_string={'country': 'México'}).json['locations'] == cities
         assert bot.call_count == 2
 
-    catalog = {'ambitos': [{'ambito_id': 10, 'nombre': 'Gastronomía'}],
-               'categorias': [{'categoria_id': 11, 'ambito_ids': [10], 'nombre': 'Empanadas'}]}
-    payload = {'codigo_postal_id': 42, 'ambito_id': 10, 'categoria_id': 11,
-               'language': 'es', 'title': 'Empanadas GDL', 'description': 'Recién horneadas.'}
+    def bot_catalog(url, **options):
+        request = options['json']
+        assert options['headers']['Cache-Control'] == 'no-cache'
+        assert (request['codigo_postal'], request['idioma']) == ('52-200', 'pl')
+        if url.endswith('/social-media-publicaciones-obtener-ambitos-disponibles/'):
+            rows = [{'id': 82, 'nombre': '🏥 Zdrowie', 'valor': 'Health'},
+                    {'id': 150, 'nombre': '🏪 Lokalne firmy', 'valor': 'negocios-locales'},
+                    {'id': 17, 'nombre': 'Wiadomości', 'valor': 'noticias'}]
+        else:
+            assert url.endswith('/dpiaAmbitosPrioridad/categorias/por-ambito')
+            assert request['ambito_id'] == 150
+            rows = {'success': True, 'categorias': [{'id': 11, 'nombre': 'Gastronomia'}]}
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: rows)
+
+    payload = {'codigo_postal_id': 42, 'ambito_id': 150, 'categoria_id': 11,
+               'language': 'pl', 'title': 'Empanadas GDL', 'description': 'Recién horneadas.'}
     schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
     url = '/api/consultas/negocio/progreso'
     body = {'schedule_id': schedule, 'operation_id': 10, 'publication_context': payload}
     headers = {'X-DPIA-Action': 'continue-operation'}
-    with app.app_context(), patch('services.business_publication.DPIAClient.catalog',
-                                 side_effect=lambda name, filters: {name: catalog[name]}):
+    with app.app_context(), patch('services.business_publication.requests.post', side_effect=bot_catalog):
         Usuario.__table__.create(db.engine)
         CodigoPostal.__table__.create(db.engine)
         db.session.execute(Usuario.__table__.insert().values(id=7, correo_electronico='fixture@example.test', activo=True))
-        db.session.add(CodigoPostal('44100', 'Guadalajara', 'México'))
+        db.session.add(CodigoPostal('52-200', 'Wrocław', 'Polonia'))
         db.session.flush()
         db.session.query(CodigoPostal).update({'id': 42})
         db.session.commit()
         verified = confirm_publication(payload, 7)
-        assert verified['country'] == 'México' and verified['postal_code'] == '44100'
+        assert verified['country'] == 'Polonia' and verified['postal_code'] == '52-200'
+        path = '/api/consultas/negocio/catalogo-micrositio'
+        params = {'codigo_postal_id': 42, 'idioma': 'pl'}
+        response = client.get(path, query_string=params)
+        assert response.json['items'] == [{'id': 82, 'nombre': '🏥 Zdrowie'},
+            {'id': 150, 'nombre': '🏪 Lokalne firmy'}, {'id': 17, 'nombre': 'Wiadomości'}]
+        assert 'no-store' in response.headers['Cache-Control']
+        response = client.get(path, query_string={**params, 'ambito_id': 150})
+        assert response.json['items'] == [{'id': 11, 'nombre': 'Gastronomia'}]
         with patch('services.business_progress.relay_business') as relay:
             relay.return_value = None
             assert client.post(url, json=body, headers=headers).status_code == 404
@@ -282,23 +301,32 @@ def test_microsite_modal_cancels_then_confirms_the_selected_guadalajara_postal_c
         submissions = []
 
         def routes(route):
-            from urllib.parse import urlsplit
-            path = urlsplit(route.request.url).path
+            from urllib.parse import parse_qs, urlsplit
+            parsed = urlsplit(route.request.url)
+            path, args = parsed.path, parse_qs(parsed.query)
             if path == '/api/consultas/negocio/progreso':
                 if route.request.method == 'POST':
                     submissions.append(route.request.post_data_json)
                     plan['operations']['10'] = {'state': 'SCHEDULED', 'can_continue': False}
                 route.fulfill(json={'business': plan})
             elif path == '/api/consultas/negocio/ubicaciones':
-                data = [{'pais': 'México', 'code': 'MX', 'idiomas': ['es']}]
-                if '?country=' in route.request.url:
+                data = [{'pais': 'México', 'code': 'MX', 'idiomas': ['es']},
+                        {'pais': 'Polonia', 'code': 'PL', 'idiomas': ['pl']}]
+                if args.get('country') == ['México']:
                     data = [{'id': number, 'pais': 'México', 'ciudad': 'Guadalajara', 'codigoPostal': code}
                             for number, code in ((42, '44100'), (43, '44200'))]
+                elif args.get('country') == ['Polonia']:
+                    data = [{'id': 52, 'pais': 'Polonia', 'ciudad': 'Wrocław', 'codigoPostal': '52-200'}]
                 route.fulfill(json={'locations': data})
-            elif path == '/api/catalogos/ambitos':
-                route.fulfill(json={'ambitos': [{'ambito_id': 10, 'nombre': 'Gastronomía'}]})
-            elif path == '/api/catalogos/categorias':
-                route.fulfill(json={'categorias': [{'categoria_id': 11, 'ambito_ids': [10], 'nombre': 'Empanadas'}]})
+            elif path == '/api/consultas/negocio/catalogo-micrositio':
+                if args['codigo_postal_id'] == ['52']:
+                    assert args['idioma'] == ['pl']
+                    items = ([{'id': 200, 'nombre': 'Gastronomia'}] if args.get('ambito_id') == ['150']
+                             else [{'id': 82, 'nombre': '🏥 Zdrowie'}, {'id': 150, 'nombre': '🏪 Lokalne firmy'}])
+                else:
+                    items = ([{'id': 11, 'nombre': 'Empanadas'}] if 'ambito_id' in args
+                             else [{'id': 10, 'nombre': 'Gastronomía'}])
+                route.fulfill(json={'items': items})
             else:
                 route.fulfill(content_type='text/html', body=fixture)
 
@@ -318,6 +346,17 @@ def test_microsite_modal_cancels_then_confirms_the_selected_guadalajara_postal_c
         expect(editor.get_by_label('Código postal')).to_have_value('')
         expect(editor.get_by_label('Idioma')).to_have_value('es')
         expect(editor.get_by_role('img')).to_have_count(3)
+        editor.get_by_label('País').select_option('Polonia')
+        editor.get_by_role('combobox', name='Ciudad', exact=True).select_option('wrocław')
+        expect(editor.get_by_label('Código postal')).to_have_value('52')
+        expect(editor.get_by_label('Idioma')).to_have_value('pl')
+        scope = editor.get_by_role('combobox', name='Ámbito', exact=True)
+        expect(scope.locator('option[value="82"]')).to_have_text('🏥 Zdrowie')
+        expect(scope.locator('option[value="150"]')).to_have_text('🏪 Lokalne firmy')
+        expect(scope.locator('option')).to_have_count(3)
+        scope.select_option('150')
+        expect(editor.get_by_role('combobox', name='Categoría', exact=True)
+               .locator('option[value="200"]')).to_have_text('Gastronomia')
         editor.get_by_role('button', name='Cancelar').click()
         expect(editor).to_have_count(0)
         assert not submissions

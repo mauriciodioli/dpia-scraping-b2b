@@ -5,7 +5,7 @@ import re
 from uuid import UUID
 
 import requests
-from flask import current_app, jsonify
+from flask import jsonify
 from sqlalchemy import select
 
 from model.codigoPostal import CodigoPostal
@@ -14,8 +14,7 @@ from model.publicaciones.publicacion_imagen_video import Public_imagen_video
 from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
 from services.locations import postal_ids_for_city
-from services.dpia_client import CatalogError, DPIAClient
-from services.query_preparation import PreparationError, prepare_context
+from services.query_preparation import PreparationError
 from services.query_publication import persist_prepared_publication
 from utils.db import db
 
@@ -52,6 +51,36 @@ def publication_locations(country=None):
     raise PreparationError('business_locations_unavailable', 503)
 
 
+def publication_catalog(postal_id, language, scope_id=None):
+    if (type(postal_id) is not int or not 0 < postal_id <= 2147483647
+            or not isinstance(language, str) or not re.fullmatch(r'[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?', language)
+            or (scope_id is not None and (type(scope_id) is not int or not 0 < scope_id <= 2147483647))):
+        raise PreparationError('invalid_business_publication')
+    postal = db.session.get(CodigoPostal, postal_id)
+    if not postal or not postal.pais or not postal.ciudad:
+        raise PreparationError('invalid_business_publication')
+    body = {'idioma': 'in' if language == 'en' else language, 'codigo_postal': postal.codigoPostal}
+    path = '/social-media-publicaciones-obtener-ambitos-disponibles/'
+    if scope_id is not None:
+        path = '/dpiaAmbitosPrioridad/categorias/por-ambito'
+        body.update(ambito_id=scope_id, pais=postal.pais)
+    try:
+        response = requests.post('https://dpia.site' + path, json=body, timeout=(3, 10),
+                                 allow_redirects=False, headers={'Cache-Control': 'no-cache'})
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        data = response.json()
+        rows = data.get('categorias') if scope_id is not None and data.get('success') is True else data
+        if response.status_code == 200 and isinstance(rows, list):
+            return [{'id': row['id'], 'nombre': row['nombre']} for row in rows
+                    if isinstance(row, dict) and type(row.get('id')) is int and row['id'] > 0
+                    and isinstance(row.get('nombre'), str) and row['nombre'].strip()]
+    except (requests.RequestException, ValueError, AttributeError):
+        pass
+    raise PreparationError('business_catalog_unavailable', 503)
+
+
 def confirm_publication(payload, owner):
     ids = ('codigo_postal_id', 'ambito_id', 'categoria_id')
     if (not isinstance(payload, dict) or set(payload) != {*ids, 'language', 'title', 'description'}
@@ -68,18 +97,13 @@ def confirm_publication(payload, owner):
     postal = db.session.get(CodigoPostal, payload['codigo_postal_id'])
     if not postal or not postal.pais or not postal.ciudad:
         raise PreparationError('invalid_business_publication')
-    client = DPIAClient(current_app.config.get('SCRAPEADOR_SERVICE_KEY', ''), timeout=(3, 10))
-    filters = {'idioma': 'in' if language == 'en' else language,
-               'codigo_postal_id': postal.id, 'ambito_id': payload['ambito_id']}
-    try:
-        scope = next((item for item in client.catalog('ambitos', filters)['ambitos']
-                      if item['ambito_id'] == payload['ambito_id']), None)
-        category = next((item for item in client.catalog('categorias', {
-            **filters, 'categoria_id': payload['categoria_id']})['categorias']
-            if item['categoria_id'] == payload['categoria_id'] and payload['ambito_id'] in item['ambito_ids']), None)
-    except CatalogError as error:
-        raise PreparationError('business_catalog_unavailable', error.status) from error
-    if not scope or not category:
+    scope = next((item for item in publication_catalog(postal.id, language)
+                  if item['id'] == payload['ambito_id']), None)
+    if not scope:
+        raise PreparationError('invalid_business_publication')
+    category = next((item for item in publication_catalog(postal.id, language, scope['id'])
+                     if item['id'] == payload['categoria_id']), None)
+    if not category:
         raise PreparationError('invalid_business_publication')
     return {**payload, 'title': payload['title'].strip(), 'description': payload['description'].strip(),
             'country': postal.pais, 'city': postal.ciudad, 'postal_code': postal.codigoPostal,
@@ -88,12 +112,7 @@ def confirm_publication(payload, owner):
 
 def content_context(content, owner):
     if 'codigo_postal_id' in content:
-        ids = {key: content.get(key) for key in ('codigo_postal_id', 'ambito_id', 'categoria_id')}
-        verified = confirm_publication({**ids, **{key: content.get(key)
-            for key in ('language', 'title', 'description')}}, owner)
-        return {'ids': ids, 'context': {'pais': verified['country'], 'ciudad': verified['city'],
-            'codigoPostal': verified['postal_code'], 'idioma': verified['language'],
-            'ambito': verified['scope'], 'categoria': verified['category']}}
+        return verified_content_context(content, owner)
 
     fields = ('country', 'city', 'postal_code', 'language', 'scope', 'category')
     if not all(isinstance(content.get(key), str) and content[key].strip() for key in fields):
@@ -106,20 +125,27 @@ def content_context(content, owner):
                                     CodigoPostal.codigoPostal == postal).all()
     if len(rows) != 1:
         raise PreparationError('business_publication_context_missing', 409)
-    client = DPIAClient(current_app.config.get('SCRAPEADOR_SERVICE_KEY', ''), timeout=(3, 10))
-    filters = {'idioma': 'in' if language == 'en' else language, 'codigo_postal_id': rows[0].id}
-    scopes = [item for item in client.catalog('ambitos', filters)['ambitos']
+    postal_id = rows[0].id
+    scopes = [item for item in publication_catalog(postal_id, language)
               if item['nombre'].strip().casefold() == scope.casefold()]
     if len(scopes) != 1:
         raise PreparationError('business_publication_context_missing', 409)
-    scope_id = scopes[0]['ambito_id']
-    categories = [item for item in client.catalog('categorias', {**filters, 'ambito_id': scope_id})['categorias']
-                  if scope_id in item['ambito_ids'] and item['nombre'].strip().casefold() == category.casefold()]
+    scope_id = scopes[0]['id']
+    categories = [item for item in publication_catalog(postal_id, language, scope_id)
+                  if item['nombre'].strip().casefold() == category.casefold()]
     if len(categories) != 1:
         raise PreparationError('business_publication_context_missing', 409)
-    return prepare_context(dict(pais=country, ciudad=city, codigo_postal_id=rows[0].id, idioma=language,
-        ambito_id=scope_id, categoria_id=categories[0]['categoria_id'], user_message=content['title'],
-        mode='explorar'), owner)
+    return verified_content_context({**content, 'language': language, 'codigo_postal_id': postal_id,
+        'ambito_id': scope_id, 'categoria_id': categories[0]['id']}, owner)
+
+
+def verified_content_context(content, owner):
+    ids = {key: content.get(key) for key in ('codigo_postal_id', 'ambito_id', 'categoria_id')}
+    verified = confirm_publication({**ids, **{key: content.get(key)
+        for key in ('language', 'title', 'description')}}, owner)
+    return {'ids': ids, 'context': {'pais': verified['country'], 'ciudad': verified['city'],
+        'codigoPostal': verified['postal_code'], 'idioma': verified['language'],
+        'ambito': verified['scope'], 'categoria': verified['category']}}
 
 
 def persist_business(owner, root, content, photos):
