@@ -5,6 +5,8 @@ import math
 import re
 from datetime import datetime, timezone
 from sqlalchemy import select, update
+from controllers.publicaciones import completar_publicaciones
+from utils.db_session import get_db_session
 from services.scraping_quota import operaciones, decode
 from services.query_images import raw_product
 from services.query_preparation import PreparationError
@@ -13,11 +15,6 @@ from model.publicaciones.publicaciones import Publicacion
 from model.publicaciones.ambitos import Ambitos
 from model.publicaciones.ambitoCategoria import AmbitoCategoria
 from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
-from model.publicaciones.categoriaPublicacion import CategoriaPublicacion
-from model.publicaciones.publicacionCodigoPostal import PublicacionCodigoPostal
-from model.publicaciones.ambito_usuario import Ambito_usuario
-from model.publicaciones.publicacion_imagen_video import Public_imagen_video
-from model.image import Image
 
 CURRENCIES={'EUR','USD','ARS','GBP','AUD','CAD','BRL','MXN','COP'}
 
@@ -33,9 +30,10 @@ def publish_product(quota, operation_id, user_id, body):
         raise PreparationError('Confirmá la moneda real del precio del producto.')
     index=body['product_index']
     # Same transaction commits publication, images, junctions and its replay marker.
-    with quota._engine().begin() as conn:
-        quota._lock(conn,user_id)
-        row=conn.execute(select(operaciones).where(operaciones.c.operacion_id==operation_id,
+    quota._engine()  # Preserve the quota repository's MySQL availability check.
+    with get_db_session() as session:
+        quota._lock(session, user_id)
+        row=session.execute(select(operaciones).where(operaciones.c.operacion_id==operation_id,
             operaciones.c.usuario_id==user_id).with_for_update()).mappings().first()
         if not row:raise PreparationError('Operación no encontrada.',404)
         if row['estado']!='consumed':raise PreparationError('El scraping no está confirmado.',409)
@@ -56,58 +54,32 @@ def publish_product(quota, operation_id, user_id, body):
         previous=stage.get('publication')
         if previous:
             if previous['fingerprint']!=digest:raise PreparationError('El producto ya tiene una publicación con otro contenido.',409)
-            exists=conn.execute(select(Publicacion.id).where(Publicacion.id==previous['id'],Publicacion.user_id==user_id)).first()
+            exists=session.execute(select(Publicacion.id).where(Publicacion.id==previous['id'],Publicacion.user_id==user_id)).first()
             if not exists:raise PreparationError('La publicación fue eliminada y no se volverá a crear con este pedido.',409)
             return {'success':True,'guardado':True,'publicacion_id':previous['id']}
-        user=conn.execute(select(Usuario.__table__).where(Usuario.id==user_id,Usuario.activo.is_(True))).mappings().first()
+        user=session.execute(select(Usuario.id).where(Usuario.id==user_id,Usuario.activo.is_(True))).scalar_one_or_none()
         if not user:raise PreparationError('Iniciá sesión con un usuario activo.',401)
         ids=prepared['ids'];context=prepared['context']
-        scope=conn.execute(select(Ambitos.__table__).where(Ambitos.id==ids['ambito_id'])).mappings().first()
-        category=conn.execute(select(AmbitoCategoria.id).where(AmbitoCategoria.id==ids['categoria_id'])).first()
-        relation=conn.execute(select(AmbitoCategoriaRelation.id).where(
+        scope=session.get(Ambitos, ids['ambito_id']) if ids['ambito_id'] is not None else None
+        category=session.get(AmbitoCategoria, ids['categoria_id']) if ids['categoria_id'] is not None else None
+        relation=session.execute(select(AmbitoCategoriaRelation.id).where(
             AmbitoCategoriaRelation.ambito_id==ids['ambito_id'],AmbitoCategoriaRelation.ambitoCategoria_id==ids['categoria_id'])).first()
         if not scope or not category or not relation:raise PreparationError('La categoría ya no corresponde al ámbito seleccionado.',409)
         slug='pwa-'+hashlib.sha256(f'{user_id}:{operation_id}:{index}'.encode()).hexdigest()
-        publication_id = persist_prepared_publication(conn, user=user, slug=slug,
-            title=payload['titulo'], description=payload['descripcion'],
-            ids=ids, context=context, scope=scope['valor'] or context['ambito'],
-            photos=photos, price=price, currency=body['moneda'], purchase_enabled=True)
+        if session.execute(select(Publicacion.id).where(Publicacion.titulo == payload['titulo'])).first():
+            raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.', 409)
+        publication_row = {
+            'usuario': user_id, 'Producto': payload['titulo'], 'descripcion': payload['descripcion'],
+            'ambito': context['ambito'], 'ambito_id': scope.id,
+            'Categoría': category.valor or category.nombre, 'categoria_id': category.id,
+            'codigoPostal': context['codigoPostal'], 'codigo_postal_id': ids['codigo_postal_id'],
+            'idioma': context['idioma'], 'fecha': datetime.now(timezone.utc).replace(tzinfo=None),
+            'estado': 'ACTIVO', 'botonCompra': True, 'pagoOnline': False, 'afiliado_link': '',
+            'precio': price, 'moneda': body['moneda'],
+        }
+        publication_row.update(zip(('imagen', 'imagen2', 'imagen3', 'imagen4', 'imagen5', 'imagen6'), photos))
+        publication_id, = completar_publicaciones([publication_row], session=session, producto_preparado_slug=slug)
         stage['publication']={'id':publication_id,'fingerprint':digest}
-        conn.execute(update(operaciones).where(operaciones.c.operacion_id==operation_id,
+        session.execute(update(operaciones).where(operaciones.c.operacion_id==operation_id,
             operaciones.c.usuario_id==user_id).values(resultado_json=json.dumps(outcome,ensure_ascii=False)))
         return {'success':True,'guardado':True,'publicacion_id':publication_id}
-
-
-def persist_prepared_publication(conn, *, user, slug, title, description, ids, context, scope,
-                                 photos, price, currency, purchase_enabled):
-    """Persist validated publication data using the caller's transaction.
-
-    The caller owns authorization, taxonomy resolution, photo provenance and
-    the replay record. This layer writes only the publication and its relations.
-    """
-    user_id = user['id']
-    if conn.execute(select(Publicacion.id).where(Publicacion.titulo == title)).first():
-        raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.', 409)
-    publication = conn.execute(Publicacion.__table__.insert().values(
-        user_id=user_id, titulo=title, texto=slug, ambito=scope,
-        categoria_id=ids['categoria_id'], correo_electronico=user['correo_electronico'],
-        descripcion=description, color_texto='black', color_titulo='black',
-        fecha_creacion=datetime.now(timezone.utc).replace(tzinfo=None), estado='ACTIVO',
-        codigo_postal_id=ids['codigo_postal_id'], codigoPostal=context['codigoPostal'],
-        idioma=context['idioma'], botonCompra=purchase_enabled, pagoOnline=False,
-        imagen=photos[0], precio=price, moneda=currency, afiliado_link=''))
-    publication_id = publication.inserted_primary_key[0]
-    conn.execute(CategoriaPublicacion.__table__.insert().values(
-        categoria_id=ids['categoria_id'], publicacion_id=publication_id, estado='activo'))
-    conn.execute(PublicacionCodigoPostal.__table__.insert().values(
-        codigoPostal_id=ids['codigo_postal_id'], publicacion_id=publication_id, estado='ACTIVO'))
-    conn.execute(Ambito_usuario.__table__.insert().values(
-        user_id=user_id, ambito_id=ids['ambito_id'], publicacion_id=publication_id, estado='ACTIVO'))
-    for position, photo in enumerate(photos):
-        image = conn.execute(Image.__table__.insert().values(
-            user_id=user_id, title=f'{slug}-{position}.jpg', description=title,
-            colorDescription='black', filepath=photo, randomNumber=0, size=0, mimetype=None))
-        conn.execute(Public_imagen_video.__table__.insert().values(
-            publicacion_id=publication_id, imagen_id=image.inserted_primary_key[0],
-            video_id=0, media_type='imagen', size=0))
-    return publication_id

@@ -33,13 +33,20 @@ from werkzeug.utils import secure_filename
 publicaciones = Blueprint('publicaciones', __name__)
 SHEET_ID_DETECTOR_TENDENCIA = os.environ.get('SHEET_ID_DETECTOR_TENDENCIA')
 # Completar la publicación con datos del sheet y base de datos
-def completar_publicaciones(data, *, solo_base_datos=True, session=None, micrositio_slug=None):
+def completar_publicaciones(data, *, solo_base_datos=True, session=None, micrositio_slug=None,
+                            producto_preparado_slug=None):
     if not solo_base_datos:
         raise ValueError("La PWA admite únicamente publicaciones en base de datos, sin Sheets.")
+    if micrositio_slug is not None and producto_preparado_slug is not None:
+        raise ValueError("Indicá una sola clave de publicación.")
     if session is None:
         with get_db_session() as session:
-            return completar_publicaciones(data, session=session, micrositio_slug=micrositio_slug)
+            return completar_publicaciones(
+                data, session=session, micrositio_slug=micrositio_slug,
+                producto_preparado_slug=producto_preparado_slug,
+            )
 
+    clave_publicacion = micrositio_slug if micrositio_slug is not None else producto_preparado_slug
     publicaciones_ids = []
     for row in data:
         producto = row["Producto"]
@@ -51,11 +58,12 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
         imagenes_urls = [row.get(key) for key in ("imagen", "imagen2", "imagen3", "imagen4", "imagen5", "imagen6")]
         imagenes_urls = [url for url in imagenes_urls if url and url.strip()]
 
-        if micrositio_slug is not None:
+        if clave_publicacion is not None:
             titulo = producto
-            texto = micrositio_slug
+            texto = clave_publicacion
             descripcion = row["descripcion"]
-            precio = moneda = None
+            precio = row["precio"] if producto_preparado_slug is not None else None
+            moneda = row["moneda"] if producto_preparado_slug is not None else None
             ambito_class = session.get(Ambitos, row["ambito_id"])
             codigo_postal_id = row["codigo_postal_id"]
         else:
@@ -78,7 +86,9 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             raise ValueError("Ámbito no disponible.")
         categoria_id = machear_ambitoCategoria_s(
             session, categoria, idioma, ambito_class.id,
-            categoria_id=row.get("categoria_id"), exigir_relacion=row.get("categoria_sin_catalogo", False),
+            categoria_id=row.get("categoria_id") if clave_publicacion is not None else None,
+            exigir_relacion=row.get("categoria_sin_catalogo", False) if micrositio_slug is not None else False,
+            buscar_por_nombre=micrositio_slug is not None,
         )
         registrar_relacion_categoria_ambito_s(session, categoria_id, ambito_class.id)
 
@@ -91,7 +101,7 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             user_id=usuario_id,
             titulo=titulo,
             texto=texto,
-            ambito=(ambito_class.valor or ambito) if micrositio_slug else ambito_class.valor,
+            ambito=(ambito_class.valor or ambito) if clave_publicacion is not None else ambito_class.valor,
             correo_electronico=usuario.correo_electronico,
             descripcion=descripcion,
             color_texto="black",
@@ -119,9 +129,9 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             postal_id=codigo_postal_id,
         )
         registrar_categoria_publicacion_s(session, categoria_id, publicacion_id)
-        if micrositio_slug is None:
+        if clave_publicacion is None:
             codigo_postal_id = machear_codigo_postal_id_s(
-                session, codigo_postal, data[0]["pais_scrapeado"], row["Pa?s"],
+                session, codigo_postal, data[0]["pais_scrapeado"], row["País"],
             )
         registrar_ambito_usuario_s(session, user_id, ambito_class.id, publicacion_id)
         if codigo_postal_id:
@@ -129,10 +139,11 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             machear_categoria_codigoPostal_s(session, categoria_id, codigo_postal_id)
 
         for index, url in enumerate(imagenes_urls):
-            # Preserve the image key used to recover existing Agents publications.
-            filename = (f"{micrositio_slug}-{index}.jpg" if micrositio_slug
+            filename = (f"{clave_publicacion}-{index}.jpg" if clave_publicacion
                         else secure_filename(f"{titulo}_{index}.jpg"))
             mimetype = "image/png" if micrositio_slug else "image/jpeg"
+            if producto_preparado_slug is not None:
+                mimetype = None
             cargar_imagen_s(session, request, filename, url, publicacion_id,
                             "black", producto, mimetype, user_id, index)
 
@@ -736,17 +747,20 @@ def machear_ambito_s(session, ambito_input, idioma='es'):
     )
 
 def machear_ambitoCategoria_s(session, categoria, idioma='es', ambito_id=None, *,
-                             categoria_id=None, exigir_relacion=False):
-    if not categoria:
-        return None
-    categoria_normalizada = categoria.strip().lower()
+                             categoria_id=None, exigir_relacion=False, buscar_por_nombre=False):
     ambito_categoria = session.get(AmbitoCategoria, categoria_id) if categoria_id else None
     if ambito_categoria is None:
-        ambito_categoria = session.query(AmbitoCategoria).filter(
-            AmbitoCategoria.idioma == idioma,
-            or_(func.lower(AmbitoCategoria.valor) == categoria_normalizada,
-                func.lower(AmbitoCategoria.nombre) == categoria_normalizada),
-        ).first()
+        if not categoria:
+            return None
+        categoria_normalizada = categoria.strip().lower()
+        criterio = AmbitoCategoria.valor == categoria_normalizada
+        if buscar_por_nombre:
+            criterio = or_(func.lower(AmbitoCategoria.valor) == categoria_normalizada,
+                           func.lower(AmbitoCategoria.nombre) == categoria_normalizada)
+        with session.no_autoflush:
+            ambito_categoria = session.query(AmbitoCategoria).filter(
+                AmbitoCategoria.idioma == idioma, criterio,
+            ).first()
     if ambito_categoria:
         if exigir_relacion and not session.query(AmbitoCategoriaRelation).filter(
             AmbitoCategoriaRelation.ambito_id == ambito_id,
@@ -757,12 +771,14 @@ def machear_ambitoCategoria_s(session, categoria, idioma='es', ambito_id=None, *
         return ambito_categoria.id
 
     # The translation table accepts five characters. Keep the full locale on the publication and category.
-    idioma_traduccion = re.split(r"[-_]", idioma, maxsplit=1)[0] if len(idioma) > 5 else idioma
+    idioma_traduccion = idioma
+    if buscar_por_nombre and len(idioma) > 5:
+        idioma_traduccion = re.split(r"[-_]", idioma, maxsplit=1)[0]
     categoria_general_id = get_or_create_categoria_s(session, categoria, idioma_traduccion)
     color_aleatorio = random.choice(["red", "green", "blue", "orange", "purple", "yellow", "cyan", "teal", "brown"])
     nueva = AmbitoCategoria(
         nombre=categoria.strip().capitalize(),
-        descripcion=f"Categoría generada autom?ticamente para '{categoria}'",
+        descripcion=f"Categoría generada automáticamente para '{categoria}'",
         idioma=idioma, valor=categoria_normalizada, estado="ACTIVO",
         color=color_aleatorio, categoria_general_id=categoria_general_id,
     )
@@ -804,7 +820,7 @@ def registrar_publicacion_ubicacion_s(session, publicacion_id, codigo_postal, us
     regiones = session.query(UsuarioRegion).filter_by(user_id=user_id)
     if postal_id is not None:
         postal = session.get(CodigoPostal, postal_id)
-        region = regiones.filter_by(codigoPostal=codigo_postal, pais=postal.pais, ciudad=postal.ciudad).first()
+        region = regiones.filter_by(codigoPostal=codigo_postal, pais=postal.pais, ciudad=postal.ciudad).first() if postal else None
         ubicacion = session.query(UsuarioUbicacion).filter_by(
             user_id=user_id, codigoPostal=codigo_postal, id_region=region.id,
         ).first() if region else None
