@@ -197,6 +197,7 @@ def test_microsite_confirmation_reuses_bot_locations_and_validates_catalog_ids()
     from model.usuario import Usuario
     from services.business_publication import confirm_publication
     from utils.db import db
+    from utils.db_session import get_db_session
 
     app = Flask(__name__)
     app.config.update(SECRET_KEY='test-session', SQLALCHEMY_DATABASE_URI='sqlite:///:memory:')
@@ -375,11 +376,14 @@ def test_microsite_modal_cancels_then_confirms_the_selected_guadalajara_postal_c
 
 def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay():
     from model.codigoPostal import CodigoPostal
+    from model.publicaciones.ambitoCategoria import AmbitoCategoria
+    from model.publicaciones.ambitos import Ambitos
     from model.publicaciones.publicacion_imagen_video import Public_imagen_video
     from model.publicaciones.publicaciones import Publicacion
     from model.usuario import Usuario
     from services.business_publication import publish
     from utils.db import db
+    from utils.db_session import get_db_session
 
     app = Flask(__name__)
     app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
@@ -394,9 +398,14 @@ def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay()
     with app.app_context(), patch('services.business_publication.confirm_publication', return_value=context), \
             patch('services.business_publication.verify_site') as verify:
         db.create_all()
-        db.session.execute(Usuario.__table__.insert().values(id=7, correo_electronico='fixture@example.test', activo=True))
-        db.session.add(CodigoPostal('44100', 'Guadalajara', 'México'))
-        db.session.commit()
+        with get_db_session() as session:
+            user = Usuario('fixture@example.test')
+            user.id = 7
+            scope = Ambitos('Gastronomía', '', idioma='es', valor='gastronomía')
+            scope.id = 10
+            category = AmbitoCategoria('Empanadas', '', 'blue', idioma='es', valor='empanadas')
+            category.id = 11
+            session.add_all((user, scope, category, CodigoPostal('44100', 'Guadalajara', 'México')))
         first = publish(json.dumps(body)).json
         second = publish(json.dumps(body)).json
         assert first == second
