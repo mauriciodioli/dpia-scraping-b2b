@@ -1,0 +1,316 @@
+import hashlib
+import hmac
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from uuid import uuid4
+
+import pytest
+from flask import Flask
+from sqlalchemy import event, inspect
+from sqlalchemy.exc import IntegrityError
+
+from controllers import publicaciones
+from model.categoriaCodigoPostal import CategoriaCodigoPostal
+from model.codigoPostal import CodigoPostal
+from model.image import Image
+from model.publicaciones.ambito_usuario import Ambito_usuario
+from model.publicaciones.ambitoCategoria import AmbitoCategoria
+from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
+from model.publicaciones.ambitos import Ambitos
+from model.publicaciones.categoria_general import CategoriaGeneral, CategoriaTraduccion
+from model.publicaciones.categoriaPublicacion import CategoriaPublicacion
+from model.publicaciones.publicacion_imagen_video import Public_imagen_video
+from model.publicaciones.publicacionCodigoPostal import PublicacionCodigoPostal
+from model.publicaciones.publicaciones import Publicacion
+from model.usuario import Usuario
+from model.usuarioPublicacionUbicacion import UsuarioPublicacionUbicacion
+from model.usuarioRegion import UsuarioRegion
+from model.usuarioUbicacion import UsuarioUbicacion
+from services import business_publication
+from services.agents_commercial import PATH, execute
+from services.query_images import normalize_products
+from services.query_publication import publish_product
+from services.scraping_quota import MySQLScrapingQuota, cupos, operaciones
+from utils.db import db
+from utils.db_session import get_db_session
+
+SECRET = 'test-hmac-key'
+RELATIONS = (Ambito_usuario, AmbitoCategoriaRelation, CategoriaCodigoPostal, CategoriaPublicacion,
+             Public_imagen_video, PublicacionCodigoPostal, UsuarioPublicacionUbicacion)
+MODELS = (*RELATIONS, Usuario, UsuarioRegion, UsuarioUbicacion, Ambitos, AmbitoCategoria,
+          CategoriaGeneral, CategoriaTraduccion, CodigoPostal, Publicacion, Image)
+TABLES = [model.__table__ for model in MODELS]
+
+
+@pytest.fixture
+def app(monkeypatch):
+    mysql_url = os.getenv('B2B_TEST_MYSQL_URL')
+    app = Flask(__name__)
+    app.config.update(TESTING=True, SQLALCHEMY_DATABASE_URI=mysql_url or 'sqlite://',
+                      PWA_ACTIVATION_SECRET=SECRET)
+    db.init_app(app)
+    app.add_url_rule(PATH, view_func=execute, methods=['POST'])
+
+    def catalog(postal_id, language, scope_id=None, *, session=None):
+        assert postal_id == 12
+        if scope_id is None:
+            return [{'id': 7, 'nombre': 'Servicios'}]
+        assert scope_id == 7
+        return [{'id': 11, 'nombre': 'Reparación'}, {'id': 19, 'nombre': 'Jardinería'}]
+
+    monkeypatch.setattr(business_publication, 'publication_catalog', catalog)
+    monkeypatch.setattr(business_publication, 'verify_site', lambda url: None)
+    with app.app_context():
+        if inspect(db.engine).get_table_names():
+            pytest.fail('Use an empty database dedicated to these tests')
+        db.metadata.create_all(db.engine, tables=TABLES)
+        with get_db_session() as session:
+            user = Usuario('owner@example.com')
+            user.id = 1
+            scope = Ambitos('Servicios', '', idioma='es', valor='servicios')
+            scope.id = 7
+            category = AmbitoCategoria('Reparación', '', 'blue', idioma='es', valor='reparación')
+            category.id = 11
+            postal = CodigoPostal('00100', 'Roma', 'Italia')
+            postal.id = 12
+            session.add_all([user, scope, category, postal])
+    yield app
+    with app.app_context():
+        db.metadata.drop_all(db.engine, tables=TABLES)
+
+
+def payload():
+    return {
+        'owner_id': 1, 'business_id': str(uuid4()),
+        'content': {'title': 'Árbol y jardín', 'description': 'Cuidado en Roma.',
+                    'language': 'es', 'codigo_postal_id': 12, 'ambito_id': 7, 'categoria_id': 11},
+        'photos': [f'https://storage.googleapis.com/bucket_202404/business/1/{uuid4()}-{"a" * 64}.png'
+                   for _ in range(3)],
+    }
+
+
+def send(app, body, *, signed=True):
+    raw = json.dumps(body).encode()
+    stamp = str(int(time.time()))
+    signature = hmac.new(SECRET.encode(), stamp.encode() + b'\n' + PATH.encode() + b'\n' + raw,
+                         hashlib.sha256).hexdigest()
+    return app.test_client().post(
+        PATH, data=raw, content_type='application/vnd.dpia.business-publication+json',
+        headers={'X-DPIA-Timestamp': stamp, 'X-DPIA-Signature': signature if signed else 'invalid'},
+    )
+
+
+def named_category(body, category):
+    content = body['content']
+    for key in ('codigo_postal_id', 'ambito_id', 'categoria_id'):
+        del content[key]
+    content.update(country='Italia', city='Roma', postal_code='00100', scope='Servicios', category=category)
+
+
+def test_existing_category_all_relations_images_and_single_session(app, monkeypatch):
+    with app.app_context(), get_db_session() as session:
+        region = UsuarioRegion(1, 'es', '00100', 'Italia', 'Lazio', 'Roma', 'Roma')
+        session.add(region)
+        session.flush()
+        location = UsuarioUbicacion(1, region.id, '00100', 41.9, 12.5)
+        session.add(location)
+        session.flush()
+        region_id, location_id = region.id, location.id
+
+    with app.app_context():
+        engine = db.engine
+    transactions = []
+    observed = []
+
+    def begin(connection):
+        transactions.append(connection)
+
+    original = publicaciones.completar_publicaciones
+
+    def complete(data, *, session, **kwargs):
+        assert session is db.session
+        observed.append(session())
+        return original(data, session=session, **kwargs)
+
+    monkeypatch.setattr(business_publication, 'completar_publicaciones', complete)
+    body = payload()
+    event.listen(engine, 'begin', begin)
+    try:
+        response = send(app, body)
+    finally:
+        event.remove(engine, 'begin', begin)
+    assert response.status_code == 200
+    assert len(transactions) == len(observed) == 1
+    publication_id = response.json['publication_id']
+    assert response.json == {'publication_id': publication_id, 'microsite_id': publication_id,
+                             'url': f'https://dpia.site/publicacion/{publication_id}'}
+    assert send(app, body).json == response.json
+
+    with app.app_context(), get_db_session() as session:
+        publication = session.get(Publicacion, publication_id)
+        assert (publication.titulo, publication.descripcion, publication.idioma) == (
+            body['content']['title'], body['content']['description'], 'es')
+        assert (publication.user_id, publication.categoria_id, publication.codigo_postal_id) == (1, 11, 12)
+        assert (publication.ambito, publication.codigoPostal, publication.imagen) == (
+            'servicios', '00100', body['photos'][0])
+        assert publication.precio is publication.moneda is None
+        assert not publication.botonCompra and not publication.pagoOnline
+        assert session.query(AmbitoCategoria).count() == 1
+        assert session.query(Publicacion).count() == 1
+        assert session.query(AmbitoCategoriaRelation).filter_by(ambito_id=7, ambitoCategoria_id=11).count() == 1
+        assert session.query(CategoriaCodigoPostal).filter_by(categoria_id=11, codigo_postal_id=12).count() == 1
+        assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication_id, categoria_id=11).count() == 1
+        assert session.query(PublicacionCodigoPostal).filter_by(
+            publicacion_id=publication_id, codigoPostal_id=12).count() == 1
+        assert session.query(Ambito_usuario).filter_by(publicacion_id=publication_id, user_id=1, ambito_id=7).count() == 1
+        assert session.query(UsuarioPublicacionUbicacion).filter_by(
+            id_publicacion=publication_id, user_id=1, codigoPostal='00100',
+            id_region=region_id, id_ubicacion=location_id).count() == 1
+        media = session.query(Image.filepath, Image.mimetype).join(
+            Public_imagen_video, Public_imagen_video.imagen_id == Image.id,
+        ).filter(Public_imagen_video.publicacion_id == publication_id).order_by(Public_imagen_video.id).all()
+        assert media == [(url, 'image/png') for url in body['photos']]
+
+
+def test_recovers_old_publication_by_image_and_rejects_duplicate_title(app):
+    body = payload()
+    original = send(app, body)
+    assert original.status_code == 200
+    with app.app_context(), get_db_session() as session:
+        publication = session.get(Publicacion, original.json['publication_id'])
+        publication.texto = 'Contenido anterior sin clave de Agents'
+    assert send(app, body).json == original.json
+    body['business_id'] = str(uuid4())
+    assert send(app, body).status_code == 409
+
+
+@pytest.mark.parametrize('catalogued', [True, False])
+def test_creates_missing_category(app, catalogued):
+    body = payload()
+    if catalogued:
+        body['content'].update(categoria_id=19, language='es-Latn')
+    else:
+        named_category(body, 'Jardinería')
+    response = send(app, body)
+    assert response.status_code == 200
+    with app.app_context(), get_db_session() as session:
+        category = session.query(AmbitoCategoria).filter_by(valor='jardinería').one()
+        general = session.get(CategoriaGeneral, category.categoria_general_id)
+        assert general.slug == 'jardineria'
+        assert session.query(CategoriaTraduccion).filter_by(categoria_id=general.id, idioma='es').one().valor == 'Jardinería'
+        publication = session.get(Publicacion, response.json['publication_id'])
+        assert publication.categoria_id == category.id
+        assert publication.idioma == category.idioma == body['content']['language']
+        assert session.query(AmbitoCategoriaRelation).filter_by(ambito_id=7, ambitoCategoria_id=category.id).count() == 1
+        location = session.query(UsuarioPublicacionUbicacion).one()
+        assert (location.codigoPostal, location.id_region, location.id_ubicacion) == ('00100', 0, 0)
+
+
+def test_preserves_security_checks(app):
+    body = payload()
+    assert send(app, body, signed=False).status_code == 401
+    body['content']['categoria_id'] = 9999
+    assert send(app, body).status_code == 400
+    named_category(body, 'Reparación ajena')
+    with app.app_context(), get_db_session() as session:
+        session.add(AmbitoCategoria('Reparación ajena', '', 'blue', idioma='es', valor='reparación ajena'))
+    assert send(app, body).status_code == 409
+    body['photos'][0] = body['photos'][0].replace('/business/1/', '/business/2/')
+    assert send(app, body).status_code == 400
+
+
+def test_rolls_back_category_publication_relations_and_images(app, monkeypatch):
+    body = payload()
+    body['content']['categoria_id'] = 19
+    register = publicaciones.registrar_media_s
+
+    def reject_second_image(session, publication_id, image_id, *args):
+        register(session, publication_id, image_id, *args)
+        if session.query(Image).count() == 2:
+            # Force an actual flush failure after writing the first image and all other relations.
+            image = session.get(Image, image_id)
+            image.title = None
+            session.flush()
+
+    monkeypatch.setattr(publicaciones, 'registrar_media_s', reject_second_image)
+    with pytest.raises(IntegrityError):
+        send(app, body)
+    with app.app_context(), get_db_session() as session:
+        assert session.query(AmbitoCategoria).count() == 1
+        for model in (*RELATIONS, Publicacion, Image, CategoriaGeneral, CategoriaTraduccion):
+            assert session.query(model).count() == 0
+    monkeypatch.setattr(publicaciones, 'registrar_media_s', register)
+    assert send(app, body).status_code == 200
+
+
+@pytest.mark.skipif(not os.getenv('B2B_TEST_MYSQL_URL'), reason='Requires MySQL row locking')
+def test_concurrent_replays_create_one_microsite(app, monkeypatch):
+    with app.app_context():
+        engine = db.engine
+    first_in_creation, second_lock_attempt = Event(), Event()
+    complete = publicaciones.completar_publicaciones
+    calls = []
+
+    def wait_for_second_request(data, **kwargs):
+        calls.append(data)
+        first_in_creation.set()
+        assert second_lock_attempt.wait(timeout=10)
+        return complete(data, **kwargs)
+
+    def lock_attempt(conn, cursor, statement, params, context, executemany):
+        if first_in_creation.is_set() and 'FOR UPDATE' in statement and 'usuarios' in statement:
+            second_lock_attempt.set()
+
+    monkeypatch.setattr(business_publication, 'completar_publicaciones', wait_for_second_request)
+    body = payload()
+    body['content']['categoria_id'] = 19
+    event.listen(engine, 'before_cursor_execute', lock_attempt)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            first = executor.submit(send, app, body)
+            assert first_in_creation.wait(timeout=10)
+            second = executor.submit(send, app, body)
+            first_response, second_response = first.result(timeout=15), second.result(timeout=15)
+    finally:
+        event.remove(engine, 'before_cursor_execute', lock_attempt)
+    assert first_response.status_code == second_response.status_code == 200
+    assert first_response.json == second_response.json == send(app, body).json
+    assert len(calls) == 1
+    with app.app_context(), get_db_session() as session:
+        assert session.query(Publicacion).count() == 1
+        assert session.query(AmbitoCategoria).count() == 2
+        assert session.query(Image).count() == 3
+
+
+@pytest.mark.skipif(not os.getenv('B2B_TEST_MYSQL_URL'), reason='Requires the MySQL quota repository')
+def test_existing_product_publication_and_replay(app):
+    operation = str(uuid4())
+    photo = 'https://example.com/product.png'
+    data = [{'items': [{'titulo': 'Producto original', 'precio': 24.5}]}]
+    outcome = {'data': data, 'products': normalize_products(data, 'amazon'),
+               'image_stages': {'0': {'status': 'complete', 'images': [photo]}}}
+    prepared = {'ids': {'codigo_postal_id': 12, 'ambito_id': 7, 'categoria_id': 11},
+                'context': {'codigoPostal': '00100', 'idioma': 'es', 'ambito': 'servicios'}}
+    with app.app_context():
+        cupos.metadata.create_all(db.engine)
+        try:
+            with get_db_session() as session:
+                session.add(AmbitoCategoriaRelation(7, 11, 'ACTIVO'))
+                session.execute(operaciones.insert().values(
+                    operacion_id=operation, usuario_id=1, origen='amazon', estado='consumed',
+                    contexto_json=json.dumps(prepared), resultado_json=json.dumps(outcome),
+                ))
+            body = {'product_index': 0, 'titulo': 'Producto', 'descripcion': 'Descripción',
+                    'moneda': 'EUR', 'imagenes': [photo]}
+            result = publish_product(MySQLScrapingQuota(), operation, 1, body)
+            assert publish_product(MySQLScrapingQuota(), operation, 1, body) == result
+            with get_db_session() as session:
+                publication = session.get(Publicacion, result['publicacion_id'])
+                assert (publication.precio, publication.moneda, publication.botonCompra) == (24.5, 'EUR', True)
+                assert session.query(Image).one().filepath == photo
+                assert session.query(Publicacion).count() == 1
+        finally:
+            cupos.metadata.drop_all(db.engine)

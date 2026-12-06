@@ -10,8 +10,9 @@ def city_key(value):
     return ' '.join(''.join(c for c in decomposed if not unicodedata.combining(c)).casefold().split())
 
 
-def cities_for_country(country):
-    rows = CodigoPostal.query.filter(
+def cities_for_country(country, *, session=None):
+    query = CodigoPostal.query if session is None else session.query(CodigoPostal)
+    rows = query.filter(
         func.lower(func.trim(CodigoPostal.pais)) == country.strip().lower(),
         CodigoPostal.ciudad.isnot(None),
     ).order_by(CodigoPostal.ciudad, CodigoPostal.id).all()
@@ -27,6 +28,6 @@ def cities_for_country(country):
     return sorted(cities.values(), key=lambda item: item['nombre'].casefold())
 
 
-def postal_ids_for_city(country, city):
-    return next((item['codigo_postal_ids'] for item in cities_for_country(country)
+def postal_ids_for_city(country, city, *, session=None):
+    return next((item['codigo_postal_ids'] for item in cities_for_country(country, session=session)
                  if city_key(item['nombre']) == city_key(city)), [])
