@@ -59,7 +59,7 @@ jobs:
         script: |
           docker pull docker.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
      
-          docker run -d --name ${{ env.DEPLOYMENT_VERSION }} --network red_app -p 127.0.0.1:${{ env.HOST_PORT }}:8301 --restart unless-stopped docker.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
+          docker run -d --name ${{ env.DEPLOYMENT_VERSION }} --network red_app -e DPIA_BUSINESS_MEDIA_ENABLED=true -e GOOGLE_APPLICATION_CREDENTIALS=/src/utils/upload_to_gcs.json -p 127.0.0.1:${{ env.HOST_PORT }}:8301 --restart unless-stopped docker.io/${{ github.repository_owner }}/${{ env.DOCKER_IMAGE_NAME }}:${{ github.sha }}
 
     - name: Copy los archivos to Docker container
       uses: appleboy/ssh-action@master
