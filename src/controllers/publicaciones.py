@@ -118,7 +118,6 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             precio=precio,
             moneda=moneda,
         )
-        publicacion.codigo_postal_id = codigo_postal_id
         session.add(publicacion)
         session.flush()
 
@@ -990,7 +989,7 @@ def publication_detail(publication_id):
         photos=db.session.query(Image.filepath).join(Public_imagen_video,Public_imagen_video.imagen_id==Image.id).filter(
             Public_imagen_video.publicacion_id==row.id,Public_imagen_video.media_type=='imagen').order_by(Public_imagen_video.id).all()
         images=list(dict.fromkeys([url for url in [row.imagen,*[photo[0] for photo in photos]] if url]))
-        postal=db.session.get(CodigoPostal,row.codigo_postal_id) if row.codigo_postal_id else None
+        postal=(db.session.query(CodigoPostal).join(PublicacionCodigoPostal, PublicacionCodigoPostal.codigoPostal_id == CodigoPostal.id).filter(PublicacionCodigoPostal.publicacion_id == row.id).order_by(CodigoPostal.id).first())
         category=db.session.get(AmbitoCategoria,row.categoria_id) if row.categoria_id else None
         return jsonify(success=True,publicacion={'id':row.id,'titulo':row.titulo,'texto':row.texto,'descripcion':row.descripcion,
             'precio':row.precio,'moneda':row.moneda,'imagenes':images,'imagen':row.imagen,'ambito':row.ambito,
