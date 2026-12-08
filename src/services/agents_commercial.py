@@ -63,7 +63,13 @@ class AdoptedQuota(MySQLScrapingQuota):
 def execute():
     video = request.mimetype == 'application/vnd.dpia.business-video'
     media = video or request.mimetype == 'application/vnd.dpia.business-image'
-    limit = 8 * 1024 * 1024 + 1024 if media else 65536
+    if video:
+        limit = current_app.config['MAX_CONTENT_LENGTH']
+    elif media:
+        from services.business_media import MAX_IMAGE_BYTES
+        limit = MAX_IMAGE_BYTES + 1024
+    else:
+        limit = 65536
     if not request.content_length or request.content_length > limit:
         return jsonify(error='invalid_internal_request'),413
     raw=request.get_data(cache=True)

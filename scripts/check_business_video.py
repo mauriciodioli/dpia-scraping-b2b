@@ -24,7 +24,8 @@ def send(client, raw, media_type, signed=True):
 
 def application():
     app = Flask(__name__)
-    app.config.update(PWA_ACTIVATION_SECRET='fixture', DPIA_BUSINESS_MEDIA_ENABLED='true')
+    app.config.update(PWA_ACTIVATION_SECRET='fixture', DPIA_BUSINESS_MEDIA_ENABLED='true',
+                      MAX_CONTENT_LENGTH=10 * 1024 * 1024)
     app.add_url_rule(PATH, view_func=execute, methods=['POST'])
     return app.test_client()
 
@@ -50,7 +51,7 @@ def test_publication_returns_an_owner_and_agent_bound_order():
 
 def test_signed_video_storage_reuses_the_existing_immutable_object():
     task = str(uuid4())
-    data = b'\x00\x00\x00\x10ftypmp42\x00\x00\x00\x00'
+    data = b'\x00\x00\x00\x10ftypmp42\x00\x00\x00\x00' + bytes(8 * 1024 * 1024)
     digest = hashlib.sha256(data).hexdigest()
     raw = json.dumps({'owner_id': 42, 'task_id': task, 'sha256': digest}).encode() + b'\n' + data
     blob = Mock()
@@ -68,5 +69,11 @@ def test_signed_video_storage_reuses_the_existing_immutable_object():
             assert result.status_code == 200
             assert result.json['url'].endswith(f'/42/{task}-{digest}.mp4')
         assert send(client, raw + b'changed', 'application/vnd.dpia.business-video').status_code == 400
+        assert send(client, raw + bytes(2 * 1024 * 1024), 'application/vnd.dpia.business-video').status_code == 413
+        png = business_media.PNG + bytes(8 * 1024 * 1024)
+        image_header = json.dumps({'owner_id': 42, 'task_id': task, 'sha256': hashlib.sha256(png).hexdigest()})
+        result = send(client, image_header.encode() + b'\n' + png, 'application/vnd.dpia.business-image')
+        assert result.status_code == 400
+        assert result.json['error'] == 'invalid_business_image'
     assert blob.upload_from_string.call_count == 2
     blob.upload_from_string.assert_called_with(data, content_type='video/mp4', if_generation_match=0, timeout=30)

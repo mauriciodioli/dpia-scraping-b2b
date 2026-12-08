@@ -9,6 +9,7 @@ from model.usuario import Usuario
 
 PNG = b'\x89PNG\r\n\x1a\n'
 BUCKET = 'bucket_202404'
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
 
 def ingest(raw, *, video=False):
@@ -24,7 +25,7 @@ def ingest(raw, *, video=False):
         owner, task, digest = (meta[key] for key in ('owner_id', 'task_id', 'sha256'))
         valid_media = (len(data) >= 16 and data[4:8] == b'ftyp') if video else data.startswith(PNG)
         if (type(owner) is not int or owner < 1 or str(UUID(task)) != task
-                or not re.fullmatch(r'[0-9a-f]{64}', digest) or len(data) > 8 * 1024 * 1024
+                or not re.fullmatch(r'[0-9a-f]{64}', digest) or (not video and len(data) > MAX_IMAGE_BYTES)
                 or not valid_media or hashlib.sha256(data).hexdigest() != digest):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
