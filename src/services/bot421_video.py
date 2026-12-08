@@ -52,7 +52,7 @@ def generation_preferences(body):
     return configuration, script, production
 
 
-def dispatch(action, owner, publication_id, body):
+def dispatch(action, owner, publication_id, body, *, business=False):
     if action == 'billing_topup_quote':
         from services.scraping_quota import TOPUP_PACKAGES, topup_package
         if body.get('amount_cents') is None:
@@ -102,7 +102,8 @@ def dispatch(action, owner, publication_id, body):
             from datetime import datetime, timezone
             from services.agent_configuration import bad
             configuration, script, production = generation_preferences(body)
-            quote = video_quote(owner, task['agent_id'], task['id'], configuration)
+            options = {'preserve_error': True} if business else {}
+            quote = video_quote(owner, task['agent_id'], task['id'], configuration, **options)
             accepted = body.get('accepted_quote')
             if 'accepted_quote' in body and (not isinstance(accepted, dict)
                     or type(accepted.get('policy_revision')) is not int):
@@ -121,6 +122,21 @@ def dispatch(action, owner, publication_id, body):
                 params = dict(row['parametros'] or {})
                 revision = params.get('_configuration_revision', 1)
                 previous = params.get('_publication_execution')
+                if business:
+                    if accepted is not None:
+                        raise PreparationError('business_video_manual_quote_invalid', 422)
+                    if previous and previous.get('key') != body['idempotency_key']:
+                        raise PreparationError('business_video_another_request', 409)
+                    saved = (params.get('video') or {}).get('production') or {}
+                    budget = saved.get('budget_credits')
+                    if (saved.get('automatic_production') is not True or saved.get('commercial_approval') is not True
+                            or type(budget) is not int or budget < 1):
+                        raise PreparationError('VIDEO_PRODUCTION_APPROVAL_REQUIRED', 409)
+                    if points > budget:
+                        raise PreparationError('VIDEO_BUDGET_INSUFFICIENT', 409)
+                    production.update(commercial_approval=True, budget_credits=budget)
+                    if quota.credits(owner)['available'] < points:
+                        raise PreparationError('INSUFFICIENT_POINTS', 402)
                 if previous and previous.get('key') == body['idempotency_key']:
                     previous_quote = previous.get('commercial')
                     if (previous.get('configuration') != {**configuration,'background':body['background'],'script':script}
@@ -131,7 +147,7 @@ def dispatch(action, owner, publication_id, body):
                         bad('La cotización cambió.', 409)
                     if revision != body['expected_revision']:
                         bad('La configuración cambió.', 409)
-                    if quota.credits(owner)['available'] < points:
+                    if not business and quota.credits(owner)['available'] < points:
                         bad('Saldo insuficiente.', 402)
                     video = dict(params.get('video') or {})
                     video.update(script=script, production=production)
@@ -141,7 +157,8 @@ def dispatch(action, owner, publication_id, body):
                             **({'commercial': {**commercial, 'points': points}} if accepted else {})})
                     conn.execute(update(tables['agente_tareas']).where(tables['agente_tareas'].c.id==task['id'])
                         .values(parametros=params, habilitada=True, actualizado_en=datetime.now(timezone.utc).replace(tzinfo=None)))
-            result = schedule_immediate_task(owner, task['agent_id'], task['id'], body['idempotency_key'], existing=True)
+            result = schedule_immediate_task(owner, task['agent_id'], task['id'], body['idempotency_key'],
+                                             existing=True, **options)
             return {'state':'SCHEDULED','task_id':task['id'],'schedule':result['schedule'],'replayed':result['replayed']}
         if action == 'quote':
             quote = video_quote(owner, task['agent_id'], task['id'], {k:body[k] for k in ('duration','format','language','avatar_id','voice_id')})
@@ -169,22 +186,26 @@ def dispatch(action, owner, publication_id, body):
         return {'script': prefs.section(owner, task['agent_id'], task['id'], 'script'),
                 'balance': monetary_balance(owner)}
     except PreparationError as exc:
-        return {'error': 'video_operation_unavailable', 'message': str(exc)}, exc.status
+        error = str(exc)
+        code = getattr(exc, 'code', None) or (error if re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}', error) else None)
+        return {'error': code if business and code else 'video_operation_unavailable', 'message': error}, exc.status
 
 
-def generation_status(owner, publication_id):
+def generation_status(owner, publication_id, *, request_id=None):
     """Read the exact latest publication request, never a recurring task's latest job."""
     from uuid import uuid5, NAMESPACE_URL
     from sqlalchemy import text
     from utils.db import db
     with db.engine.connect() as conn:
-        row = conn.execute(text("""
+        scope = ("JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$._publication_execution.key'))=:request_id"
+                 if request_id else "JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$.source.publication_id'))=:publication")
+        row = conn.execute(text(f"""
             SELECT t.id, t.parametros
             FROM agente_tareas t JOIN agentes a ON a.id=t.agente_id
             WHERE a.usuario_id=:owner AND t.tipo='VIDEO_GENERAR'
-              AND JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$.source.publication_id'))=:publication
+              AND {scope}
             ORDER BY t.id DESC LIMIT 1
-        """), dict(owner=owner, publication=str(publication_id))).mappings().first()
+        """), dict(owner=owner, request_id=request_id, publication=str(publication_id))).mappings().first()
         params = row['parametros'] if row else {}
         if isinstance(params, str):
             params = json.loads(params)
