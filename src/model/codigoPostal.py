@@ -11,6 +11,7 @@ class CodigoPostal(db.Model):
     codigoPostal = db.Column(db.String(20), unique=True, nullable=False)
     ciudad = db.Column(db.String(100), nullable=True)
     pais = db.Column(db.String(100), nullable=True)
+    idioma = db.Column(db.String(10), nullable=True)
 
     def __init__(self, codigoPostal, ciudad=None, pais=None):
         self.codigoPostal = codigoPostal
