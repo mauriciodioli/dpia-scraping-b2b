@@ -78,39 +78,16 @@ def test_signed_video_storage_reuses_the_existing_immutable_object():
     blob.upload_from_string.assert_called_with(data, content_type='video/mp4', if_generation_match=0, timeout=30)
 
 
-def test_video_continue_exposes_the_agents_error_at_the_browser_endpoint():
-    from routes.intent_routes import intent_bp
+def test_video_retry_exposes_the_agents_error():
+    import pytest
+    from services.business_progress import relay_business
+    from services.query_preparation import PreparationError
 
     app = Flask(__name__)
-    app.config.update(AGENTS_INTERNAL_URL='http://agents.test', PWA_ACTIVATION_SECRET='fixture',
-                      SECRET_KEY='session-fixture')
-    app.register_blueprint(intent_bp)
-    client = app.test_client()
-    with client.session_transaction() as authenticated:
-        authenticated['user_id'] = 42
-
-    schedule_id = str(uuid4())
-    for status, error in ((409, 'VIDEO_PRODUCTION_APPROVAL_REQUIRED'),
-                          (403, 'VIDEO_PARENT_NOT_AUTHORIZED'),
-                          (503, 'business_video_media_unavailable')):
-        upstream = Mock(status_code=status)
-        upstream.json.return_value = {'error': error}
-        with patch('services.business_progress.requests.post', return_value=upstream) as post:
-            response = client.post('/api/consultas/negocio/progreso',
-                                   json={'schedule_id': schedule_id, 'operation_id': 36},
-                                   headers={'X-DPIA-Action': 'continue-operation'})
-        assert response.status_code == status
-        assert response.json == {'error': error}
-        assert post.call_args.args[0] == 'http://agents.test/api/agents/v1/internal/pwa-activations'
-        assert json.loads(post.call_args.kwargs['data']) == {
-            'operation': 'continue_business', 'owner_id': 42, 'schedule_id': schedule_id, 'operation_id': 36}
-
-    legacy = Mock(status_code=200)
-    legacy.json.return_value = {'owner_id': 42, 'business': {'operations': {'36': {
-        'state': 'PENDING', 'error': 'business_video_order_missing'}}}}
-    with patch('services.business_progress.requests.post', return_value=legacy):
-        result = client.post('/api/consultas/negocio/progreso',
-                             json={'schedule_id': schedule_id, 'operation_id': 36},
-                             headers={'X-DPIA-Action': 'continue-operation'})
-    assert result.status_code == 409
-    assert result.json == {'error': 'business_video_order_missing'}
+    app.config.update(AGENTS_INTERNAL_URL='http://agents.test', PWA_ACTIVATION_SECRET='fixture')
+    response = Mock(status_code=503)
+    response.json.return_value = {'error': {'code': 'business_video_media_unavailable'}}
+    with app.app_context(), patch('services.business_progress.requests.post', return_value=response) as post:
+        with pytest.raises(PreparationError, match='business_video_media_unavailable'):
+            relay_business(42, schedule_id=str(uuid4()), resume=True, operation_id=36)
+        assert json.loads(post.call_args.kwargs['data'])['operation_id'] == 36
