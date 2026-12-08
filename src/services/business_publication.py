@@ -196,11 +196,14 @@ def persist_business(owner, root, content, photos):
 def publish(raw):
     try:
         body = json.loads(raw)
-        if set(body) != {'owner_id', 'business_id', 'content', 'photos'}:
+        if set(body) - {'agent_id'} != {'owner_id', 'business_id', 'content', 'photos'}:
             raise ValueError
         owner, root, content, photos = (body[key] for key in ('owner_id', 'business_id', 'content', 'photos'))
         if (type(owner) is not int or owner < 1 or str(UUID(root)) != root or not isinstance(content, dict)
                 or not isinstance(photos, list) or len(photos) != 3):
+            raise ValueError
+        agent_id = body.get('agent_id')
+        if 'agent_id' in body and str(UUID(agent_id)) != agent_id:
             raise ValueError
         for key, limit in (('title', 120), ('description', 1000)):
             if not isinstance(content.get(key), str) or not 1 <= len(content[key].strip()) <= limit:
@@ -212,6 +215,10 @@ def publish(raw):
     except (ValueError, TypeError, AttributeError):
         return jsonify(error='invalid_business_publication'), 400
     try:
-        return jsonify(persist_business(owner, root, content, photos))
+        publication = persist_business(owner, root, content, photos)
+        if agent_id:
+            publication['video_order'] = {'owner_id': owner, 'agent_id': agent_id,
+                                          'publication_id': publication['publication_id']}
+        return jsonify(publication)
     except PreparationError as error:
         return jsonify(error=str(error)), error.status
