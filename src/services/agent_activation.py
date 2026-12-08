@@ -7,12 +7,23 @@ from urllib.parse import urlsplit
 import requests
 from flask import current_app
 from services.agent_configuration import bad
+from services.query_preparation import PreparationError
 from services.task_names import normalize_task_payload
 
 PATH = '/api/agents/v1/internal/pwa-activations'
 
 
-def video_resources(user_id, agent_id, task_id, language):
+def _preserve_video_error(data, status, fallback):
+    detail = data.get('error') if isinstance(data, dict) else None
+    code = detail.get('code') if isinstance(detail, dict) else detail
+    if isinstance(code, str) and code:
+        message = detail.get('message') if isinstance(detail, dict) else None
+        error = PreparationError(message or fallback, status)
+        error.code = code
+        raise error
+
+
+def video_resources(user_id, agent_id, task_id, language, *, preserve_error=False):
     payload=dict(operation='video_resources',owner_id=user_id,source_agent_id=agent_id,task_id=task_id,language=language)
     base=current_app.config.get('AGENTS_INTERNAL_URL','').rstrip('/')
     secret=current_app.config.get('PWA_ACTIVATION_SECRET','');parsed=urlsplit(base)
@@ -24,6 +35,8 @@ def video_resources(user_id, agent_id, task_id, language):
         response=requests.post(base+PATH,data=raw,headers={'Content-Type':'application/json','X-DPIA-Timestamp':stamp,'X-DPIA-Signature':signature},timeout=(3.05,30),allow_redirects=False)
         data=response.json()
         if response.status_code!=200:
+            if preserve_error:
+                _preserve_video_error(data, response.status_code, 'Agents rechazó la consulta del catálogo.')
             error=data.get('error');code=error.get('code') if isinstance(error,dict) else error
             bad('No se pudo consultar el catálogo de video'+(': '+code if isinstance(code,str) else '')+'.',502)
         if not isinstance(data,dict) or any(not isinstance(data.get(key),list) for key in ('avatars','voices','errors')):raise ValueError()
@@ -163,7 +176,7 @@ def task_sources(user_id):
         bad('No se pudieron cargar las conexiones disponibles de Agents. Reintentá.',502)
 
 
-def schedule_immediate_task(user_id, agent_id, task_id, request_id, *, existing=False):
+def schedule_immediate_task(user_id, agent_id, task_id, request_id, *, existing=False, preserve_error=False):
     payload=dict(operation='run_existing_task_now' if existing else 'schedule_task_now',owner_id=user_id,source_agent_id=agent_id,task_id=task_id,request_id=request_id)
     base=current_app.config.get('AGENTS_INTERNAL_URL','').rstrip('/')
     secret=current_app.config.get('PWA_ACTIVATION_SECRET','')
@@ -183,6 +196,8 @@ def schedule_immediate_task(user_id, agent_id, task_id, request_id, *, existing=
                      'agent_disabled':'La tarea quedó guardada. Habilitá el agente y reintentá este envío.',
                      'selected_sources_unavailable':'La tarea quedó guardada, pero una conexión elegida no está disponible.',
                      'VIDEO_EXECUTION_ALREADY_PENDING':'Hay una ejecución activa o una corrida programada próxima. Esperá a que termine.'}.get(code,'No se confirmó la ejecución. La tarea quedó guardada; reintentá el mismo envío.')
+            if preserve_error:
+                _preserve_video_error(data, response.status_code, message)
             bad(message,409 if response.status_code==409 else 502)
         if (data.get('api_version')!='agents.v1' or data.get('owner_id')!=user_id
                 or data.get('source_agent_id')!=agent_id or data.get('task_id')!=task_id
@@ -194,7 +209,7 @@ def schedule_immediate_task(user_id, agent_id, task_id, request_id, *, existing=
         bad('No se confirmó la ejecución. La tarea quedó guardada; reintentá el mismo envío para evitar duplicados.',502)
 
 
-def video_quote(user_id, agent_id, task_id, configuration):
+def video_quote(user_id, agent_id, task_id, configuration, *, preserve_error=False):
     """Read-only quote using the existing authenticated Agents boundary."""
     payload=dict(operation='video_quote',owner_id=user_id,source_agent_id=agent_id,task_id=task_id,**configuration)
     base=current_app.config.get('AGENTS_INTERNAL_URL','').rstrip('/')
@@ -210,6 +225,8 @@ def video_quote(user_id, agent_id, task_id, configuration):
         response=requests.post(base+PATH,data=raw,headers={'Content-Type':'application/json','X-DPIA-Timestamp':stamp,'X-DPIA-Signature':signature},timeout=(3.05,30),allow_redirects=False)
         data=response.json()
         if response.status_code!=200:
+            if preserve_error:
+                _preserve_video_error(data, response.status_code, 'Agents rechazó la cotización del video.')
             bad('No hay una cotización disponible.',409 if response.status_code in (400,409,422) else 502)
         amount=Decimal(data['amount'])
         if data['currency']!='USD' or not amount.is_finite() or amount<=0:

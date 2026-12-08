@@ -46,6 +46,10 @@ def _resources_for_language(catalog, language):
     return min(pairs)
 
 
+def business_video_request_id(owner, root, publication_id):
+    return str(uuid5(NAMESPACE_URL, f'dpia:business-video:{owner}:{root}:{publication_id}'))
+
+
 def prepare_business_video(owner, business):
     """Build the internal generate body from the authenticated owner's business projection."""
     if type(owner) is not int or owner < 1:
@@ -82,8 +86,15 @@ def prepare_business_video(owner, business):
     task = store.prepare_publication_video(owner, publication_id)
     agent_id, task_id = task['agent_id'], task['id']
     preferences = VideoTaskPreferences().section(owner, agent_id, task_id, 'production')
-    catalog = video_resources(owner, agent_id, task_id, language)
-    if catalog.get('errors') or catalog.get('ready') is not True:
+    catalog = video_resources(owner, agent_id, task_id, language, preserve_error=True)
+    if catalog.get('errors'):
+        from services.query_preparation import PreparationError
+        errors = [value for value in catalog['errors'] if isinstance(value, str)]
+        if errors:
+            error = PreparationError(', '.join(errors), 409)
+            error.code = errors[0]
+            raise error
+    if catalog.get('ready') is not True:
         bad('El catálogo de video no está listo para el idioma del negocio.', 409)
     avatar_id, voice_id = _resources_for_language(catalog, language)
     context = {key: content[key] for key in CONTEXT_FIELDS if content.get(key) is not None}
@@ -92,10 +103,10 @@ def prepare_business_video(owner, business):
         'avatar_id': avatar_id, 'voice_id': voice_id, 'background': {'type': 'auto'},
         'expected_revision': preferences['revision'], 'custom_script': script,
         'instructions': json.dumps(context, ensure_ascii=False, sort_keys=True),
-        'idempotency_key': str(uuid5(NAMESPACE_URL, f'dpia:business-video:{owner}:{root}:{publication_id}')),
+        'idempotency_key': business_video_request_id(owner, root, publication_id),
     }
     configuration, _, _ = generation_preferences(body)
-    quote = video_quote(owner, agent_id, task_id, configuration)
+    quote = video_quote(owner, agent_id, task_id, configuration, preserve_error=True)
     return {
         'owner_id': owner, 'publication_id': publication_id, 'business_content_parent': root,
         'business_operation_id': 36, 'generation_body': body, 'indicative_quote': quote,

@@ -168,8 +168,22 @@ def business_progress():
                 publication_context = confirm_publication(publication_context, owner)
             else:
                 publication_context = None
-        response = jsonify(business=relay_business(owner, objective, schedule_id, resume=resume,
-            operation_id=operation_id, publication_context=publication_context))
+        video_request = resume and operation_id == 36
+        if video_request:
+            business = relay_business(owner, schedule_id=schedule_id)
+            if not business:
+                return jsonify(error='schedule_not_found'), 404
+        else:
+            business = relay_business(owner, objective, schedule_id, resume=resume,
+                operation_id=operation_id, publication_context=publication_context)
+        if business and (request.method == 'GET' or video_request):
+            from services.business_video_operation import project_business_video
+            project_business_video(owner, business, start=video_request)
+            if video_request:
+                video = business['operations']['36']
+                if video.get('http_status'):
+                    return jsonify(error=video['error'], message=video['diagnostic'], business=business), video['http_status']
+        response = jsonify(business=business)
         response.headers['Cache-Control'] = 'private, no-store'
         return response
     except PreparationError as error:
