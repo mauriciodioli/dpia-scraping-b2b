@@ -314,7 +314,10 @@
       const section=node('details','',detail);section.dataset.businessDetail=operation;
       section.open=expanded.has(String(operation));
       node('summary','Ver resultado',section);
-      node('strong',drafts[operation]||'Resultado de Agents',section);renderBusinessResult(section,evidence.text);
+      node('strong',drafts[operation]||'Resultado de Agents',section);
+      if(operation===10 && typeof site==='string' && /^https:\/\/dpia\.site\/publicacion\/[1-9]\d*$/.test(site)){
+       const link=node('a',site,section);link.href=site;link.style.overflowWrap='anywhere';
+      }else renderBusinessResult(section,evidence.text);
      }else if(waitingFor.length){
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
