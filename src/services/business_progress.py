@@ -57,6 +57,12 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
         business = data['business']
         if business is not None and not isinstance(business, dict):
             raise ValueError()
+        if resume and operation_id == 36 and business:
+            video = (business.get('operations') or {}).get('36') or {}
+            code = video.get('error')
+            if (not video.get('schedule_id') and isinstance(code, str)
+                    and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}', code)):
+                raise PreparationError(code, 409)
         return business
     except (requests.RequestException, ValueError, KeyError) as error:
         raise PreparationError('business_integration_unavailable', 503) from error
