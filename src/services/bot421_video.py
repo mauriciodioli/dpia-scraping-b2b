@@ -34,6 +34,24 @@ def monetary_balance(user_id):
     return {'currency': currency, 'amount': str(amount), 'policy_version': version}
 
 
+def generation_preferences(body):
+    from services.agent_configuration import bad
+    from services.video_task_preferences import validate
+
+    configuration = {k: body[k] for k in ('duration','format','language','avatar_id','voice_id')}
+    if (type(body['duration']) is not int or body['duration'] not in (15,30,60)
+            or body['format'] not in ('16:9','9:16','1:1') or body['language'] not in ('es','en','it')
+            or type(body['expected_revision']) is not int):
+        bad('Configuración inválida.', 422)
+    script = validate('script', {k:body[k] for k in ('custom_script','instructions')})
+    if not script['custom_script'].strip():
+        bad('Ingresá un guion.', 422)
+    production = validate('production', {'duration_seconds':body['duration'],
+        'format':body['format'], 'language':body['language'], 'avatar_id':body['avatar_id'],
+        'voice_id':body['voice_id'], 'background':body['background'], 'automatic_production':True})
+    return configuration, script, production
+
+
 def dispatch(action, owner, publication_id, body):
     if action == 'billing_topup_quote':
         from services.scraping_quota import TOPUP_PACKAGES, topup_package
@@ -80,21 +98,10 @@ def dispatch(action, owner, publication_id, body):
         task = store.prepare_publication_video(owner, publication_id)
         prefs = VideoTaskPreferences()
         if action == 'generate':
-            from services.video_task_preferences import validate
             from sqlalchemy import update
             from datetime import datetime, timezone
             from services.agent_configuration import bad
-            configuration = {k: body[k] for k in ('duration','format','language','avatar_id','voice_id')}
-            if (type(body['duration']) is not int or body['duration'] not in (15,30,60)
-                    or body['format'] not in ('16:9','9:16','1:1') or body['language'] not in ('es','en','it')
-                    or type(body['expected_revision']) is not int):
-                bad('Configuración inválida.', 422)
-            script = validate('script', {k:body[k] for k in ('custom_script','instructions')})
-            if not script['custom_script'].strip():
-                bad('Ingresá un guion.', 422)
-            production = validate('production', {'duration_seconds':body['duration'],
-                'format':body['format'], 'language':body['language'], 'avatar_id':body['avatar_id'],
-                'voice_id':body['voice_id'], 'background':body['background'], 'automatic_production':True})
+            configuration, script, production = generation_preferences(body)
             quote = video_quote(owner, task['agent_id'], task['id'], configuration)
             accepted = body.get('accepted_quote')
             if 'accepted_quote' in body and (not isinstance(accepted, dict)
