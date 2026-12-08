@@ -191,10 +191,41 @@ def dispatch(action, owner, publication_id, body, *, business=False):
         return {'error': code if business and code else 'video_operation_unavailable', 'message': error}, exc.status
 
 
+def _business_video_tasks(conn, owner, job_id):
+    from sqlalchemy import DateTime, text
+
+    rows = conn.execute(text("""
+        SELECT t.id AS task_id, t.tool_id AS tool, t.state AS task_state,
+               a.id AS attempt_id, a.number, a.worker_id, a.provider_id, a.state,
+               a.error_code, a.started_at, a.finished_at
+        FROM ae_tasks t
+        LEFT JOIN ae_attempts a ON a.task_id=t.id AND a.owner_id=t.owner_id
+        WHERE t.owner_id=:owner AND t.job_id=:job
+        ORDER BY t.position, a.number
+    """).columns(started_at=DateTime(), finished_at=DateTime()),
+        {'owner': owner, 'job': job_id}).mappings()
+    tasks = {}
+    for row in rows:
+        task = tasks.setdefault(row['task_id'], {
+            'id': row['task_id'], 'job_id': job_id, 'operation_id': 36, 'tool': row['tool'],
+            'state': row['task_state'], 'attempts': [],
+        })
+        if row['attempt_id']:
+            start, end = row['started_at'], row['finished_at']
+            task['attempts'].append({
+                **{key: row[key] for key in ('number', 'worker_id', 'provider_id', 'state', 'error_code')},
+                'id': row['attempt_id'], 'started_at': start.isoformat() + 'Z' if start else None,
+                'finished_at': end.isoformat() + 'Z' if end else None,
+                'duration_seconds': (end - start).total_seconds() if start and end else None,
+            })
+            task['error'] = row['error_code']
+    return list(tasks.values())
+
+
 def generation_status(owner, publication_id, *, request_id=None):
     """Read the exact latest publication request, never a recurring task's latest job."""
     from uuid import uuid5, NAMESPACE_URL
-    from sqlalchemy import text
+    from sqlalchemy import DateTime, text
     from utils.db import db
     with db.engine.connect() as conn:
         scope = ("JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$._publication_execution.key'))=:request_id"
@@ -214,16 +245,27 @@ def generation_status(owner, publication_id, *, request_id=None):
             return {'state':'IDLE'}
         schedule = str(uuid5(NAMESPACE_URL, 'immediate-task:'+str(owner)+':'+key))
         run = conn.execute(text("""
-            SELECT j.id, j.state, j.error_code, j.finished_at
+            SELECT j.id, j.state, j.error_code, j.finished_at, s.enabled
             FROM ae_schedules s LEFT JOIN ae_jobs j
               ON j.schedule_id=s.id AND j.owner_id=s.owner_id
               AND j.legacy_task_id=s.legacy_task_id AND j.agent_id=s.agent_id
             WHERE s.id=:schedule AND s.owner_id=:owner AND s.legacy_task_id=:task
             ORDER BY j.created_at DESC LIMIT 1
-        """), dict(schedule=schedule, owner=owner, task=row['id'])).mappings().first()
+        """).columns(finished_at=DateTime()), dict(schedule=schedule, owner=owner, task=row['id'])).mappings().first()
         if run is None:
             return {'state':'UNCONFIRMED','schedule_id':schedule}
         result = {'schedule_id': schedule, 'job_id': run['id'], 'state': run['state'] or 'SCHEDULED'}
+        if request_id and run['id']:
+            result['tasks'] = _business_video_tasks(conn, owner, run['id'])
+        elif request_id and not run['enabled']:
+            failure = conn.execute(text("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(details,'$.reason_code'))
+                FROM ae_agent_events
+                WHERE owner_id=:owner AND action='SCHEDULE_RUN_FAILED'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.schedule_id'))=:schedule
+                ORDER BY created_at DESC LIMIT 1
+            """), {'owner': owner, 'schedule': schedule}).scalar()
+            result.update(state='FAILED' if failure else 'CANCELLED', reason_code=failure)
         if run['finished_at']:
             result['finished_at'] = run['finished_at'].isoformat() + 'Z'
         if run['error_code']:
@@ -241,7 +283,7 @@ def generation_status(owner, publication_id, *, request_id=None):
 
 def generation_notifications(owner=None, publications=None):
     """Recover terminal publication jobs from persisted immediate schedules."""
-    from sqlalchemy import bindparam, text
+    from sqlalchemy import DateTime, bindparam, text
     from utils.db import db
 
     public = publications is not None
@@ -277,7 +319,8 @@ def generation_notifications(owner=None, publications=None):
         """)
         if public:
             statement = statement.bindparams(bindparam('publications', expanding=True))
-        rows = conn.execute(statement, {'publications': publications} if public else {'owner': owner}).mappings()
+        rows = conn.execute(statement.columns(finished_at=DateTime()),
+                            {'publications': publications} if public else {'owner': owner}).mappings()
 
         executions = []
         for row in rows:

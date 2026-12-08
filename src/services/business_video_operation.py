@@ -35,11 +35,16 @@ def project_business_video(owner, business, *, start=False):
         if state == 'IDLE':
             entry.update(state='PENDING', can_continue=True, can_start_automatically=True)
         elif state == 'UNCONFIRMED':
-            entry.update(state='FAILED', can_retry=True, error='business_video_schedule_unconfirmed',
+            entry.update(state='UNCONFIRMED', can_retry=True, error='business_video_schedule_unconfirmed',
                          schedule_id=status['schedule_id'])
         else:
             entry.update(state=state, schedule_id=status['schedule_id'], job_id=status.get('job_id'),
                          error=status.get('reason_code'))
+            tasks = status.get('tasks') or []
+            if tasks:
+                business['tasks'] = [task for task in business.get('tasks', []) if task.get('operation_id') != 36] + tasks
+                if not entry.get('error'):
+                    entry['error'] = next((task['error'] for task in reversed(tasks) if task.get('error')), None)
             if status.get('video_url'):
                 entry['text'] = status['video_url']
             if status.get('job_id') and state in ('FAILED', 'COMPLETED', 'DELIVERED', 'REVIEWING'):
@@ -52,6 +57,8 @@ def project_business_video(owner, business, *, start=False):
                         'manager_decision', 'result_classification', 'classification_reason',
                         'review_status', 'review_required', 'review_reason') if key in history}
                     entry['result_id'] = history.get('result_id')
+                    if state == 'FAILED' and entry.get('error') and history.get('classification_reason'):
+                        entry['diagnostic'] = history['classification_reason']
                     video = (history.get('result') or {}).get('video') or {}
                     if video.get('url'):
                         entry['text'] = video['url']

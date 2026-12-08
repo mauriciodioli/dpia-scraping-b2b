@@ -120,3 +120,82 @@ def test_delivered_result_and_assessment_come_from_agents():
     assert video['text'] == url and video['result_id'] == 'actual-result'
     assert video['assessment']['manager_decision'] == 'ACCEPT'
     assert 'tasks' not in video
+
+
+def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
+    import json
+    from types import SimpleNamespace
+    from uuid import NAMESPACE_URL, uuid5
+
+    from sqlalchemy import create_engine, event, text
+
+    from services.business_video_preparation import business_video_request_id
+
+    business = project()
+    key = business_video_request_id(42, business['schedule']['id'], 17)
+    schedule = str(uuid5(NAMESPACE_URL, f'immediate-task:42:{key}'))
+    engine = create_engine('sqlite://')
+
+    @event.listens_for(engine, 'connect')
+    def sql_fixture(connection, _):
+        connection.create_function('JSON_UNQUOTE', 1, lambda value: 'true' if value == 1 else value)
+
+    schema = (
+        'CREATE TABLE agentes (id INTEGER, usuario_id INTEGER)',
+        'CREATE TABLE agente_tareas (id INTEGER, agente_id INTEGER, tipo TEXT, parametros JSON)',
+        'CREATE TABLE publicacion (id INTEGER, user_id INTEGER, estado TEXT)',
+        'CREATE TABLE estado_publi_usu (publicacion_id INTEGER, estado TEXT)',
+        'CREATE TABLE ae_schedules (id TEXT, owner_id INTEGER, agent_id TEXT, legacy_task_id INTEGER, enabled INTEGER)',
+        'CREATE TABLE ae_jobs (id TEXT, owner_id INTEGER, agent_id TEXT, schedule_id TEXT, legacy_task_id INTEGER, state TEXT, error_code TEXT, created_at TEXT, finished_at TEXT)',
+        'CREATE TABLE ae_results (owner_id INTEGER, job_id TEXT, version INTEGER, payload JSON)',
+        'CREATE TABLE ae_agent_events (owner_id INTEGER, agent_id TEXT, action TEXT, details JSON, created_at TEXT)',
+        'CREATE TABLE ae_tasks (id TEXT, owner_id INTEGER, job_id TEXT, position INTEGER, tool_id TEXT, state TEXT)',
+        'CREATE TABLE ae_attempts (id TEXT, owner_id INTEGER, task_id TEXT, number INTEGER, worker_id TEXT, provider_id TEXT, state TEXT, error_code TEXT, started_at TEXT, finished_at TEXT)',
+    )
+    with engine.begin() as conn:
+        for ddl in schema:
+            conn.exec_driver_sql(ddl)
+        conn.execute(text('INSERT INTO agentes VALUES (25, 42)'))
+        conn.execute(text('INSERT INTO publicacion VALUES (17, 42, :state), (18, 42, :state)'), {'state': 'activo'})
+        params = {'source': {'type': 'publication', 'application': 'bot421', 'publication_id': 17},
+                  '_publication_execution': {'key': key}}
+        conn.execute(text("INSERT INTO agente_tareas VALUES (59, 25, 'VIDEO_GENERAR', :params)"),
+                     {'params': json.dumps(params)})
+        conn.execute(text("INSERT INTO ae_schedules VALUES (:schedule, 42, 'agent', 59, 1)"), {'schedule': schedule})
+        conn.execute(text("INSERT INTO ae_agent_events VALUES (42, 'agent', 'TASK_SCHEDULE_CREATED', :event, '2026-01-01')"),
+                     {'event': json.dumps({'immediate': True, 'schedule_id': schedule})})
+    url = 'https://storage.example/cover.mp4'
+    with patch('utils.db.db', SimpleNamespace(engine=engine)):
+        with Flask(__name__).app_context():
+            project_business_video(42, business)
+            assert business['operations']['36']['state'] == 'SCHEDULED'
+        # No request from the panel drives these persisted Agents transitions.
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO ae_jobs VALUES ('job', 42, 'agent', :schedule, 59, 'RUNNING', NULL, '2026-01-01', NULL)"),
+                         {'schedule': schedule})
+            conn.execute(text("INSERT INTO ae_tasks VALUES ('task', 42, 'job', 0, 'dpia.video.produce', 'RUNNING')"))
+            conn.execute(text("INSERT INTO ae_attempts VALUES ('attempt', 42, 'task', 1, 'worker', 'heygen', 'RUNNING', NULL, '2026-01-01 10:00:00', NULL)"))
+            conn.execute(text("INSERT INTO ae_attempts VALUES ('other-owner', 43, 'task', 1, 'worker', 'heygen', 'RUNNING', NULL, '2026-01-01 10:00:00', NULL)"))
+        running = bot421_video.generation_status(42, 17, request_id=key)
+        assert running['state'] == 'RUNNING'
+        assert [row['id'] for row in running['tasks'][0]['attempts']] == ['attempt']
+        assert bot421_video.generation_notifications(publications=[17, 18]) == {}
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE ae_jobs SET state='DELIVERED', finished_at='2026-01-01 10:00:15' WHERE id='job'"))
+            conn.execute(text("UPDATE ae_tasks SET state='COMPLETED' WHERE id='task'"))
+            conn.execute(text("UPDATE ae_attempts SET state='COMPLETED', finished_at='2026-01-01 10:00:15' WHERE id='attempt'"))
+            conn.execute(text("INSERT INTO ae_results VALUES (42, 'job', 1, :payload)"),
+                         {'payload': json.dumps({'video': {'state': 'COMPLETED', 'url': url}})})
+        # This is the existing public notification read used by Bot421 for the cover.
+        assert bot421_video.generation_notifications(publications=[17, 18]) == {
+            17: {'url': url, 'expires_at': None}}
+        terminal = bot421_video.generation_status(42, 17, request_id=key)
+        assert terminal['state'] == 'COMPLETED'
+        assert terminal['tasks'][0]['attempts'][0]['duration_seconds'] == 15
+        with Flask(__name__).app_context(), patch(
+                'services.business_video_operation.read_agent_history', return_value={
+                    'result': {'video': {'url': url}}, 'manager_decision': 'ACCEPT'}):
+            project_business_video(42, business)
+        assert business['operations']['36']['text'] == url
+        assert business['operations']['36']['assessment'] == {'manager_decision': 'ACCEPT'}
+        assert business['tasks'][0]['attempts'][0]['id'] == 'attempt'

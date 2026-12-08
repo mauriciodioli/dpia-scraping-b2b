@@ -269,7 +269,7 @@
        (operation!==1 && evidence?.task_id ? tasksById.get(evidence.task_id) : null);
      const state=evidence?.state||content?.state||task?.state;
      const hasResult=typeof evidence?.text==='string'&&evidence.text.trim()!=='';
-     let status=businessStates[state];
+     let status=operation===36 && state==='UNCONFIRMED' ? 'unconfirmed' : businessStates[state];
      if(!status){
       if(hasResult||monitor?.enabled)status='done';
       else if(content?.available===false)status='waiting';
@@ -341,7 +341,7 @@
       if(evaluation.length)node('p',evaluation.join(' · '),evaluationDetail);
       if(assessment.classification_reason)node('p',assessment.classification_reason,evaluationDetail);
      }
-     if(ownTasks.some(task=>task.attempts?.length)){
+     if(ownTasks.some(task=>task.attempts?.length)||(operation===36&&ownTasks.length)){
       const trace=node('details','',detail);trace.dataset.businessDetail='attempts-'+operation;
       trace.open=expanded.has(trace.dataset.businessDetail);
       node('summary','Tareas e intentos',trace);
@@ -360,7 +360,10 @@
       const link=node('a','Abrir micrositio',detail);link.href=site;
      }
      if(legacyContinuation)node('small',businessErrors.business_operation_continuation_unavailable,detail);
-     if(typeof reason==='string')node('small',businessErrors[reason]||reason,detail);
+     if(typeof reason==='string'){
+      node('small',businessErrors[reason]||reason,detail);
+      if(operation===36&&businessErrors[reason])node('small',reason,detail);
+     }
      if(diagnostic&&diagnostic!==reason&&diagnostic!==businessErrors[reason])node('small',diagnostic,detail);
     });
    });
