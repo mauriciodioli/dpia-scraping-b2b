@@ -103,13 +103,7 @@
   VIDEO_PROVIDER_GENERATION_FAILED:'El proveedor no pudo generar el video.',
   VIDEO_COST_NOT_VERIFIABLE:'No se pudo verificar el costo del video.',
   business_video_media_unavailable:'No se pudo guardar el video de portada.',
-  business_video_not_scheduled:'El video todav?a no se program? autom?ticamente.',
-  business_video_order_missing:'No lleg? la autorizaci?n del micrositio para generar su video.',
-  VIDEO_PARENT_NOT_AUTHORIZED:'La orden de video no corresponde a este usuario, agente o micrositio.',
-  VIDEO_SCRIPT_SOURCE_INSUFFICIENT:'El contenido comercial no contiene un guion de video.',
-  business_video_schedule_storage_failed:'No se pudo guardar la programaci?n del video.',
-  business_video_provider_pending:'El proveedor todav?a est? procesando el video original.',
-  VIDEO_SUBMISSION_UNCERTAIN:'No se pudo confirmar la solicitud original al proveedor.',
+  business_video_sponsorship_unavailable:'La generación automática de portada no está habilitada.',
   business_publication_context_missing:'Faltan datos confirmados de ubicación o categoría para publicar.',
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
   business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
@@ -289,21 +283,19 @@
       else status='pending';
      }
      const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true);
-     const mayRetry=operation===36 && Boolean(scheduleId && evidence?.can_retry===true);
-     const showContinue=operation===36 ? mayContinue||mayRetry : mayContinue || (evidence?.continuation_supported===true && ['pending','error','blocked','unconfirmed','waiting','integration'].includes(status));
+     const showContinue=mayContinue || (evidence?.continuation_supported===true && ['pending','error','blocked','unconfirmed','waiting','integration'].includes(status));
      const waitingFor=evidence?.waiting_for||[];
      const submitting=submissions.has(operation);
      if(status==='done')count++;
      const displayStatus=submitting?'requesting':status;
-     const reason=operationErrors.get(operation)||evidence?.error||content?.error||
-       (operation!==36||task?.schedule_id===evidence?.schedule_id ? task?.error : null)||
+     const reason=operationErrors.get(operation)||evidence?.error||content?.error||task?.error||
        (status==='error'?state:null);
      const legacyContinuation=content?.available===true && state==null && !hasResult && !mayContinue;
      const assessment=evidence?.assessment;
      const ownTasks=(plan?.tasks||[]).filter(task=>String(task.operation_id)===String(operation)
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
-     const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,legacyContinuation,site,evidence?.needs_confirmation,
+     const signature=JSON.stringify([displayStatus,mayContinue,showContinue,waitingFor,reason,legacyContinuation,site,evidence?.needs_confirmation,
        evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
@@ -319,9 +311,9 @@
      badge.setAttribute('role','status');
      if(showContinue&&!submitting){
       const needsConfirmation=operation===10&&evidence?.needs_confirmation;
-      const next=action((operation===36 ? mayRetry : status==='error'&&!needsConfirmation)?'Reintentar':'Continuar',
+      const next=action(status==='error'&&!needsConfirmation?'Reintentar':'Continuar',
        ()=>needsConfirmation?confirmMicrosite(plan):continueOperation(operation),controls);
-      next.disabled=!mayContinue&&!mayRetry;
+      next.disabled=!mayContinue;
      }
      const detail=node('div','',row);detail.className='business-step-detail';
      if(monitor){
