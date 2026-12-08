@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -45,6 +46,11 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
             if code in ('business_agent_required', 'business_budget_insufficient', 'agent_paused',
                         'business_dependencies_pending', 'business_codex_unavailable',
                         'business_publication_context_missing', 'business_operation_not_ready', 'business_operation_already_active', 'schedule_not_found'):
+                raise PreparationError(code, response.status_code)
+        if operation_id == 36 and response.status_code in (403, 409, 422, 502, 503) and isinstance(data, dict):
+            error = data.get('error')
+            code = error.get('code') if isinstance(error, dict) else error
+            if isinstance(code, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}', code):
                 raise PreparationError(code, response.status_code)
         if response.status_code != 200 or not isinstance(data, dict) or data.get('owner_id') != owner:
             raise ValueError()
