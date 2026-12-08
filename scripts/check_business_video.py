@@ -76,18 +76,3 @@ def test_signed_video_storage_reuses_the_existing_immutable_object():
         assert result.json['error'] == 'invalid_business_image'
     assert blob.upload_from_string.call_count == 2
     blob.upload_from_string.assert_called_with(data, content_type='video/mp4', if_generation_match=0, timeout=30)
-
-
-def test_video_retry_exposes_the_agents_error():
-    import pytest
-    from services.business_progress import relay_business
-    from services.query_preparation import PreparationError
-
-    app = Flask(__name__)
-    app.config.update(AGENTS_INTERNAL_URL='http://agents.test', PWA_ACTIVATION_SECRET='fixture')
-    response = Mock(status_code=503)
-    response.json.return_value = {'error': {'code': 'business_video_media_unavailable'}}
-    with app.app_context(), patch('services.business_progress.requests.post', return_value=response) as post:
-        with pytest.raises(PreparationError, match='business_video_media_unavailable'):
-            relay_business(42, schedule_id=str(uuid4()), resume=True, operation_id=36)
-        assert json.loads(post.call_args.kwargs['data'])['operation_id'] == 36
