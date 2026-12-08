@@ -94,16 +94,7 @@
   business_integration_unavailable:'Agents no confirmó la conexión.',
   business_dependencies_pending:'Faltan resultados de proveedores, productos o identidad comercial.',
   business_codex_unavailable:'Codex no está disponible para este agente.',
-  INSUFFICIENT_POINTS:'El usuario no tiene puntos suficientes para generar el video.',
-  AGENT_BUDGET_EXHAUSTED:'Se agotó el presupuesto del período del agente.',
-  AGENT_BUDGET_MISSING:'El agente no tiene un presupuesto configurado para el video.',
-  VIDEO_BUDGET_INSUFFICIENT:'El costo del video supera el límite autorizado.',
-  VIDEO_PRODUCTION_APPROVAL_REQUIRED:'El agente necesita una tarea de video habilitada con producción automática y costo autorizado.',
-  AUTOMATIC_EXECUTION_DISABLED:'La ejecución automática está deshabilitada para este agente.',
-  VIDEO_PROVIDER_GENERATION_FAILED:'El proveedor no pudo generar el video.',
-  VIDEO_COST_NOT_VERIFIABLE:'No se pudo verificar el costo del video.',
-  business_video_media_unavailable:'No se pudo guardar el video de portada.',
-  business_video_sponsorship_unavailable:'La generación automática de portada no está habilitada.',
+  business_video_sponsorship_unavailable:'La generación de portada todavía requiere la autorización de costo del negocio.',
   business_publication_context_missing:'Faltan datos confirmados de ubicación o categoría para publicar.',
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
   business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
@@ -115,7 +106,7 @@
   const original=objective, account=identity();
   const requestedSchedule=new URLSearchParams(location.search).get('business_schedule');
   let timer, scheduleId=(!start&&requestedSchedule)||null, lastPlan=null, lastResponse=null, retryDelay=6000;
-  let progressRequest=null, closed=false, refreshAfterRead=false, videoProgress=null;
+  let progressRequest=null, closed=false, refreshAfterRead=false;
   const submissions=new Map(), operationErrors=new Map(), renderedRows=new Map();
   const current=()=>!closed&&dialog.isConnected&&account===identity();
   function withDeadline(controller, delay){
@@ -616,10 +607,6 @@
     scheduleId=data.business?.schedule?.id||scheduleId;
     for(const operation of settled)submissions.delete(operation);
     lastResponse=data;lastPlan=data.business;retryDelay=6000;
-    const video=lastPlan?.operations?.['36'];
-    const signature=video?.schedule_id ? JSON.stringify([video.schedule_id,video.state,video.error]) : null;
-    if(signature&&signature!==videoProgress)window.DPIACredits?.refresh();
-    videoProgress=signature;
     progress(lastPlan);
     if(lastPlan)nextDelay=6000;
    }catch(error){
