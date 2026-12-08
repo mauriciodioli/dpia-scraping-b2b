@@ -284,7 +284,7 @@
      const showContinue=operation===36 ? (mayContinue||mayRetry) && Boolean(evidence?.debug||videoError||evidence?.error)
        : mayContinue || (evidence?.continuation_supported===true && ['pending','error','blocked','unconfirmed','waiting','integration'].includes(status));
      const waitingFor=evidence?.waiting_for||[];
-     const submitting=submissions.has(operation);
+     const submitting=submissions.has(operation) && (operation!==36 || submissions.get(36)!==null);
      if(status==='done')count++;
      const displayStatus=submitting?'requesting':status;
      const reason=(videoError?.code||(!videoError&&operationErrors.get(operation)))||evidence?.error||content?.error||task?.error||
@@ -585,6 +585,10 @@
       ...(publicationContext&&{publication_context:publicationContext})})
     });
     const data=await response.json();
+    if(operation===36&&current()&&data.business?.schedule?.id===scheduleId){
+     lastResponse=data;
+     lastPlan=data.business;
+    }
     if(!response.ok){
      const error=Error(data.error||'business_integration_unavailable');
      error.detail=data.message;
@@ -602,6 +606,7 @@
     if(current()){
      // Hold this operation's control until a GET begun after its POST settles.
      submissions.set(operation,null);
+     if(operation===36)progress(lastPlan);
      if(progressRequest)refreshAfterRead=true;
      else scheduleRead(0);
     }
@@ -623,11 +628,12 @@
     const data=await response.json();
     if(!response.ok){const failure=Error(data.error||'business_integration_unavailable');failure.httpStatus=response.status;throw failure;}
     if(!current())return;
+    if(refreshAfterRead&&submissions.get(36)===null&&!settled.includes(36))return;
     scheduleId=data.business?.schedule?.id||scheduleId;
     for(const operation of settled)submissions.delete(operation);
     lastResponse=data;lastPlan=data.business;retryDelay=6000;
     const video=lastPlan?.operations?.['36'];
-    if(video?.schedule_id && !['FAILED','CANCELLED'].includes(video.state))operationErrors.delete(36);
+    if(['SCHEDULED','QUEUED','RUNNING','REVIEWING','APPROVED','READY_FOR_DELIVERY','COMPLETED','DELIVERED'].includes(video?.state))operationErrors.delete(36);
     progress(lastPlan);
     if(scheduleId&&video?.can_start_automatically&&!autoVideoRequested.has(scheduleId)&&!submissions.has(36)){
      autoVideoRequested.add(scheduleId);

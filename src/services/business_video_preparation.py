@@ -9,6 +9,7 @@ from services.agent_activation import video_quote, video_resources
 from services.agent_configuration import AgentConfigurationStore, bad
 from services.bot421_video import generation_preferences
 from services.publication_covers import language_code
+from services.query_preparation import PreparationError
 from services.video_task_preferences import VideoTaskPreferences
 
 LANGUAGES = {
@@ -77,9 +78,16 @@ def prepare_business_video(owner, business):
     script = content.get('video_script')
     if not isinstance(script, str) or not script.strip():
         bad('El contenido comercial no tiene un guion de video.', 409)
-    language = language_code(str(content.get('language') or '').split('-')[0])
+    raw_language = (content.get('language') or (microsite.get('confirmed_context') or {}).get('language'))
+    tag = str(raw_language or '').strip().casefold().replace('_', '-')
+    tag = tag.split('-', 1)[0].split(' (', 1)[0]
+    language = language_code(tag) or next((code for code, names in LANGUAGES.items() if tag in names), None)
     if language not in LANGUAGES:
-        bad('El idioma del negocio no es compatible con el contrato de generación de video.', 422)
+        supplied = str(raw_language or 'sin informar')[:100]
+        error = PreparationError(
+            f'Idioma del negocio no compatible con el video: {supplied}. Agents admite es, en e it.', 422)
+        error.code = 'business_video_language_unsupported'
+        raise error
 
     store = current_app.extensions.get('agent_configuration_store') or AgentConfigurationStore()
     # Existing owner/publication check and task lookup or preparation.
@@ -88,7 +96,6 @@ def prepare_business_video(owner, business):
     preferences = VideoTaskPreferences().section(owner, agent_id, task_id, 'production')
     catalog = video_resources(owner, agent_id, task_id, language, preserve_error=True)
     if catalog.get('errors'):
-        from services.query_preparation import PreparationError
         errors = [value for value in catalog['errors'] if isinstance(value, str)]
         if errors:
             error = PreparationError(', '.join(errors), 409)
