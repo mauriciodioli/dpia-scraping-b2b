@@ -64,13 +64,15 @@ def execute():
     video = request.mimetype == 'application/vnd.dpia.business-video'
     media = video or request.mimetype == 'application/vnd.dpia.business-image'
     if video:
-        limit = current_app.config['MAX_CONTENT_LENGTH']
+        limit = None
+        # Override Flask's global body limit only for the signed video endpoint.
+        request.max_content_length = float('inf')
     elif media:
         from services.business_media import MAX_IMAGE_BYTES
         limit = MAX_IMAGE_BYTES + 1024
     else:
         limit = 65536
-    if not request.content_length or request.content_length > limit:
+    if not request.content_length or (limit is not None and request.content_length > limit):
         return jsonify(error='invalid_internal_request'),413
     raw=request.get_data(cache=True)
     key=current_app.config.get('PWA_ACTIVATION_SECRET','')
@@ -78,7 +80,7 @@ def execute():
     try: fresh=abs(time.time()-int(stamp))<=60
     except ValueError: fresh=False
     signature=hmac.new(key.encode(),stamp.encode()+b'\n'+PATH.encode()+b'\n'+raw,hashlib.sha256).hexdigest()
-    if (not key or not fresh or len(raw)>limit or request.args or
+    if (not key or not fresh or (limit is not None and len(raw)>limit) or request.args or
         not hmac.compare_digest(signature,request.headers.get('X-DPIA-Signature',''))):
         return jsonify(error='invalid_service_credentials'),401
     if media:
