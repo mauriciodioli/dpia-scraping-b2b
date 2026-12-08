@@ -102,6 +102,7 @@
   AUTOMATIC_EXECUTION_DISABLED:'La ejecución automática está deshabilitada para este agente.',
   VIDEO_PROVIDER_GENERATION_FAILED:'El proveedor no pudo generar el video.',
   VIDEO_COST_NOT_VERIFIABLE:'No se pudo verificar el costo del video.',
+  business_video_media_unavailable:'No se pudo guardar el video de portada.',
   business_video_sponsorship_unavailable:'La generación automática de portada no está habilitada.',
   business_publication_context_missing:'Faltan datos confirmados de ubicación o categoría para publicar.',
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',

@@ -3,12 +3,14 @@ import hashlib
 import hmac
 import json
 import time
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from flask import Flask
+from google.api_core.exceptions import PreconditionFailed
 
-from services import business_publication
+from services import business_media, business_publication
 from services.agents_commercial import PATH, execute
 
 
@@ -44,3 +46,27 @@ def test_publication_returns_an_owner_and_agent_bound_order():
                 **result, 'video_order': {'owner_id': 42, 'agent_id': agent_id, 'publication_id': 17}}
         del body['agent_id']
         assert send(client, json.dumps(body).encode(), media_type).json == result
+
+
+def test_signed_video_storage_reuses_the_existing_immutable_object():
+    task = str(uuid4())
+    data = b'\x00\x00\x00\x10ftypmp42\x00\x00\x00\x00'
+    digest = hashlib.sha256(data).hexdigest()
+    raw = json.dumps({'owner_id': 42, 'task_id': task, 'sha256': digest}).encode() + b'\n' + data
+    blob = Mock()
+    blob.upload_from_string.side_effect = [None, PreconditionFailed('already uploaded')]
+    storage = Mock()
+    storage.bucket.return_value.blob.return_value = blob
+    user = SimpleNamespace(query=Mock())
+    user.query.filter_by.return_value.first.return_value = True
+    client = application()
+    with patch.object(business_media, 'Usuario', user), patch('google.cloud.storage.Client', return_value=storage):
+        assert send(client, raw, 'application/vnd.dpia.business-video', signed=False).status_code == 401
+        blob.upload_from_string.assert_not_called()
+        for _ in range(2):
+            result = send(client, raw, 'application/vnd.dpia.business-video')
+            assert result.status_code == 200
+            assert result.json['url'].endswith(f'/42/{task}-{digest}.mp4')
+        assert send(client, raw + b'changed', 'application/vnd.dpia.business-video').status_code == 400
+    assert blob.upload_from_string.call_count == 2
+    blob.upload_from_string.assert_called_with(data, content_type='video/mp4', if_generation_match=0, timeout=30)

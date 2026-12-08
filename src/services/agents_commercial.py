@@ -61,7 +61,8 @@ class AdoptedQuota(MySQLScrapingQuota):
 
 
 def execute():
-    media = request.mimetype == 'application/vnd.dpia.business-image'
+    video = request.mimetype == 'application/vnd.dpia.business-video'
+    media = video or request.mimetype == 'application/vnd.dpia.business-image'
     limit = 8 * 1024 * 1024 + 1024 if media else 65536
     if not request.content_length or request.content_length > limit:
         return jsonify(error='invalid_internal_request'),413
@@ -76,7 +77,7 @@ def execute():
         return jsonify(error='invalid_service_credentials'),401
     if media:
         from services.business_media import ingest
-        return ingest(raw)
+        return ingest(raw, video=video)
     if request.mimetype == 'application/vnd.dpia.business-publication+json':
         from services.business_publication import publish
         return publish(raw)
