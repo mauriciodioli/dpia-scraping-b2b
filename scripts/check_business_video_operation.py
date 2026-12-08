@@ -199,3 +199,27 @@ def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
         assert business['operations']['36']['text'] == url
         assert business['operations']['36']['assessment'] == {'manager_decision': 'ACCEPT'}
         assert business['tasks'][0]['attempts'][0]['id'] == 'attempt'
+
+
+def test_continue_reports_the_actual_unsupported_language():
+    app = Flask(__name__)
+    app.secret_key = 'test'
+    app.register_blueprint(intent_bp)
+    business = project()
+    business['operations']['34']['content']['language'] = 'pl-PL'
+    business['operations']['10']['confirmed_context'] = {'language': 'es'}
+    client = app.test_client()
+    with client.session_transaction() as session:
+        session['user_id'] = 42
+    with patch('services.business_progress.relay_business', return_value=business), \
+            patch.object(bot421_video, 'generation_status', return_value={'state': 'IDLE'}), \
+            patch.object(bot421_video, 'dispatch') as dispatch:
+        response = client.post('/api/consultas/negocio/progreso',
+                               json={'schedule_id': business['schedule']['id'], 'operation_id': 36},
+                               headers={'X-DPIA-Action': 'continue-operation'})
+    assert response.status_code == 422
+    assert response.json['error'] == 'business_video_language_unsupported'
+    assert 'pl-PL' in response.json['message']
+    video = response.json['business']['operations']['36']
+    assert video['state'] == 'PENDING' and video['can_continue']
+    dispatch.assert_not_called()

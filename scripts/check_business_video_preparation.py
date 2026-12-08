@@ -40,8 +40,14 @@ def application():
         yield app
 
 
-def test_prepares_existing_generate_contract_and_never_schedules(application):
+@pytest.mark.parametrize('language,confirmed_language', [
+    ('es-AR', None), ('Español', 'es'), ('ES_AR', None), (None, 'es'),
+])
+def test_prepares_existing_generate_contract_and_never_schedules(application, language, confirmed_language):
     business = project()
+    business['operations']['34']['content']['language'] = language
+    if confirmed_language:
+        business['operations']['10']['confirmed_context'] = {'language': confirmed_language}
     catalog = {'ready': True, 'errors': [],
                'avatars': [{'id': 'wrong_locale', 'gender': 'male', 'language': 'en'},
                            {'id': 'avatar_matching', 'gender': 'female'}, {'id': 'avatar_wrong', 'gender': 'male'}],
@@ -102,17 +108,26 @@ def test_prepares_existing_generate_contract_and_never_schedules(application):
         yield conn, {'agente_tareas': tasks}, {}
 
     key = body['idempotency_key']
+    scheduled = Mock(status_code=200)
+    schedule = {'id': 'simulated', 'legacy_task_id': 59}
+    scheduled.json.return_value = {'api_version': 'agents.v1', 'owner_id': 42, 'source_agent_id': 25,
+        'task_id': 59, 'request_id': key, 'schedule': schedule, 'replayed': False,
+        'agent': {'configuration_state': 'ENABLED'}}
     with patch.object(bot421_video, 'VideoTaskPreferences') as preferences, \
             patch.object(bot421_video, 'video_quote', return_value=QUOTE), \
-            patch.object(bot421_video, 'schedule_immediate_task',
-                         return_value={'schedule': {'id': 'simulated'}, 'replayed': False}) as scheduler:
+            patch('services.agent_activation.requests.post', return_value=scheduled) as scheduler:
         repository = preferences.return_value.repository
         repository.transaction.side_effect = transaction
         repository.tasks.return_value = [{'id': 59, 'tipo': 'VIDEO_GENERAR',
                                           'parametros': {'_configuration_revision': 7}}]
         result = bot421_video.dispatch('generate', 42, 17, body)
-        assert result == {'state': 'SCHEDULED', 'task_id': 59, 'schedule': {'id': 'simulated'}, 'replayed': False}
-        scheduler.assert_called_once_with(42, 25, 59, key, existing=True)
+        assert result == {'state': 'SCHEDULED', 'task_id': 59, 'schedule': schedule, 'replayed': False}
+        scheduler.assert_called_once()
+        assert scheduler.call_args.args[0] == 'http://agents.test/api/agents/v1/internal/pwa-activations'
+        assert scheduler.call_args.kwargs['headers']['X-DPIA-Signature']
+        assert json.loads(scheduler.call_args.kwargs['data']) == {
+            'operation': 'run_existing_task_now', 'owner_id': 42, 'source_agent_id': 25,
+            'task_id': 59, 'request_id': key}
         persisted = conn.execute.call_args.args[0].compile().params['parametros']
         assert persisted['video']['script']['custom_script'] == body['custom_script']
         assert persisted['_publication_execution']['key'] == key
