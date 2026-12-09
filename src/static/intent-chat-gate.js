@@ -57,7 +57,7 @@
   10:'La publicación del micrositio no está disponible.',
   35:'Falta conectar los artefactos de Codex con la galería multimedia.',
   36:'Requiere un micrositio verificado y una tarea de video autorizada.',
-  11:'Catálogo de Bot421. Falta importar el catálogo y confirmar sus imágenes.',
+  11:'Catálogo de Bot421. Requiere productos, descripciones y precios verificables.',
   12:'Carrito de Bot421. Requiere micrositio y productos publicados.',
   13:'Falta una relación operativa entre proveedores, insumos y productos.',
   18:'Falta un proceso de cotización operativa vinculado al negocio.',
