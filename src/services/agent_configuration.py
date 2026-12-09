@@ -3,7 +3,7 @@ from datetime import datetime, timezone, time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from concurrent.futures import ThreadPoolExecutor
 from sqlalchemy import (MetaData, Table, Column, Integer, String, Boolean, DateTime,
-                        JSON, Time, select, insert, update, UniqueConstraint, inspect)
+                        JSON, Time, select, insert, update, UniqueConstraint, inspect, text)
 from flask import current_app
 from werkzeug.datastructures import MultiDict
 from model.usuario import Usuario
