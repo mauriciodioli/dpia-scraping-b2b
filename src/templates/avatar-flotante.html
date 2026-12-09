@@ -1,18 +1,38 @@
 <!-- Avatar flotante B2B: un solo avatar para todos los clientes.
   Botón circular abajo a la derecha, visible en chat, historial y agente.
-  Al tocarlo abre una modal flotante (~1/4 de pantalla) con el avatar más
-  grande arriba y el chat abajo. La lógica de estados NO vive acá: los
-  colores y el giro se copian del orbe existente (.consult-art) y del logo
-  del agente (.agent-logo) en avatar-flotante.js, sin tocar esa lógica. -->
-<button id="avatarFloatBtn" class="avatar-float" type="button" aria-label="Abrir chat con DPIA" aria-expanded="false" aria-controls="avatarFloatModal">
-  <span class="avatar-float-ring"><img class="avatar-img" src="/static/images/avatar-asistente-cara.jpg" alt="" aria-hidden="true"></span>
+  Al tocarlo abre SOLO la cara grande (#avatarFaceViewer): solo la cara,
+  fondo blanco, sin chat debajo (corrección de Mauricio 2026-12-09).
+  La modal de chat (#avatarFloatModal, ~1/4 de pantalla) sigue existiendo
+  y se abre desde Consultar; su vista maximizada sigue mostrando el
+  cuerpo entero. La lógica de estados NO vive acá: los colores y el giro
+  se copian del orbe existente (.consult-art) y del logo del agente
+  (.agent-logo) en avatar-flotante.js, sin tocar esa lógica.
+  Las img usan un placeholder transparente de 1 px como src inicial:
+  las rutas /static/images/avatar-asistente-cara.jpg y
+  avatar-asistente-fondo-blanco.jpg NO existen en el repo (las imágenes
+  reales viven embebidas como data URI en avatar-asistente-cara.js,
+  avatar-asistente-cara-grande.js y avatar-asistente-blanco.js, porque
+  el conector de GitHub no sube binarios) y pedirlas daba 404; el JS
+  pone el data URI real al iniciar. -->
+<button id="avatarFloatBtn" class="avatar-float" type="button" aria-label="Ver cara del asistente" aria-expanded="false" aria-controls="avatarFaceViewer">
+  <span class="avatar-float-ring"><img class="avatar-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" aria-hidden="true"></span>
 </button>
+<!-- Visor grande de la cara: SOLO la cara grande con fondo blanco, sin
+  chat debajo. Se abre al tocar el botón flotante o el avatar pequeño
+  de la cabecera de la modal. Cerrar con la X, con Escape o tocando
+  fuera de la cara. El botón "Abrir chat" (debajo de la cara, sin
+  taparla) cierra el visor y abre la modal de chat existente. -->
+<div id="avatarFaceViewer" class="avatar-face-viewer" hidden role="dialog" aria-modal="true" aria-label="Asistente DPIA">
+  <button id="avatarFaceViewerClose" class="avatar-face-viewer-close" type="button" aria-label="Cerrar">×</button>
+  <img id="avatarFaceViewerImg" class="avatar-face-viewer-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Asistente DPIA">
+  <button id="avatarFaceViewerOpenChat" class="avatar-face-viewer-open-chat" type="button">Abrir chat</button>
+</div>
 <div id="avatarFloatModal" class="avatar-float-modal" hidden role="dialog" aria-modal="false" aria-labelledby="avatarFloatTitle">
   <div class="avatar-float-header">
     <!-- El avatar pequeño de la cabecera es un botón: al tocarlo se
-      amplía la cara (abre la vista maximizada). Antes era un <span>
-      sin acción y tocarlo no hacía nada. -->
-    <button id="avatarFloatModalRing" class="avatar-float-ring avatar-float-ring--lg" type="button" aria-label="Ver avatar más grande" title="Ver avatar más grande"><img class="avatar-img" src="/static/images/avatar-asistente-cara.jpg" alt="Asistente DPIA"></button>
+      abre el visor grande de la cara (#avatarFaceViewer), solo la cara,
+      sin chat debajo. Antes abría la vista maximizada de cuerpo entero. -->
+    <button id="avatarFloatModalRing" class="avatar-float-ring avatar-float-ring--lg" type="button" aria-label="Ver cara más grande" title="Ver cara más grande"><img class="avatar-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Asistente DPIA"></button>
     <div class="avatar-float-identity">
       <strong id="avatarFloatTitle">DPIA · Asistente</strong>
       <span id="avatarFloatStatus" class="avatar-float-status" role="status">En línea</span>
@@ -26,7 +46,7 @@
     img.avatar-img, y este debe seguir siendo el cuerpo entero
     (DPIA_AVATAR_BLANCO_SRC / avatar-asistente-fondo-blanco.jpg). -->
   <div class="avatar-float-hero" id="avatarFloatHero">
-    <img id="avatarFloatHeroImg" class="avatar-float-hero-img" src="/static/images/avatar-asistente-fondo-blanco.jpg" alt="Asistente DPIA">
+    <img id="avatarFloatHeroImg" class="avatar-float-hero-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Asistente DPIA">
   </div>
   <div id="avatarFloatMessages" class="avatar-float-messages" role="log" aria-live="polite"></div>
   <div class="avatar-float-actions">
