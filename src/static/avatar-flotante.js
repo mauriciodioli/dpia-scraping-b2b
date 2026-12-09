@@ -1,8 +1,12 @@
-/* Avatar flotante B2B: botón circular + modal de chat (~1/4 de pantalla).
- * Un solo avatar para todos los clientes, imagen fija (ver
- * avatar-asistente.js). Sin HeyGen en vivo y sin backend nuevo: el envío
- * reutiliza el flujo existente (#promptText / #intentChatInput +
- * #preparePrompt) y el historial sigue en Consultar.
+/* Avatar flotante B2B: botón circular + visor grande de la cara + modal
+ * de chat (~1/4 de pantalla). Un solo avatar para todos los clientes,
+ * imagen fija (ver avatar-asistente.js). Sin HeyGen en vivo y sin
+ * backend nuevo: el envío reutiliza el flujo existente (#promptText /
+ * #intentChatInput + #preparePrompt) y el historial sigue en Consultar.
+ * Al tocar el botón flotante se abre SOLO la cara grande
+ * (#avatarFaceViewer), sin chat debajo; la modal de chat se abre desde
+ * el flujo de Consultar y su vista maximizada sigue mostrando el
+ * cuerpo entero.
  *
  * ESTADOS (no se tocó la lógica original): el fondo del avatar conserva
  * los estados del logo anterior. Este archivo solo COPIA, con un
@@ -26,6 +30,14 @@
  * puede maximizar con #avatarFloatMaximize; en vista maximizada se muestra
  * el avatar grande de cuerpo entero (.avatar-float-hero, DPIA_AVATAR_SRC).
  *
+ * VISOR DE CARA (2026-12-09, corrección de Mauricio): al tocar el botón
+ * flotante o el avatar pequeño de la cabecera se abre SOLO la cara grande
+ * (#avatarFaceViewer, cabeza + hombros de avatar-asistente-cara-grande.js,
+ * fondo blanco), SIN chat debajo. Antes el botón abría la modal de chat
+ * y la cabecera abría la vista maximizada de cuerpo entero. La modal de
+ * chat (#avatarFloatModal) sigue existiendo con su chat, y su vista
+ * maximizada sigue mostrando el cuerpo entero; solo cambió el punto de
+ * entrada del botón flotante, que ahora es el visor de cara.
  * ARREGLO LOOP (2026-12-09): la página se quedaba en negro y el clic no
  * se capturaba porque syncState() escribía data-activity / data-active
  * en el botón y en la modal, y el MutationObserver observaba todo
@@ -40,21 +52,28 @@
 (() => {
  try {
   // Respaldo delegado (se registra siempre, aunque init falle): si el
-  // listener directo no corrió, el clic en el documento igual abre o
-  // cierra la modal. Los listeners directos hacen stopPropagation,
-  // así que cuando funcionan el respaldo no se dispara dos veces.
+  // listener directo no corrió, el clic en el documento igual abre el
+  // visor de cara o lo cierra. Los listeners directos hacen
+  // stopPropagation, así que cuando funcionan el respaldo no se dispara
+  // dos veces. El botón flotante abre el VISOR DE CARA (solo la cara
+  // grande, sin chat), no la modal de chat.
   if (!window.__DPIA_AVATAR_FLOAT_DELEGATED__) {
   window.__DPIA_AVATAR_FLOAT_DELEGATED__ = true;
   document.addEventListener('click', (e) => {
     const btn = document.getElementById('avatarFloatBtn');
     const modal = document.getElementById('avatarFloatModal');
-    if (!btn || !modal || !e.target) return;
+    const viewer = document.getElementById('avatarFaceViewer');
+    if (!btn || !e.target) return;
     try {
-      if (btn.contains(e.target) && modal.hidden) {
-        modal.hidden = false;
+      if (btn.contains(e.target) && (!viewer || viewer.hidden)) {
+        if (viewer) viewer.hidden = false;
         btn.hidden = true;
         btn.setAttribute('aria-expanded', 'true');
-      } else if (e.target.closest && e.target.closest('#avatarFloatClose') && !modal.hidden) {
+      } else if (viewer && !viewer.hidden && (e.target === viewer || (e.target.closest && e.target.closest('#avatarFaceViewerClose')))) {
+        viewer.hidden = true;
+        btn.hidden = false;
+        btn.setAttribute('aria-expanded', 'false');
+      } else if (modal && e.target.closest && e.target.closest('#avatarFloatClose') && !modal.hidden) {
         modal.hidden = true;
         btn.hidden = false;
         btn.setAttribute('aria-expanded', 'false');
@@ -104,6 +123,28 @@
         });
       } catch (_) {}
     }
+    // Visor grande de la cara (#avatarFaceViewer): SOLO la cara grande
+    // (cabeza + hombros, fondo blanco), sin chat debajo. Su img NO lleva
+    // clase avatar-img a propósito: el bucle de arriba pone la cara
+    // ajustada en los círculos pequeños y no debe tocar el visor.
+    const viewer = document.getElementById('avatarFaceViewer');
+    const viewerImg = document.getElementById('avatarFaceViewerImg');
+    try {
+      const faceLargeSrc = window.DPIA_AVATAR_CARA_GRANDE_SRC || faceSrc;
+      if (viewerImg && faceLargeSrc) viewerImg.src = faceLargeSrc;
+    } catch (_) {}
+    function openFaceViewer(e) {
+      if (e) e.stopPropagation();
+      try { if (viewer) viewer.hidden = false; } catch (_) {}
+      try { btn.hidden = true; btn.setAttribute('aria-expanded', 'true'); } catch (_) {}
+    }
+    function closeFaceViewer(e) {
+      if (e) e.stopPropagation();
+      try { if (viewer) viewer.hidden = true; } catch (_) {}
+      try { btn.hidden = false; btn.setAttribute('aria-expanded', 'false'); btn.focus(); } catch (_) {}
+    }
+    try { document.getElementById('avatarFaceViewerClose')?.addEventListener('click', closeFaceViewer); } catch (_) {}
+    try { viewer?.addEventListener('click', (e) => { if (e && e.target === viewer) closeFaceViewer(); }); } catch (_) {}
     // Maximizar (PR #39): botón en la cabecera de la modal. El héroe
     // muestra el avatar grande de cuerpo entero CON FONDO BLANCO
     // (DPIA_AVATAR_BLANCO_SRC, avatar-asistente-blanco.js), nunca la
@@ -129,12 +170,13 @@
     }
     function isMaximized() { try { return modal.classList.contains('avatar-float-modal--maximized'); } catch (_) { return false; } }
     try { maximizeBtn?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(!isMaximized()); }); } catch (_) {}
-    // Tocar el avatar pequeño de la cabecera de la modal amplía la
-    // cara: abre la vista maximizada (mismo efecto que el botón ⛶).
-    // Antes la cabecera no hacía nada al tocarla.
+    // Tocar el avatar pequeño de la cabecera de la modal abre el visor
+    // grande de la cara (solo la cara, sin chat). Si la modal de chat
+    // estaba abierta, se cierra primero. Antes abría la vista
+    // maximizada de cuerpo entero.
     try {
       const modalRing = document.getElementById('avatarFloatModalRing');
-      modalRing?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(true); });
+      modalRing?.addEventListener('click', (e) => { if (e) e.stopPropagation(); try { close(); } catch (_) {} openFaceViewer(); });
     } catch (_) {}
     const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
     let syncing = false;
@@ -206,9 +248,16 @@
       btn.setAttribute('aria-expanded', 'false');
       try { btn.focus(); } catch (_) {}
     }
-    btn.addEventListener('click', open);
+    // El botón flotante abre el VISOR DE CARA (solo la cara grande, sin
+    // chat). La modal de chat (#avatarFloatModal) sigue existiendo y su
+    // open() se conserva para abrirla desde el flujo de Consultar.
+    btn.addEventListener('click', openFaceViewer);
     document.getElementById('avatarFloatClose')?.addEventListener('click', close);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) close(); });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      try { if (viewer && !viewer.hidden) { closeFaceViewer(); return; } } catch (_) {}
+      if (!modal.hidden) close();
+    });
 
     function showConsultPage() {
       if (typeof window.show === 'function') {
