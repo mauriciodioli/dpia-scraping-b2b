@@ -6,6 +6,25 @@
  * elementos, así el fondo del avatar conserva los estados y gira igual
  * que el logo anterior. */
 @keyframes query-symbol-spin{to{transform:rotate(360deg)}}
+/* Movimiento suave en espera (solo CSS, sin JS ni backend).
+ * Respiración / flotación calma: el botón sube 3 px y crece un 2 %,
+ * y el brillo del anillo se intensifica un poco. 4 s, ease-in-out,
+ * infinito. Solo en espera: sin data-activity y sin data-active="true".
+ * Precedencia: cualquier data-activity (running/success/error/warning)
+ * o data-active="true" anula la animación, así el giro de running y
+ * los colores de estado se leen sin interferencias. La animación de
+ * espera va en el botón (.avatar-float, transform) y en el anillo
+ * (.avatar-float-ring, box-shadow), NUNCA en la img: así no se compone
+ * ni se pelea con el giro de running, que anima solo la img. */
+@keyframes avatar-idle-float{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-3px) scale(1.02)}}
+@keyframes avatar-idle-glow{0%,100%{box-shadow:0 0 24px #a35fea50}50%{box-shadow:0 0 32px #a35fea80}}
+.avatar-float:not([data-activity]):not([data-active="true"]){animation:avatar-idle-float 4s ease-in-out infinite}
+.avatar-float:not([data-activity]):not([data-active="true"]) .avatar-float-ring{animation:avatar-idle-glow 4s ease-in-out infinite}
+.avatar-float-modal:not([data-activity]):not([data-active="true"]) .avatar-float-ring{animation:avatar-idle-glow 4s ease-in-out infinite}
+/* Sin espera no hay flotación: con actividad o agente activo la
+ * animación queda apagada y el botón vuelve a su posición de reposo. */
+.avatar-float[data-activity],.avatar-float[data-active="true"]{animation:none}
+.avatar-float[data-activity] .avatar-float-ring,.avatar-float[data-active="true"] .avatar-float-ring,.avatar-float-modal[data-activity] .avatar-float-ring,.avatar-float-modal[data-active="true"] .avatar-float-ring{animation:none}
 .avatar-float{position:fixed;right:max(16px,calc(50vw - 245px + 16px));bottom:96px;z-index:95;background:none;padding:0;border-radius:50%}
 .avatar-float-ring{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;padding:4px;background:radial-gradient(circle,#221548 20%,#7841d8 55%,#e2c9ff 75%,transparent 76%);box-shadow:0 0 24px #a35fea50}
 .avatar-float-ring img{width:56px;height:56px;border-radius:50%;object-fit:cover;object-position:50% 18%;display:block;background:#000}
@@ -39,4 +58,4 @@ html[data-theme="dark"] .avatar-float-header,html[data-theme="dark"] .avatar-flo
 html[data-theme="dark"] .avatar-float-close,html[data-theme="dark"] .avatar-float-actions button{background:#332a55;color:#f4f0ff}
 html[data-theme="dark"] .avatar-float-form input{background:#19132c;color:#f4f0ff;border-color:#65527c}
 html[data-theme="dark"] .avatar-float-status{color:#5cdda2}
-@media(prefers-reduced-motion:reduce){.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:none}}
+@media(prefers-reduced-motion:reduce){.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:none}.avatar-float,.avatar-float .avatar-float-ring,.avatar-float-modal .avatar-float-ring{animation:none}}
