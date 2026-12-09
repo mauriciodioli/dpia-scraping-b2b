@@ -2,6 +2,7 @@ from flask import Blueprint
 from utils.db import db, ma
 from sqlalchemy import inspect
 from sqlalchemy.orm import relationship
+from .publicacion_idempotencia import PublicacionIdempotencia
 from sqlalchemy import Column, Integer, String, ForeignKey
 from marshmallow_sqlalchemy import SQLAlchemyAutoSchema
 
@@ -36,6 +37,9 @@ class Publicacion(db.Model):
     cal_link = db.Column(db.String(255), nullable=True)
     citas_enabled = db.Column(db.Boolean, nullable=True, default=False)
     
+
+    idempotencias = relationship(PublicacionIdempotencia, back_populates='publicacion',
+                                 passive_deletes='all')
 
     def __init__(
         self, user_id, titulo, texto, ambito, categoria_id, correo_electronico,

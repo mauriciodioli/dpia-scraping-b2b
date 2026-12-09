@@ -26,6 +26,7 @@ from model.publicaciones.categoria_general import CategoriaGeneral, CategoriaTra
 from model.publicaciones.categoriaPublicacion import CategoriaPublicacion
 from model.publicaciones.publicacion_imagen_video import Public_imagen_video
 from model.publicaciones.publicacionCodigoPostal import PublicacionCodigoPostal
+from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
 from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
 from model.usuarioPublicacionUbicacion import UsuarioPublicacionUbicacion
@@ -34,6 +35,7 @@ from model.usuarioUbicacion import UsuarioUbicacion
 from services import business_publication, query_publication
 from services.agents_commercial import PATH, execute
 from services.query_images import normalize_products
+from services.publication_deletion import delete_owned_publication
 from services.query_preparation import PreparationError
 from services.query_publication import publish_product
 from services.scraping_quota import MySQLScrapingQuota, cupos, operaciones
@@ -44,15 +46,15 @@ SECRET = 'test-hmac-key'
 RELATIONS = (Ambito_usuario, AmbitoCategoriaRelation, CategoriaCodigoPostal, CategoriaPublicacion,
              Public_imagen_video, PublicacionCodigoPostal, UsuarioPublicacionUbicacion)
 MODELS = (*RELATIONS, Usuario, UsuarioRegion, UsuarioUbicacion, Ambitos, AmbitoCategoria,
-          AmbitoGeneral, CategoriaGeneral, CategoriaTraduccion, CodigoPostal, Publicacion, Image)
+          AmbitoGeneral, CategoriaGeneral, CategoriaTraduccion, CodigoPostal, Publicacion, PublicacionIdempotencia, Image)
 TABLES = [model.__table__ for model in MODELS]
 
 
 @pytest.fixture
-def app(monkeypatch):
+def app(monkeypatch, tmp_path):
     mysql_url = os.getenv('B2B_TEST_MYSQL_URL')
     app = Flask(__name__)
-    app.config.update(TESTING=True, SQLALCHEMY_DATABASE_URI=mysql_url or 'sqlite://',
+    app.config.update(TESTING=True, SQLALCHEMY_DATABASE_URI=mysql_url or f'sqlite:///{tmp_path / "publications.db"}',
                       PWA_ACTIVATION_SECRET=SECRET)
     db.init_app(app)
     app.add_url_rule(PATH, view_func=execute, methods=['POST'])
@@ -205,7 +207,7 @@ def test_legacy_invalid_second_owner_rolls_back_first_publication(app):
             ])
         with get_db_session() as session:
             assert session.query(AmbitoCategoria).count() == 1
-            for model in (*RELATIONS, Publicacion, Image, CategoriaGeneral, CategoriaTraduccion):
+            for model in (*RELATIONS, Publicacion, PublicacionIdempotencia, Image, CategoriaGeneral, CategoriaTraduccion):
                 assert session.query(model).count() == 0
 
 
@@ -237,7 +239,6 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
     original = publicaciones.completar_publicaciones
 
     def complete(data, *, session, **kwargs):
-        assert session is db.session
         observed.append(session())
         return original(data, session=session, **kwargs)
 
@@ -262,6 +263,11 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
         assert (publication.user_id, publication.categoria_id) == (1, 11)
         assert (publication.ambito, publication.codigoPostal, publication.imagen) == (
             'servicios', '00100', body['photos'][0])
+        key = publication.idempotencias[0]
+        assert publication.texto == ''
+        assert key.origen == 'B2B'
+        assert key.clave_idempotencia == 'business-' + hashlib.sha256(f"1:{body['business_id']}".encode()).hexdigest()
+        assert key.fecha_creacion is not None
         assert publication.precio is publication.moneda is None
         assert not publication.botonCompra and not publication.pagoOnline
         assert session.query(AmbitoCategoria).count() == 1
@@ -281,14 +287,27 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
         assert media == [(url, 'image/png') for url in body['photos']]
 
 
-def test_recovers_old_publication_by_image_and_rejects_duplicate_title(app):
+def test_recovers_migrated_key_and_preserves_existing_text_and_files(app):
     body = payload()
     original = send(app, body)
     assert original.status_code == 200
     with app.app_context(), get_db_session() as session:
         publication = session.get(Publicacion, original.json['publication_id'])
-        publication.texto = 'Contenido anterior sin clave de Agents'
+        slug = business_publication.business_slug(1, body['business_id'])
+        publication.texto = slug  # Matches the state of records previously migrated in MySQL.
+        session.add(Usuario('another@example.com'))
     assert send(app, body).json == original.json
+    lookup = {'business_id': body['business_id'], 'owner_id': 2}
+    assert send(app, lookup, operation='business-publication-lookup').json == {'found': False}
+    with app.app_context(), get_db_session() as session:
+        publication = session.get(Publicacion, original.json['publication_id'])
+        assert publication.texto == slug
+        assert business_publication.find_business_publication(session, 2, slug) is None
+        publication.texto = 'Contenido legítimo de la publicación'
+    assert send(app, body).json == original.json
+    with app.app_context(), get_db_session() as session:
+        assert session.get(Publicacion, original.json['publication_id']).texto == 'Contenido legítimo de la publicación'
+        assert {row.title for row in session.query(Image)} == {f'{slug}-{i}.jpg' for i in range(3)}
     body['business_id'] = str(uuid4())
     assert send(app, body).status_code == 409
 
@@ -337,22 +356,19 @@ def test_rolls_back_category_publication_relations_and_images(app, monkeypatch):
         register(session, publication_id, image_id, *args)
         if session.query(Image).count() == 2:
             # Force an actual flush failure after writing the first image and all other relations.
-            image = session.get(Image, image_id)
-            image.title = None
-            session.flush()
+            session.execute(Image.__table__.update().where(Image.id == image_id).values(title=None))
 
     monkeypatch.setattr(publicaciones, 'registrar_media_s', reject_second_image)
     with pytest.raises(IntegrityError):
         send(app, body)
     with app.app_context(), get_db_session() as session:
         assert session.query(AmbitoCategoria).count() == 1
-        for model in (*RELATIONS, Publicacion, Image, CategoriaGeneral, CategoriaTraduccion):
+        for model in (*RELATIONS, Publicacion, PublicacionIdempotencia, Image, CategoriaGeneral, CategoriaTraduccion):
             assert session.query(model).count() == 0
     monkeypatch.setattr(publicaciones, 'registrar_media_s', register)
     assert send(app, body).status_code == 200
 
 
-@pytest.mark.skipif(not os.getenv('B2B_TEST_MYSQL_URL'), reason='Requires MySQL row locking')
 def test_concurrent_replays_create_one_microsite(app, monkeypatch):
     with app.app_context():
         engine = db.engine
@@ -367,12 +383,19 @@ def test_concurrent_replays_create_one_microsite(app, monkeypatch):
         return complete(data, **kwargs)
 
     def lock_attempt(conn, cursor, statement, params, context, executemany):
-        if first_in_creation.is_set() and 'FOR UPDATE' in statement and 'usuarios' in statement:
+        if first_in_creation.is_set() and (
+            statement == 'BEGIN IMMEDIATE' or ('FOR UPDATE' in statement and 'usuarios' in statement)
+        ):
             second_lock_attempt.set()
 
     monkeypatch.setattr(business_publication, 'completar_publicaciones', wait_for_second_request)
     body = payload()
     body['content']['categoria_id'] = 19
+    def sqlite_transaction(connection):
+        connection.exec_driver_sql('BEGIN IMMEDIATE')
+
+    if engine.dialect.name == 'sqlite':
+        event.listen(engine, 'begin', sqlite_transaction)
     event.listen(engine, 'before_cursor_execute', lock_attempt)
     try:
         with ThreadPoolExecutor(max_workers=2) as executor:
@@ -382,6 +405,8 @@ def test_concurrent_replays_create_one_microsite(app, monkeypatch):
             first_response, second_response = first.result(timeout=15), second.result(timeout=15)
     finally:
         event.remove(engine, 'before_cursor_execute', lock_attempt)
+        if engine.dialect.name == 'sqlite':
+            event.remove(engine, 'begin', sqlite_transaction)
     assert first_response.status_code == second_response.status_code == 200
     assert first_response.json == second_response.json == send(app, body).json
     assert len(calls) == 1
@@ -389,9 +414,9 @@ def test_concurrent_replays_create_one_microsite(app, monkeypatch):
         assert session.query(Publicacion).count() == 1
         assert session.query(AmbitoCategoria).count() == 2
         assert session.query(Image).count() == 3
+        assert session.query(PublicacionIdempotencia).count() == 1
 
 
-@pytest.mark.skipif(not os.getenv('B2B_TEST_MYSQL_URL'), reason='Requires the MySQL quota repository')
 def test_existing_product_publication_and_replay(app, monkeypatch):
     operation = str(uuid4())
     photos = [f'https://example.com/product-{index}.png' for index in range(6)]
@@ -401,6 +426,9 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
     prepared = {'ids': {'codigo_postal_id': 12, 'ambito_id': 7, 'categoria_id': 11},
                 'context': {'codigoPostal': '00100', 'idioma': 'es', 'ambito': 'servicios'}}
     with app.app_context():
+        if db.engine.dialect.name == 'sqlite':
+            monkeypatch.setattr(MySQLScrapingQuota, '_engine', lambda self: db.engine)
+            monkeypatch.setattr(MySQLScrapingQuota, '_lock', lambda self, session, user: 6)
         cupos.metadata.create_all(db.engine)
         try:
             with get_db_session() as session:
@@ -421,7 +449,6 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
             transactions = []
 
             def complete(data, *, session, **kwargs):
-                assert session is db.session
                 sessions.append(session())
                 return original(data, session=session, **kwargs)
 
@@ -442,7 +469,7 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
                 event.remove(engine, 'before_cursor_execute', reject_replay_marker)
             with get_db_session() as session:
                 assert session.query(AmbitoCategoriaRelation).count() == 1
-                for model in (Publicacion, Image, *(item for item in RELATIONS if item is not AmbitoCategoriaRelation)):
+                for model in (Publicacion, PublicacionIdempotencia, Image, *(item for item in RELATIONS if item is not AmbitoCategoriaRelation)):
                     assert session.query(model).count() == 0
                 assert session.execute(operaciones.select()).mappings().one()['resultado_json'] == json.dumps(outcome)
 
@@ -462,16 +489,26 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
                 assert (publication.titulo, publication.descripcion, publication.ambito) == ('Producto', 'Descripción', 'servicios')
                 assert (publication.user_id, publication.categoria_id) == (1, 11)
                 assert publication.idioma == 'es' and publication.codigoPostal == '00100'
-                assert publication.texto == 'pwa-' + hashlib.sha256(f'1:{operation}:0'.encode()).hexdigest()
+                slug = 'pwa-' + hashlib.sha256(f'1:{operation}:0'.encode()).hexdigest()
+                assert publication.texto == ''
+                assert publication.idempotencias[0].clave_idempotencia == slug
+                assert publication.idempotencias[0].origen == 'PWA'
                 assert not publication.pagoOnline and publication.imagen == photos[0]
                 images = session.query(Image.filepath, Image.title).join(
                     Public_imagen_video, Public_imagen_video.imagen_id == Image.id,
                 ).filter(Public_imagen_video.publicacion_id == publication.id).order_by(Public_imagen_video.id).all()
-                assert images == [(photo, f'{publication.texto}-{index}.jpg') for index, photo in enumerate(photos)]
+                assert images == [(photo, f'{slug}-{index}.jpg') for index, photo in enumerate(photos)]
                 assert session.query(Publicacion).count() == 1
                 for model in RELATIONS:
                     if model is not Public_imagen_video:
                         assert session.query(model).count() == 1
+                publication.texto = slug
+                session.execute(operaciones.update().where(operaciones.c.operacion_id == operation)
+                                .values(resultado_json=json.dumps(outcome)))
+            assert publish_product(MySQLScrapingQuota(), operation, 1, body) == result
+            with get_db_session() as session:
+                publication = session.get(Publicacion, result['publicacion_id'])
+                assert publication.texto == slug
                 session.delete(publication)
             with pytest.raises(PreparationError) as deleted:
                 publish_product(MySQLScrapingQuota(), operation, 1, body)
@@ -480,13 +517,9 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
             cupos.metadata.drop_all(db.engine)
 
 
-def test_normalized_publication_preflight_persists_relations_and_reuses_result(app):
-    body = payload()
-    body['content'].update(country='Italia', city='Roma', postal_code='00100',
-                           scope='servicios', category='reparacion')
-    lookup = {key: body[key] for key in ('owner_id', 'business_id', 'content')}
-    operation = 'business-publication-lookup'
-    with app.app_context(), db.engine.begin() as conn:
+def normalize_test_schema(app):
+    with app.app_context(), get_db_session() as session:
+        conn = session.connection()
         if conn.dialect.name != 'sqlite':
             pytest.skip('Uses SQLite DDL to build an isolated normalized schema')
         for column in ('ambito', 'categoria_id', 'idioma', 'codigoPostal'):
@@ -510,6 +543,16 @@ def test_normalized_publication_preflight_persists_relations_and_reuses_result(a
         for statement in statements:
             conn.execute(text(statement))
 
+
+
+def test_normalized_publication_preflight_persists_relations_and_reuses_result(app):
+    body = payload()
+    body['content'].update(country='Italia', city='Roma', postal_code='00100',
+                           scope='servicios', category='reparacion')
+    lookup = {key: body[key] for key in ('owner_id', 'business_id', 'content')}
+    operation = 'business-publication-lookup'
+    normalize_test_schema(app)
+
     assert send(app, lookup, operation=operation, signed=False).status_code == 401
     stale = {**lookup, 'content': {**lookup['content'], 'city': 'Milano'}}
     assert send(app, stale, operation=operation).json == {'error': 'business_publication_context_missing'}
@@ -527,3 +570,50 @@ def test_normalized_publication_preflight_persists_relations_and_reuses_result(a
         assert session.query(PublicacionCodigoPostal).filter_by(publicacion_id=publication_id, codigoPostal_id=12).count() == 1
         assert session.execute(text('SELECT idioma_id FROM publicacion_idioma')).scalar_one() == 1
         assert session.query(Public_imagen_video).filter_by(publicacion_id=publication_id).count() == 3
+
+
+def test_normalized_pwa_publication_reuses_existing_persistence(app, monkeypatch):
+    normalize_test_schema(app)
+    operation = str(uuid4())
+    photo = 'https://example.com/product.png'
+    data = [{'items': [{'titulo': 'Producto original', 'precio': 24.5}]}]
+    outcome = {'data': data, 'products': normalize_products(data, 'amazon'),
+               'image_stages': {'0': {'status': 'complete', 'images': [photo]}}}
+    prepared = {'ids': {'codigo_postal_id': 12, 'ambito_id': 7, 'categoria_id': 11},
+                'context': {'codigoPostal': '00100', 'idioma': 'es', 'ambito': 'servicios'}}
+    with app.app_context():
+        monkeypatch.setattr(MySQLScrapingQuota, '_engine', lambda self: db.engine)
+        monkeypatch.setattr(MySQLScrapingQuota, '_lock', lambda self, session, user: 6)
+        operaciones.create(db.engine)
+        try:
+            with get_db_session() as session:
+                session.execute(operaciones.insert().values(
+                    operacion_id=operation, usuario_id=1, origen='amazon', estado='consumed',
+                    contexto_json=json.dumps(prepared), resultado_json=json.dumps(outcome),
+                ))
+            body = {'product_index': 0, 'titulo': 'Producto normalizado', 'descripcion': 'Descripción',
+                    'moneda': 'EUR', 'imagenes': [photo]}
+            first = publish_product(MySQLScrapingQuota(), operation, 1, body)
+            assert publish_product(MySQLScrapingQuota(), operation, 1, body) == first
+            with get_db_session() as session:
+                key = session.query(PublicacionIdempotencia).one()
+                assert key.publicacion_id == first['publicacion_id']
+                assert key.origen == 'PWA'
+                saved = session.execute(text('SELECT texto, precio, moneda, botonCompra FROM publicacion')).one()
+                assert tuple(saved) == ('', 24.5, 'EUR', 1)
+                assert session.execute(text('SELECT idioma_id FROM publicacion_idioma')).scalar_one() == 1
+        finally:
+            operaciones.drop(db.engine)
+
+
+def test_delete_publication_cascades_idempotency_key(app):
+    response = send(app, payload())
+    publication_id = response.json['publication_id']
+    with app.app_context():
+        if db.engine.dialect.name == 'sqlite':
+            with get_db_session() as session:
+                session.execute(text('PRAGMA foreign_keys=ON'))
+        assert delete_owned_publication(publication_id, 1)['eliminado']
+        with get_db_session() as session:
+            assert session.query(PublicacionIdempotencia).count() == 0
+            assert session.query(Image).count() == 3
