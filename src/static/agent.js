@@ -75,7 +75,7 @@
   else{
    const header=node('div',undefined,'agent-identity'),logo=node('div',undefined,'consult-art agent-logo'),symbol=document.createElement('img');
    logo.dataset.active=String(!!record&&['active','running'].includes(serverState));
-   symbol.className='dpia-symbol avatar-img';symbol.src=window.DPIA_AVATAR_CARA_SRC||window.DPIA_AVATAR_SRC||'/static/images/avatar-asistente-cara.jpg';symbol.alt='';symbol.setAttribute('aria-hidden','true');logo.append(symbol);
+   symbol.className='dpia-symbol avatar-img';symbol.src=window.DPIA_AVATAR_CARA_SRC||window.DPIA_AVATAR_SRC||'/static/images/avatar-asistente-cara.jpg';symbol.dataset.avatarCrop=window.DPIA_AVATAR_CARA_SRC?'cara':'cuerpo';symbol.alt='';symbol.setAttribute('aria-hidden','true');logo.append(symbol);
    const info=node('div',undefined,'agent-identity-info');info.append(raw('h3',who()),statusBadge(record?serverState:'unconfigured'));
    const pointRow=node('div',undefined,'agent-budget-row');pointRow.append(pointIndicator());
    if(record){const edit=button('✎',editBudget,'action-button agent-budget-edit');edit.setAttribute('aria-label','Editar presupuesto de puntos');edit.title='Editar presupuesto de puntos';edit.disabled=serverBusy;pointRow.append(edit);}
