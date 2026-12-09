@@ -300,7 +300,7 @@
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
      const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
      const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
@@ -335,6 +335,16 @@
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
       node('small',integrations[operation]||drafts[operation],detail);
+     }
+     if(operation===11 && evidence?.request_preview){
+      const preview=node('details','',detail);preview.dataset.businessDetail='request-'+operation;
+      preview.open=expanded.has(preview.dataset.businessDetail);
+      node('summary','Ver solicitud a Agents',preview);
+      const raw=node('pre',JSON.stringify(evidence.request_preview,null,2),preview);
+      raw.style.whiteSpace='pre-wrap';raw.style.overflowWrap='anywhere';
+      const next=action('Continuar',()=>continueOperation(operation),controls);
+      next.disabled=true;
+      node('small','Envío pendiente de integración con Agents.',preview);
      }
      if(assessment){
       const evaluationDetail=node('details','',detail);evaluationDetail.dataset.businessDetail='evaluation-'+operation;
