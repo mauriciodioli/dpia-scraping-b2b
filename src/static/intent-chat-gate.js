@@ -57,7 +57,7 @@
   10:'La publicación del micrositio no está disponible.',
   35:'Falta conectar los artefactos de Codex con la galería multimedia.',
   36:'Requiere un micrositio verificado y una tarea de video autorizada.',
-  11:'Catálogo de Bot421. Falta importar el catálogo y confirmar sus imágenes.',
+  11:'Catálogo de Bot421. Requiere productos, descripciones y precios verificables.',
   12:'Carrito de Bot421. Requiere micrositio y productos publicados.',
   13:'Falta una relación operativa entre proveedores, insumos y productos.',
   18:'Falta un proceso de cotización operativa vinculado al negocio.',
@@ -300,7 +300,7 @@
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
      const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
      const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
@@ -335,6 +335,13 @@
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
       node('small',integrations[operation]||drafts[operation],detail);
+     }
+     if(operation===11 && evidence?.request_preview){
+      const preview=node('details','',detail);preview.dataset.businessDetail='request-'+operation;
+      preview.open=expanded.has(preview.dataset.businessDetail);
+      node('summary','Ver solicitud a Agents',preview);
+      const raw=node('pre',typeof evidence.request_preview==='string'?evidence.request_preview:JSON.stringify(evidence.request_preview,null,2),preview);
+      raw.style.whiteSpace='pre-wrap';raw.style.overflowWrap='anywhere';
      }
      if(assessment){
       const evaluationDetail=node('details','',detail);evaluationDetail.dataset.businessDetail='evaluation-'+operation;
