@@ -33,7 +33,9 @@
  * VISOR DE CARA (2026-12-09, corrección de Mauricio): al tocar el botón
  * flotante o el avatar pequeño de la cabecera se abre SOLO la cara grande
  * (#avatarFaceViewer, cabeza + hombros de avatar-asistente-cara-grande.js,
- * fondo blanco), SIN chat debajo. Antes el botón abría la modal de chat
+ * fondo blanco), SIN chat debajo. El visor lleva un botón "Abrir chat"
+ * debajo de la cara que cierra el visor y abre la modal de chat
+ * existente (open()). Antes el botón abría la modal de chat
  * y la cabecera abría la vista maximizada de cuerpo entero. La modal de
  * chat (#avatarFloatModal) sigue existiendo con su chat, y su vista
  * maximizada sigue mostrando el cuerpo entero; solo cambió el punto de
@@ -67,6 +69,14 @@
     try {
       if (btn.contains(e.target) && (!viewer || viewer.hidden)) {
         if (viewer) viewer.hidden = false;
+        btn.hidden = true;
+        btn.setAttribute('aria-expanded', 'true');
+      } else if (viewer && !viewer.hidden && e.target.closest && e.target.closest('#avatarFaceViewerOpenChat')) {
+        // Respaldo delegado del botón "Abrir chat": cierra el visor y
+        // abre la modal de chat existente (el listener directo hace lo
+        // mismo con mirrorMessages; este solo cubre si ese no corrió).
+        viewer.hidden = true;
+        if (modal) modal.hidden = false;
         btn.hidden = true;
         btn.setAttribute('aria-expanded', 'true');
       } else if (viewer && !viewer.hidden && (e.target === viewer || (e.target.closest && e.target.closest('#avatarFaceViewerClose')))) {
@@ -144,6 +154,17 @@
       try { btn.hidden = false; btn.setAttribute('aria-expanded', 'false'); btn.focus(); } catch (_) {}
     }
     try { document.getElementById('avatarFaceViewerClose')?.addEventListener('click', closeFaceViewer); } catch (_) {}
+    // Botón "Abrir chat" del visor (debajo de la cara): cierra el visor
+    // y abre la modal de chat existente reutilizando open() — no duplica
+    // lógica de chat. Al cerrar esa modal se vuelve al círculo flotante
+    // (close()), nunca se reabre el visor. open() está declarada más
+    // abajo en init; las declaraciones de función se elevan (hoisting).
+    function openChatFromViewer(e) {
+      if (e) e.stopPropagation();
+      try { if (viewer) viewer.hidden = true; } catch (_) {}
+      try { open(); } catch (_) {}
+    }
+    try { document.getElementById('avatarFaceViewerOpenChat')?.addEventListener('click', openChatFromViewer); } catch (_) {}
     try { viewer?.addEventListener('click', (e) => { if (e && e.target === viewer) closeFaceViewer(); }); } catch (_) {}
     // Maximizar (PR #39): botón en la cabecera de la modal. El héroe
     // muestra el avatar grande de cuerpo entero CON FONDO BLANCO

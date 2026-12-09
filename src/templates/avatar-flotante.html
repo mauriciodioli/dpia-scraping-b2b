@@ -20,10 +20,12 @@
 <!-- Visor grande de la cara: SOLO la cara grande con fondo blanco, sin
   chat debajo. Se abre al tocar el botón flotante o el avatar pequeño
   de la cabecera de la modal. Cerrar con la X, con Escape o tocando
-  fuera de la cara. -->
+  fuera de la cara. El botón "Abrir chat" (debajo de la cara, sin
+  taparla) cierra el visor y abre la modal de chat existente. -->
 <div id="avatarFaceViewer" class="avatar-face-viewer" hidden role="dialog" aria-modal="true" aria-label="Asistente DPIA">
   <button id="avatarFaceViewerClose" class="avatar-face-viewer-close" type="button" aria-label="Cerrar">×</button>
   <img id="avatarFaceViewerImg" class="avatar-face-viewer-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Asistente DPIA">
+  <button id="avatarFaceViewerOpenChat" class="avatar-face-viewer-open-chat" type="button">Abrir chat</button>
 </div>
 <div id="avatarFloatModal" class="avatar-float-modal" hidden role="dialog" aria-modal="false" aria-labelledby="avatarFloatTitle">
   <div class="avatar-float-header">

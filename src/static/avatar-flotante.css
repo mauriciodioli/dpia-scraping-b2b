@@ -51,12 +51,18 @@
  * con Escape o tocando fuera de la cara. No lleva los estados de
  * actividad ni el giro de running: su img no está dentro de
  * .avatar-float ni de .avatar-float-modal. */
-.avatar-face-viewer{position:fixed;inset:0;z-index:97;display:flex;align-items:center;justify-content:center;background:#fff;padding:24px}
+.avatar-face-viewer{position:fixed;inset:0;z-index:97;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#fff;padding:24px}
 .avatar-face-viewer[hidden]{display:none}
-.avatar-face-viewer-img{display:block;height:min(72dvh,560px);width:auto;max-width:min(92vw,560px);object-fit:contain;background:#fff}
+.avatar-face-viewer-img{display:block;height:min(66dvh,520px);width:auto;max-width:min(92vw,560px);object-fit:contain;background:#fff}
+/* Botón "Abrir chat" del visor: debajo de la cara, sin taparla. Cierra
+ * el visor y abre la modal de chat existente (no hay chat embebido en
+ * el visor). */
+.avatar-face-viewer-open-chat{background:#3225cf;color:#fff;border-radius:999px;padding:13px 32px;font-size:15px;font-weight:700;cursor:pointer}
+.avatar-face-viewer-open-chat:hover{background:#241a9e}
+.avatar-face-viewer-open-chat:focus-visible{outline:3px solid #a35fea;outline-offset:2px}
 .avatar-face-viewer-close{position:fixed;top:16px;right:16px;background:#f3f1fb;border-radius:50%;width:44px;height:44px;font-size:26px;line-height:1;color:#17142f;z-index:98}
 @media(max-width:640px){
-  .avatar-face-viewer-img{height:min(64dvh,440px)}
+  .avatar-face-viewer-img{height:min(58dvh,400px)}
 }
 /* Estado del agente (agent.js: logo.dataset.active, styles.css .agent-logo). */
 .avatar-float[data-active="true"] .avatar-float-ring,.avatar-float-modal[data-active="true"] .avatar-float-ring{background:radial-gradient(circle,#123d2a 20%,#26a765 55%,#c5ffdf 75%,transparent 76%);box-shadow:0 0 24px #26a76550}
