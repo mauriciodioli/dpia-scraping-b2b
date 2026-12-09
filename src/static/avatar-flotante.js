@@ -104,6 +104,22 @@
         });
       } catch (_) {}
     }
+    // VIDEO EN LOOP (PR avatar-video-loop): en los círculos pequeños
+    // el video mudo de 6 s reemplaza a la imagen fija (misma clase y
+    // tamaño), con la imagen como respaldo si el video falla. No se
+    // toca el MutationObserver ni la lógica de estados: el observador
+    // solo mira data-activity/data-active, no la lista de hijos, así
+    // que cambiar img por video no lo dispara. Con
+    // prefers-reduced-motion no hay video: queda la imagen fija.
+    const loopVideos = [];
+    try {
+      if (window.DPIA_AVATAR_LOOP && window.DPIA_AVATAR_LOOP.available && window.DPIA_AVATAR_LOOP.available()) {
+        document.querySelectorAll('img.avatar-img').forEach((img) => {
+          const v = window.DPIA_AVATAR_LOOP.upgradeImg(img);
+          if (v) loopVideos.push(v);
+        });
+      }
+    } catch (_) {}
     // Maximizar (PR #39): botón en la cabecera de la modal. El héroe
     // muestra el avatar grande de cuerpo entero CON FONDO BLANCO
     // (DPIA_AVATAR_BLANCO_SRC, avatar-asistente-blanco.js), nunca la
@@ -164,6 +180,19 @@
           setAttrIfChanged(el, 'active', active);
         });
         if (status) status.textContent = ACTIVITY_LABEL[activity] || (active === 'true' ? 'Agente activo' : 'En línea');
+        // Pausar el loop cuando el avatar trabaja (running/active):
+        // el video en espera no debe moverse mientras busca o responde;
+        // queda la imagen fija como póster. Al volver a espera, reanudar.
+        try {
+          const busy = !!activity || active === 'true';
+          loopVideos.forEach((v) => {
+            if (busy) { if (!v.paused) v.pause(); }
+            else if (v.paused && v.readyState >= 2) {
+              const pr = v.play();
+              if (pr && pr.catch) pr.catch(() => {});
+            }
+          });
+        } catch (_) {}
       } catch (_) {
       } finally { syncing = false; }
     }
