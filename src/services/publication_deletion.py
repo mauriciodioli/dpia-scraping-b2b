@@ -16,10 +16,11 @@ ASSOCIATIONS = {
 REFERENCE_NAMES = ('publicacion_id', 'id_publicacion', 'publication_id')
 
 
-def reference_columns(conn):
+def reference_columns(session):
+    conn = session.connection()
     if conn.dialect.name == 'mysql':
         # One metadata read also finds references not represented by local models.
-        rows = conn.execute(text('''
+        rows = session.execute(text('''
             SELECT DISTINCT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
               AND COLUMN_NAME IN ('publicacion_id', 'id_publicacion', 'publication_id')
@@ -40,29 +41,31 @@ def reference_columns(conn):
     return sorted(refs)
 
 
-def delete_owned_publication(publication_id, user_id):
-    with get_db_session() as session:
-        conn = session.connection()
-        metadata = MetaData()
-        publication = Table('publicacion', metadata, autoload_with=conn, resolve_fks=False)
-        owner = conn.execute(select(publication.c.id).where(
-            publication.c.id == publication_id, publication.c.user_id == user_id
-        ).with_for_update()).first()
-        if owner is None:
-            raise NotFound('Publicación no encontrada.')
-        junctions = []
-        for name, column in reference_columns(conn):
-            if (name, column) == ('publicacion_idempotencia', 'publicacion_id'):
-                continue  # The existing FK deletes the key with its publication.
-            table = Table(name, metadata, autoload_with=conn, resolve_fks=False)
-            condition = table.c[column] == publication_id
-            if ASSOCIATIONS.get(name) == column:
-                junctions.append((table, condition))
-            elif conn.execute(select(table.c[column]).where(condition).limit(1).with_for_update()).first():
-                raise Conflict('La publicación está vinculada a pedidos, trabajos u otros registros. No se eliminó.')
-        for table, condition in junctions:
-            conn.execute(delete(table).where(condition))
-        conn.execute(delete(publication).where(publication.c.id == publication_id,
-                                               publication.c.user_id == user_id))
+def delete_owned_publication(publication_id, user_id, *, session=None):
+    if session is None:
+        with get_db_session() as session:
+            return delete_owned_publication(publication_id, user_id, session=session)
+    conn = session.connection()
+    metadata = MetaData()
+    publication = Table('publicacion', metadata, autoload_with=conn, resolve_fks=False)
+    owner = session.execute(select(publication.c.id).where(
+        publication.c.id == publication_id, publication.c.user_id == user_id
+    ).with_for_update()).first()
+    if owner is None:
+        raise NotFound('Publicación no encontrada.')
+    junctions = []
+    for name, column in reference_columns(session):
+        if (name, column) == ('publicacion_idempotencia', 'publicacion_id'):
+            continue  # The existing FK deletes the key with its publication.
+        table = Table(name, metadata, autoload_with=conn, resolve_fks=False)
+        condition = table.c[column] == publication_id
+        if ASSOCIATIONS.get(name) == column:
+            junctions.append((table, condition))
+        elif session.execute(select(table.c[column]).where(condition).limit(1).with_for_update()).first():
+            raise Conflict('La publicación está vinculada a pedidos, trabajos u otros registros. No se eliminó.')
+    for table, condition in junctions:
+        session.execute(delete(table).where(condition))
+    session.execute(delete(publication).where(publication.c.id == publication_id,
+                                           publication.c.user_id == user_id))
     # Image/video records and external URLs are retained, including shared media.
     return {'success': True, 'eliminado': True, 'publicacion_id': publication_id}

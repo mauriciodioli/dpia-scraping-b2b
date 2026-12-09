@@ -1011,18 +1011,19 @@ def publication_detail(publication_id):
 @publicaciones.delete('/api/publicaciones/<int:publication_id>')
 def delete_publication(publication_id):
     try:
-        user = authenticated_publication_user()
-        if user is None:
-            return jsonify(success=False, error='Iniciá sesión.'), 401
-        if request.headers.get('X-DPIA-Action') != 'delete-publication':
-            return jsonify(success=False, error='Solicitud de eliminación inválida.'), 400
-        if not 1 <= publication_id <= 2147483647:
-            return jsonify(success=False, error='Publicación no encontrada.'), 404
-        return jsonify(delete_owned_publication(publication_id, user.id))
+        with get_db_session() as session:
+            user_id = flask_session.get('user_id')
+            user = session.get(Usuario, user_id) if type(user_id) is int else None
+            if not user or not user.activo:
+                return jsonify(success=False, error='Iniciá sesión.'), 401
+            if request.headers.get('X-DPIA-Action') != 'delete-publication':
+                return jsonify(success=False, error='Solicitud de eliminación inválida.'), 400
+            if not 1 <= publication_id <= 2147483647:
+                return jsonify(success=False, error='Publicación no encontrada.'), 404
+            return jsonify(delete_owned_publication(publication_id, user.id, session=session))
     except HTTPException as exc:
         return jsonify(success=False, error=exc.description), exc.code
     except SQLAlchemyError:
-        db.session.rollback()
         current_app.logger.warning('Publication deletion rolled back')
         return jsonify(success=False, error='No se pudo eliminar la publicación. No se confirmaron cambios.'), 503
 

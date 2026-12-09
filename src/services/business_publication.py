@@ -21,7 +21,6 @@ from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
 from services.locations import city_key, postal_ids_for_city
 from services.query_preparation import PreparationError
-from utils.db import db
 from utils.db_session import get_db_session
 
 
@@ -86,7 +85,9 @@ def publication_catalog(postal_id, language, scope_id=None, *, session=None, pos
             or not isinstance(language, str) or not re.fullmatch(r'[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?', language)
             or (scope_id is not None and (type(scope_id) is not int or not 0 < scope_id <= 2147483647))):
         raise PreparationError('invalid_business_publication')
-    session = db.session if session is None else session
+    if session is None:
+        with get_db_session() as session:
+            return publication_catalog(postal_id, language, scope_id, session=session, postal=postal)
     if postal is None:
         postal = publication_postal(session, postal_id, normalized=normalized_schema(session))
     if not postal or not postal.pais or not postal.ciudad:
@@ -124,7 +125,9 @@ def confirm_publication(payload, owner, *, session=None):
     language = payload['language']
     if not isinstance(language, str) or not re.fullmatch(r'[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?', language):
         raise PreparationError('invalid_business_publication')
-    session = db.session if session is None else session
+    if session is None:
+        with get_db_session() as session:
+            return confirm_publication(payload, owner, session=session)
     if not session.query(Usuario.id).filter_by(id=owner, activo=True).first():
         raise PreparationError('business_owner_unavailable', 403)
     postal = publication_postal(session, payload['codigo_postal_id'], normalized=normalized_schema(session))

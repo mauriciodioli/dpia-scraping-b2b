@@ -239,7 +239,6 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
     original = publicaciones.completar_publicaciones
 
     def complete(data, *, session, **kwargs):
-        assert session is db.session
         observed.append(session())
         return original(data, session=session, **kwargs)
 
@@ -357,9 +356,7 @@ def test_rolls_back_category_publication_relations_and_images(app, monkeypatch):
         register(session, publication_id, image_id, *args)
         if session.query(Image).count() == 2:
             # Force an actual flush failure after writing the first image and all other relations.
-            image = session.get(Image, image_id)
-            image.title = None
-            session.flush()
+            session.execute(Image.__table__.update().where(Image.id == image_id).values(title=None))
 
     monkeypatch.setattr(publicaciones, 'registrar_media_s', reject_second_image)
     with pytest.raises(IntegrityError):
@@ -452,7 +449,6 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
             transactions = []
 
             def complete(data, *, session, **kwargs):
-                assert session is db.session
                 sessions.append(session())
                 return original(data, session=session, **kwargs)
 
@@ -522,7 +518,8 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
 
 
 def normalize_test_schema(app):
-    with app.app_context(), db.engine.begin() as conn:
+    with app.app_context(), get_db_session() as session:
+        conn = session.connection()
         if conn.dialect.name != 'sqlite':
             pytest.skip('Uses SQLite DDL to build an isolated normalized schema')
         for column in ('ambito', 'categoria_id', 'idioma', 'codigoPostal'):
@@ -614,8 +611,8 @@ def test_delete_publication_cascades_idempotency_key(app):
     publication_id = response.json['publication_id']
     with app.app_context():
         if db.engine.dialect.name == 'sqlite':
-            with db.engine.connect() as conn:
-                conn.exec_driver_sql('PRAGMA foreign_keys=ON')
+            with get_db_session() as session:
+                session.execute(text('PRAGMA foreign_keys=ON'))
         assert delete_owned_publication(publication_id, 1)['eliminado']
         with get_db_session() as session:
             assert session.query(PublicacionIdempotencia).count() == 0
