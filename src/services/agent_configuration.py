@@ -372,15 +372,28 @@ class AgentConfigurationStore:
         from model.publicaciones.publicaciones import Publicacion
         with self._engine().begin() as conn:
             self._user(conn, user_id, lock=True)
-            publication = conn.execute(select(Publicacion.__table__).where(
+            # Select only the stable ownership columns. The normalized Bot421
+            # schema no longer has legacy publicacion.ambito / idioma columns.
+            publication = conn.execute(select(Publicacion.id).where(
                 Publicacion.id == publication_id, Publicacion.user_id == user_id
-            )).mappings().first()
-            if not publication:
+            )).scalar_one_or_none()
+            if publication is None:
                 bad('Publicación no disponible.', 404)
+            # Publication language is normalized in publicacion_idioma.
+            # Do not silently substitute the owner's language or Spanish.
+            language = conn.execute(
+                select(text('i.codigo'))
+                .select_from(text('publicacion_idioma AS pi JOIN idiomas AS i ON i.id = pi.idioma_id'))
+                .where(text('pi.publicacion_id = :publication_id'))
+                .params(publication_id=publication_id)
+                .limit(1)
+            ).scalar_one_or_none()
+            if not language:
+                bad('La publicación no tiene un idioma asociado.', 409)
+            language = str(language).split('-')[0].lower()
+            language = 'en' if language == 'in' else language
             agent = self._existing(conn, user_id)
             now = datetime.now(timezone.utc).replace(tzinfo=None)
-            language = (publication.get('idioma') or 'es').split('-')[0].lower()
-            language = 'en' if language == 'in' else language
             if agent is None:
                 email = conn.execute(select(Usuario.correo_electronico).where(Usuario.id == user_id)).scalar_one()
                 config = {'version': 1, 'publication_only': True, 'tasks': [], 'language': language}
