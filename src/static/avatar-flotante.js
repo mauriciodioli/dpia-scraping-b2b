@@ -40,6 +40,17 @@
  * chat (#avatarFloatModal) sigue existiendo con su chat, y su vista
  * maximizada sigue mostrando el cuerpo entero; solo cambió el punto de
  * entrada del botón flotante, que ahora es el visor de cara.
+ * TODOS LOS AVATARES (2026-12-09, reporte de Mauri): el visor se abre
+ * desde CUALQUIER avatar — botón flotante, anillo de la cabecera, orbe
+ * de Consultar (.consult-art) y logo del agente (.agent-logo) — con el
+ * mismo visor. El clic se ata delegado en el documento (cubre los
+ * avatares creados dinámicamente, como el logo del agente) y con
+ * bindAvatarTriggers() para teclado (Enter/Espacio). Los dos últimos
+ * eran <div> sin listener y no hacían nada al tocarlos.
+ * DIMENSIONES DEL VISOR (2026-12-09): es una modal centrada de ~1/4
+ * de pantalla (tarjeta blanca de 380 px en PC, con fondo oscuro
+ * detrás), como la modal de Dam y como la modal de chat. ANTES era
+ * inset:0 a pantalla completa y quedaba horrible.
  * ARREGLO LOOP (2026-12-09): la página se quedaba en negro y el clic no
  * se capturaba porque syncState() escribía data-activity / data-active
  * en el botón y en la modal, y el MutationObserver observaba todo
@@ -71,6 +82,25 @@
         if (viewer) viewer.hidden = false;
         btn.hidden = true;
         btn.setAttribute('aria-expanded', 'true');
+      } else if ((!viewer || viewer.hidden) && e.target.closest && e.target.closest('.consult-art, .agent-logo')) {
+        // CUALQUIER avatar abre el mismo visor de cara: el orbe de
+        // Consultar y el logo del agente eran <div> sin listener y no
+        // hacían nada al tocarlos (reporte de Mauri 2026-12-09). El
+        // clic delegado cubre también los creados dinámicamente (el
+        // logo del agente se crea al abrir Mi agente). Si la modal de
+        // chat estaba abierta, se cierra primero, igual que al tocar
+        // el anillo de la cabecera.
+        try {
+          if (modal && !modal.hidden) {
+            modal.hidden = true;
+            modal.classList.remove('avatar-float-modal--maximized');
+            const mx = document.getElementById('avatarFloatMaximize');
+            if (mx) { mx.setAttribute('aria-expanded', 'false'); mx.setAttribute('aria-label', 'Maximizar'); mx.title = 'Maximizar'; mx.textContent = '⛶'; }
+          }
+        } catch (_) {}
+        if (viewer) viewer.hidden = false;
+        btn.hidden = true;
+        btn.setAttribute('aria-expanded', 'true');
       } else if (viewer && !viewer.hidden && e.target.closest && e.target.closest('#avatarFaceViewerOpenChat')) {
         // Respaldo delegado del botón "Abrir chat": cierra el visor y
         // abre la modal de chat existente (el listener directo hace lo
@@ -96,6 +126,23 @@
     } catch (_) { /* el clic no debe romper nunca la página */ }
   });
   }
+  // Teclado para los avatares que son <div> (orbe de Consultar, logo
+  // del agente): Enter o Espacio con el foco en ellos abre el mismo
+  // visor de cara. Delegado, así cubre los creados dinámicamente.
+  if (!window.__DPIA_AVATAR_FLOAT_AVATAR_KEYS__) {
+  window.__DPIA_AVATAR_FLOAT_AVATAR_KEYS__ = true;
+  document.addEventListener('keydown', (e) => {
+    if (!e || (e.key !== 'Enter' && e.key !== ' ')) return;
+    const t = (e.target && e.target.closest) ? e.target.closest('.consult-art, .agent-logo') : null;
+    if (!t) return;
+    const viewer = document.getElementById('avatarFaceViewer');
+    const btn = document.getElementById('avatarFloatBtn');
+    if (!viewer || !btn || !viewer.hidden) return;
+    e.preventDefault();
+    try { viewer.hidden = false; } catch (_) {}
+    try { btn.hidden = true; btn.setAttribute('aria-expanded', 'true'); } catch (_) {}
+  });
+  }
 
   function init() {
     const btn = document.getElementById('avatarFloatBtn');
@@ -111,6 +158,41 @@
     // init debe devolver false para que reintente en DOMContentLoaded.
     if (window.__DPIA_AVATAR_FLOAT_INIT__) return true;
     window.__DPIA_AVATAR_FLOAT_INIT__ = true;
+
+    // TODOS LOS AVATARES abren el mismo visor de cara: orbe de
+    // Consultar (.consult-art, index.html) y logo del agente
+    // (.agent-logo, agent.js, creado dinámicamente). Son <div>, así
+    // que acá se les da semántica de botón y listener directo; el
+    // respaldo delegado en el documento (arriba) cubre los que se
+    // creen después de init. Idempotente por elemento
+    // (dataset.avatarViewerBound): un clic = una apertura. No toca
+    // data-activity/data-active: no interfiere con el arreglo loop
+    // (PR #40) ni con la lógica de estados.
+    function bindAvatarTriggers() {
+      try {
+        document.querySelectorAll('.consult-art, .agent-logo').forEach((el) => {
+          if (!el || el.dataset.avatarViewerBound) return;
+          el.dataset.avatarViewerBound = '1';
+          try { if (!el.hasAttribute('role')) el.setAttribute('role', 'button'); } catch (_) {}
+          try { if (!el.hasAttribute('tabindex')) el.tabIndex = 0; } catch (_) {}
+          try { if (!el.hasAttribute('aria-label')) el.setAttribute('aria-label', 'Ver avatar más grande'); } catch (_) {}
+          try { if (!el.hasAttribute('title')) el.title = 'Ver avatar más grande'; } catch (_) {}
+          try { el.addEventListener('click', openFaceViewer); } catch (_) {}
+        });
+      } catch (_) {}
+    }
+    bindAvatarTriggers();
+    // El logo del agente se crea al abrir Mi agente (después de init):
+    // observar solo altas de nodos y atar los nuevos avatares. Solo
+    // observa childList (no atributos): no escribe data-activity ni
+    // data-active, así no puede re-disparar el MutationObserver de
+    // estados ni el bucle del PR #40.
+    try {
+      if (document.body && !window.__DPIA_AVATAR_FLOAT_TRIGGERS_OBSERVED__) {
+        window.__DPIA_AVATAR_FLOAT_TRIGGERS_OBSERVED__ = true;
+        new MutationObserver(() => { try { bindAvatarTriggers(); } catch (_) {} }).observe(document.body, { subtree: true, childList: true });
+      }
+    } catch (_) {}
 
     // Cara recortada (avatar-asistente-cara.js): en los círculos pequeños
     // (botón minimizado, cabecera de la modal, orbe de Consultar) solo se

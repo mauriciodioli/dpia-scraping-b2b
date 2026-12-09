@@ -50,24 +50,41 @@
 .avatar-float-ring--lg{width:68px;height:68px;flex:0 0 68px}
 .avatar-float-ring--lg img,.avatar-float-ring--lg video{width:60px;height:60px}
 /* Visor grande de la cara (#avatarFaceViewer): SOLO la cara grande
- * (cabeza + hombros, fondo blanco), SIN chat debajo. Cubre toda la
- * pantalla con fondo blanco y la cara centrada; se cierra con la X,
- * con Escape o tocando fuera de la cara. No lleva los estados de
- * actividad ni el giro de running: su img no está dentro de
- * .avatar-float ni de .avatar-float-modal. */
-.avatar-face-viewer{position:fixed;inset:0;z-index:97;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:#fff;padding:24px}
+ * (cabeza + hombros, fondo blanco), SIN chat debajo. Es una modal
+ * como la de Dam y como la modal de chat: centrada, de ~1/4 de
+ * pantalla (380 px de ancho en PC, nunca a pantalla completa), con
+ * fondo oscuro semitransparente detrás y la cara en una tarjeta
+ * blanca con bordes redondeados. ANTES era position:fixed;inset:0
+ * con fondo blanco: ocupaba toda la pantalla y quedaba horrible
+ * (reporte de Mauri 2026-12-09). Se cierra con la X, con Escape o
+ * tocando fuera de la tarjeta. No lleva los estados de actividad ni
+ * el giro de running: su img no está dentro de .avatar-float ni de
+ * .avatar-float-modal. */
+.avatar-face-viewer{position:fixed;inset:0;z-index:97;display:flex;align-items:center;justify-content:center;background:rgba(9,5,20,.55);padding:16px}
 .avatar-face-viewer[hidden]{display:none}
-.avatar-face-viewer-img{display:block;height:min(66dvh,520px);width:auto;max-width:min(92vw,560px);object-fit:contain;background:#fff}
+.avatar-face-viewer-card{position:relative;width:min(380px,100%);max-height:min(560px,calc(100dvh - 32px));overflow:auto;display:flex;flex-direction:column;align-items:center;gap:20px;background:#fff;border-radius:24px;box-shadow:0 24px 60px #0006;padding:28px 24px 24px}
+.avatar-face-viewer-img{display:block;height:min(300px,46dvh);width:auto;max-width:100%;object-fit:contain;background:#fff}
 /* Botón "Abrir chat" del visor: debajo de la cara, sin taparla. Cierra
  * el visor y abre la modal de chat existente (no hay chat embebido en
  * el visor). */
 .avatar-face-viewer-open-chat{background:#3225cf;color:#fff;border-radius:999px;padding:13px 32px;font-size:15px;font-weight:700;cursor:pointer}
 .avatar-face-viewer-open-chat:hover{background:#241a9e}
 .avatar-face-viewer-open-chat:focus-visible{outline:3px solid #a35fea;outline-offset:2px}
-.avatar-face-viewer-close{position:fixed;top:16px;right:16px;background:#f3f1fb;border-radius:50%;width:44px;height:44px;font-size:26px;line-height:1;color:#17142f;z-index:98}
+.avatar-face-viewer-close{position:absolute;top:12px;right:12px;background:#f3f1fb;border-radius:50%;width:44px;height:44px;font-size:26px;line-height:1;color:#17142f;z-index:98}
 @media(max-width:640px){
-  .avatar-face-viewer-img{height:min(58dvh,400px)}
+  .avatar-face-viewer-card{width:100%;max-height:calc(100dvh - 32px);padding:24px 20px 20px}
+  .avatar-face-viewer-img{height:min(260px,40dvh)}
 }
+/* TODOS los avatares abren el mismo visor de cara (2026-12-09, reporte
+ * de Mauri): el orbe de Consultar (.consult-art) y el logo del agente
+ * (.agent-logo) eran <div> sin listener y no hacían nada al tocarlos.
+ * El clic lo ata avatar-flotante.js (delegado en el documento, así
+ * cubre también los que se crean dinámicamente); acá solo se les da
+ * cursor de botón y foco visible, como a cualquier botón. No se toca
+ * su lógica de estados: siguen siendo la fuente de data-activity /
+ * data-active que copia syncState(). */
+.consult-art,.agent-identity .agent-logo{cursor:pointer}
+.consult-art:focus-visible,.agent-identity .agent-logo:focus-visible{outline:3px solid #a35fea;outline-offset:3px}
 /* Estado del agente (agent.js: logo.dataset.active, styles.css .agent-logo). */
 .avatar-float[data-active="true"] .avatar-float-ring,.avatar-float-modal[data-active="true"] .avatar-float-ring{background:radial-gradient(circle,#123d2a 20%,#26a765 55%,#c5ffdf 75%,transparent 76%);box-shadow:0 0 24px #26a76550}
 /* Estados de la consulta (queries.js: setQueryArtState, styles.css
