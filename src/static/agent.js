@@ -75,6 +75,10 @@
   else{
    const header=node('div',undefined,'agent-identity'),logo=node('div',undefined,'consult-art agent-logo'),symbol=document.createElement('img');
    logo.dataset.active=String(!!record&&['active','running'].includes(serverState));
+   // El logo del agente también abre el visor de cara (avatar-flotante.js,
+   // clic delegado en .consult-art/.agent-logo): por eso es botón con
+   // foco, como el orbe de Consultar. No cambia su lógica de estados.
+   logo.setAttribute('role','button');logo.tabIndex=0;logo.setAttribute('aria-label','Ver avatar más grande');logo.title='Ver avatar más grande';
    symbol.className='dpia-symbol avatar-img';symbol.src=window.DPIA_AVATAR_CARA_SRC||window.DPIA_AVATAR_SRC||'/static/images/avatar-asistente-cara.jpg';symbol.dataset.avatarCrop=window.DPIA_AVATAR_CARA_SRC?'cara':'cuerpo';symbol.alt='';symbol.setAttribute('aria-hidden','true');logo.append(symbol);
    const info=node('div',undefined,'agent-identity-info');info.append(raw('h3',who()),statusBadge(record?serverState:'unconfigured'));
    const pointRow=node('div',undefined,'agent-budget-row');pointRow.append(pointIndicator());
