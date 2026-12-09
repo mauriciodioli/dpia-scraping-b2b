@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from sqlalchemy import MetaData, Table, select, update, inspect, func
 from model.usuario import Usuario
 from utils.db import db
+from utils.db_session import get_db_session
 from services.query_preparation import PreparationError
 
 
@@ -19,7 +20,8 @@ class AgentTaskRepository:
         engine = self.engine or db.engine
         if self.engine is None and engine.dialect.name != "mysql":
             bad("La administración de tareas requiere MySQL.", 503)
-        with engine.begin() as conn:
+        with get_db_session() as session:
+            conn = session.connection()
             if conn.execute(select(Usuario.id).where(Usuario.id == owner, Usuario.activo.is_(True)).with_for_update()).first() is None:
                 bad("Iniciá sesión.", 401)
             metadata = MetaData()
