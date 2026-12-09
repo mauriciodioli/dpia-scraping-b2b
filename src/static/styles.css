@@ -830,5 +830,16 @@ html[data-theme="dark"] #agentPage .agent-task-card.agent-task-video .agent-vide
 
 /* Avatar B2B: la foto del avatar dentro de los orbes existentes
  * (.consult-art y .agent-logo). Solo forma circular; los fondos de estado
- * (data-activity / data-active) y el giro no se tocaron. */
+ * (data-activity / data-active) y el giro no se tocaron.
+ * Red de seguridad para la cara: si por algún motivo la imagen es el
+ * cuerpo entero y no la cara recortada (data-avatar-crop="cuerpo", lo
+ * marca avatar-flotante.js / agent.js), se amplía ~2,1x sobre la cara
+ * para que nunca se vea el cuerpo entero achicado. Antes object-position
+ * solo no hacía nada: en un cuadrado, object-fit cover no recorta nada.
+ * Los orbes tienen overflow:hidden para que la ampliación se recorte
+ * en el círculo. La propiedad `scale` (no `transform`) no se pelea con
+ * el giro de running, que anima transform. */
+.consult-art{overflow:hidden}
+.agent-identity .agent-logo{overflow:hidden}
 .consult-art .dpia-symbol.avatar-img,.agent-identity .agent-logo .dpia-symbol.avatar-img{border-radius:50%;object-fit:cover;object-position:50% 18%}
+.consult-art .dpia-symbol.avatar-img[data-avatar-crop="cuerpo"],.agent-identity .agent-logo .dpia-symbol.avatar-img[data-avatar-crop="cuerpo"]{scale:2.1;transform-origin:50% 12%}

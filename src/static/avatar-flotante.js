@@ -94,17 +94,25 @@
     const faceSrc = window.DPIA_AVATAR_CARA_SRC || window.DPIA_AVATAR_SRC;
     if (faceSrc) {
       try {
-        document.querySelectorAll('img.avatar-img').forEach((img) => { img.src = faceSrc; });
+        document.querySelectorAll('img.avatar-img').forEach((img) => {
+          img.src = faceSrc;
+          // Marcar de dónde viene la imagen: si es la cara recortada
+          // ('cara') se ve tal cual; si falta y cayó al cuerpo entero
+          // ('cuerpo'), el CSS la amplía (scale) para que en el círculo
+          // se vea solo la cara y nunca el cuerpo entero achicado.
+          img.dataset.avatarCrop = window.DPIA_AVATAR_CARA_SRC ? 'cara' : 'cuerpo';
+        });
       } catch (_) {}
     }
     // Maximizar (PR #39): botón en la cabecera de la modal. El héroe
-    // muestra el avatar grande de cuerpo entero (DPIA_AVATAR_SRC), nunca
-    // la cara recortada: su img no tiene clase avatar-img, así el bucle
+    // muestra el avatar grande de cuerpo entero CON FONDO BLANCO
+    // (DPIA_AVATAR_BLANCO_SRC, avatar-asistente-blanco.js), nunca la
+    // cara recortada: su img no tiene clase avatar-img, así el bucle
     // de arriba que pone la cara en los círculos pequeños no lo toca.
     const maximizeBtn = document.getElementById('avatarFloatMaximize');
     const heroImg = document.getElementById('avatarFloatHeroImg');
     try {
-      const fullSrc = window.DPIA_AVATAR_SRC || '/static/images/avatar-asistente.jpg';
+      const fullSrc = window.DPIA_AVATAR_BLANCO_SRC || window.DPIA_AVATAR_SRC || '/static/images/avatar-asistente-fondo-blanco.jpg';
       if (heroImg && fullSrc) heroImg.src = fullSrc;
     } catch (_) {}
     function setMaximized(on) {
@@ -121,6 +129,13 @@
     }
     function isMaximized() { try { return modal.classList.contains('avatar-float-modal--maximized'); } catch (_) { return false; } }
     try { maximizeBtn?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(!isMaximized()); }); } catch (_) {}
+    // Tocar el avatar pequeño de la cabecera de la modal amplía la
+    // cara: abre la vista maximizada (mismo efecto que el botón ⛶).
+    // Antes la cabecera no hacía nada al tocarla.
+    try {
+      const modalRing = document.getElementById('avatarFloatModalRing');
+      modalRing?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(true); });
+    } catch (_) {}
     const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
     let syncing = false;
     function setAttrIfChanged(el, name, value) {

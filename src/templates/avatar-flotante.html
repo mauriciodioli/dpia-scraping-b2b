@@ -9,7 +9,10 @@
 </button>
 <div id="avatarFloatModal" class="avatar-float-modal" hidden role="dialog" aria-modal="false" aria-labelledby="avatarFloatTitle">
   <div class="avatar-float-header">
-    <span class="avatar-float-ring avatar-float-ring--lg" id="avatarFloatModalRing"><img class="avatar-img" src="/static/images/avatar-asistente-cara.jpg" alt="Asistente DPIA"></span>
+    <!-- El avatar pequeño de la cabecera es un botón: al tocarlo se
+      amplía la cara (abre la vista maximizada). Antes era un <span>
+      sin acción y tocarlo no hacía nada. -->
+    <button id="avatarFloatModalRing" class="avatar-float-ring avatar-float-ring--lg" type="button" aria-label="Ver avatar más grande" title="Ver avatar más grande"><img class="avatar-img" src="/static/images/avatar-asistente-cara.jpg" alt="Asistente DPIA"></button>
     <div class="avatar-float-identity">
       <strong id="avatarFloatTitle">DPIA · Asistente</strong>
       <span id="avatarFloatStatus" class="avatar-float-status" role="status">En línea</span>
@@ -17,12 +20,13 @@
     <button id="avatarFloatMaximize" class="avatar-float-maximize" type="button" aria-label="Maximizar" aria-expanded="false" title="Maximizar">⛶</button>
     <button id="avatarFloatClose" class="avatar-float-close" type="button" aria-label="Cerrar chat">×</button>
   </div>
-  <!-- Avatar grande de cuerpo entero: solo se ve con la modal maximizada.
-    No lleva la clase avatar-img a propósito: avatar-flotante.js pone la
-    cara recortada en todos los img.avatar-img, y este debe seguir siendo
-    el cuerpo entero (DPIA_AVATAR_SRC / avatar-asistente.jpg). -->
+  <!-- Avatar grande de cuerpo entero CON FONDO BLANCO: solo se ve con
+    la modal maximizada. No lleva la clase avatar-img a propósito:
+    avatar-flotante.js pone la cara recortada en todos los
+    img.avatar-img, y este debe seguir siendo el cuerpo entero
+    (DPIA_AVATAR_BLANCO_SRC / avatar-asistente-fondo-blanco.jpg). -->
   <div class="avatar-float-hero" id="avatarFloatHero">
-    <img id="avatarFloatHeroImg" class="avatar-float-hero-img" src="/static/images/avatar-asistente.jpg" alt="Asistente DPIA">
+    <img id="avatarFloatHeroImg" class="avatar-float-hero-img" src="/static/images/avatar-asistente-fondo-blanco.jpg" alt="Asistente DPIA">
   </div>
   <div id="avatarFloatMessages" class="avatar-float-messages" role="log" aria-live="polite"></div>
   <div class="avatar-float-actions">
