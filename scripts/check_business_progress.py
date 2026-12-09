@@ -67,6 +67,49 @@ def test_business_relay_is_owner_scoped_signed_and_recoverable():
         assert transport.call_count == 3
 
 
+def test_catalog_operation_11_uses_existing_continuation_and_keeps_agents_projection():
+    """Operación 11: el pedido viaja por el continue-operation existente y B2B
+    devuelve la proyección de Agents sin reescribirla (sin proyección local).
+    La puerta de finalización (persistencia con imágenes) vive en el modal;
+    aquí se verifica el contrato del relay y que nada especial bloquee la 11."""
+    from types import SimpleNamespace
+
+    app = Flask(__name__)
+    app.config.update(SECRET_KEY='test-session', AGENTS_INTERNAL_URL='http://agents.test',
+                      PWA_ACTIVATION_SECRET=SECRET)
+    app.register_blueprint(intent_bp)
+    client = app.test_client()
+    with client.session_transaction() as state:
+        state['user_id'] = 7
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    plan = {'schedule': {'id': schedule}, 'operations': {
+        '10': {'state': 'COMPLETED', 'publication': {'publication_id': 123, 'microsite_id': 123,
+                                                     'url': 'https://dpia.site/publicacion/123'}},
+        '11': {'state': 'PENDING', 'can_continue': True, 'continuation_supported': True,
+               'request_preview': 'Prepará un catálogo JSON.'},
+    }}
+    url = '/api/consultas/negocio/progreso'
+    headers = {'X-DPIA-Action': 'continue-operation'}
+    with patch('services.business_progress.requests.post', return_value=SimpleNamespace(
+        status_code=200, json=lambda: {'owner_id': 7, 'business': plan}
+    )) as transport:
+        response = client.post(url, json={'schedule_id': schedule, 'operation_id': 11}, headers=headers)
+        assert response.status_code == 200
+        assert response.json['business'] == plan
+        assert response.json['business']['operations']['11']['request_preview'] == 'Prepará un catálogo JSON.'
+        transport.assert_called_once()
+        signed = transport.call_args.kwargs
+        assert json.loads(signed['data']) == {'operation': 'continue_business', 'owner_id': 7,
+                                              'schedule_id': schedule, 'operation_id': 11}
+        assert set(json.loads(signed['data'])) == {'operation', 'owner_id', 'schedule_id', 'operation_id'}
+        assert client.post(url, json={'schedule_id': schedule, 'operation_id': 37}, headers=headers).status_code == 400
+        assert client.post(url, json={'schedule_id': schedule, 'operation_id': '11'}, headers=headers).status_code == 400
+        transport.assert_called_once()
+        response = client.get(url, query_string={'schedule_id': schedule})
+        assert response.status_code == 200
+        assert response.json['business']['operations']['11'] == plan['operations']['11']
+
+
 def test_continuation_relay_keeps_operation_id_and_never_uses_legacy_fallback():
     from types import SimpleNamespace
 
@@ -414,3 +457,4 @@ def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay()
         assert Public_imagen_video.query.count() == 3
         assert publish(json.dumps({**body, 'owner_id': 8}))[1] == 400
         assert verify.call_count == 2
+

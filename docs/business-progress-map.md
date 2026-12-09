@@ -34,7 +34,7 @@ B2B recibe y confirma el objetivo de la conversación. Envía el texto completo 
 | 8 | Creación · Productos y categorías | A; C para aplicar | Resultado preliminar | Alta automática en catálogo |
 | 9 | Creación · Identidad y posicionamiento | A; P para aplicar | Borrador | Publicación de identidad |
 | 10 | Creación · Micrositio | P | Pendiente | Confirmar y vincular publicación del propietario |
-| 11 | Creación · Catálogo, imágenes y descripciones | C | Pendiente | Importación de recursos y validación de IDs |
+| 11 | Creación · Catálogo, imágenes y descripciones | A; C para aplicar | B2B listo; depende de Agents | La skill de Agents debe persistir con dpia.business.catalog y confirmar con `catalog: {micrositio_id, items: [{id, nombre, imagenes}]}`; sin esa confirmación B2B muestra «Sin confirmar» y no cuenta la operación como completada. |
 | 12 | Creación · Carrito | K + C | Pendiente | Habilitación verificada tras publicar catálogo |
 | 13 | Inteligencia · Relación producto/insumo/proveedor | M/S como fuentes | Pendiente | Registro operativo de relaciones |
 | 14 | Inteligencia · Inversión inicial y capital de trabajo | A | Resultado estimado | Contabilidad real |
@@ -59,3 +59,4 @@ B2B recibe y confirma el objetivo de la conversación. Envía el texto completo 
 | 33 | Crecimiento · Expansión y optimización | M + A | Resultado de recomendaciones | Aplicación operativa fuera del plan |
 
 Las operaciones de investigación comparten un solo trabajo. Agents verifica el propietario para recuperar la programación y excluye operaciones sin evidencia o sin resultado. Las recurrencias reutilizan un horario existente y respetan el bloqueo de ejecución automática si la activación del agente lo impone. Los procesos operativos que necesitan registros y autorizaciones adicionales permanecen pendientes.
+
