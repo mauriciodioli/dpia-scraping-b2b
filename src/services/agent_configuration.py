@@ -12,6 +12,7 @@ from services.locations import postal_ids_for_city
 from services.dpia_client import DPIAClient, catalog_filters
 from services.query_preparation import PreparationError, COUNTRIES
 from utils.db import db
+from utils.db_session import get_db_session
 from services.task_names import task_name, validate_task_name
 from services.task_name_backfill import fill_missing_v1_names
 
@@ -370,7 +371,8 @@ class AgentConfigurationStore:
     def prepare_publication_video(self, user_id, publication_id):
         """Create a source and video child once under the existing owner lock."""
         from model.publicaciones.publicaciones import Publicacion
-        with self._engine().begin() as conn:
+        with get_db_session() as session:
+            conn = session.connection()
             self._user(conn, user_id, lock=True)
             # Select only the stable ownership columns. The normalized Bot421
             # schema no longer has legacy publicacion.ambito / idioma columns.
@@ -452,7 +454,8 @@ class AgentConfigurationStore:
             bad('Duración inválida.', 422)
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         from contextlib import nullcontext
-        with (nullcontext(connection) if connection is not None else self._engine().begin()) as conn:
+        with (nullcontext(connection) if connection is not None else get_db_session()) as resource:
+            conn = resource if connection is not None else resource.connection()
             self._user(conn, user_id, lock=True)
             agent = self._existing(conn, user_id)
             if not agent or (agent['configuracion'] or {}).get('_deleted_at'):
