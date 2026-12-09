@@ -19,6 +19,8 @@ from flask import Flask
 from sqlalchemy import Boolean, Column, DateTime, Integer, Numeric, String, Table, Text, inspect, text
 
 from model.publicaciones.publicaciones import Publicacion
+from model.image import Image
+from model.publicaciones.publicacion_imagen_video import Public_imagen_video
 from model.usuario import Usuario
 from services import business_catalog
 from services.agents_commercial import PATH, execute
@@ -64,8 +66,11 @@ CATALOG_CATEGORY_TABLE = Table(
 )
 
 
+BUSINESS_ID = str(uuid4())
+
+
 def _publication(owner, publication_id, title='Micrositio de prueba'):
-    return Publicacion(owner, title, 'micrositio-de-prueba', 'Servicios', None,
+    return Publicacion(owner, title, 'business-' + hashlib.sha256(f'{owner}:{BUSINESS_ID}'.encode()).hexdigest(), 'Servicios', None,
                        'owner@example.com', 'Descripción.', 'black', 'black',
                        datetime.now(timezone.utc).replace(tzinfo=None), 'ACTIVO',
                        '00100', False, '')
@@ -92,7 +97,7 @@ def _element(sku='SKU-1', **changes):
 
 def _payload(publication_id=9, elementos=None, owner_id=1, business_id=None):
     elementos = elementos if elementos is not None else [_element()]
-    business_id = business_id or str(uuid4())
+    business_id = business_id or BUSINESS_ID
     return {'owner_id': owner_id, 'business_id': business_id,
             'publication_id': publication_id,
             'idempotency_key': _idempotency_key(business_id, publication_id, elementos),
@@ -116,7 +121,8 @@ def app(monkeypatch):
         if inspect(db.engine).get_table_names():
             pytest.fail('Use an empty database dedicated to these tests')
         db.metadata.create_all(db.engine, tables=[Usuario.__table__, Publicacion.__table__,
-                                                  CATALOG_TABLE, CATALOG_CATEGORY_TABLE, SUBSCRIPTION_TABLE])
+                                                  CATALOG_TABLE, CATALOG_CATEGORY_TABLE, SUBSCRIPTION_TABLE,
+                                                  Image.__table__, Public_imagen_video.__table__])
         with get_db_session() as session:
             owner = Usuario('owner@example.com')
             owner.id = 1
@@ -132,7 +138,8 @@ def app(monkeypatch):
     yield app
     with app.app_context():
         db.metadata.drop_all(db.engine, tables=[Usuario.__table__, Publicacion.__table__,
-                                                CATALOG_TABLE, CATALOG_CATEGORY_TABLE, SUBSCRIPTION_TABLE])
+                                                CATALOG_TABLE, CATALOG_CATEGORY_TABLE, SUBSCRIPTION_TABLE,
+                                                  Image.__table__, Public_imagen_video.__table__])
 
 
 def send(app, body, *, signed=True, content_type=None):
@@ -319,4 +326,19 @@ def test_unsigned_request_rejected_before_catalog_branch(app):
 def test_other_mimetypes_untouched(app):
     body = _payload()
     assert send(app, body, content_type='application/vnd.dpia.business-publication+json').status_code == 400
+    assert catalog_rows(app) == []
+
+
+def test_rejects_another_business_even_for_same_owner(app):
+    result = send(app, _payload(business_id=str(uuid4())))
+    assert result.status_code == 409
+    assert result.json['error'] == 'business_catalog_microsite_mismatch'
+    assert catalog_rows(app) == []
+
+
+def test_reports_only_rows_that_can_be_read_back(app, monkeypatch):
+    monkeypatch.setattr(business_catalog, '_insert_element', lambda *args: None)
+    result = send(app, _payload())
+    assert result.status_code == 503
+    assert result.json['error'] == 'business_catalog_unverified'
     assert catalog_rows(app) == []

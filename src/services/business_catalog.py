@@ -51,6 +51,7 @@ from sqlalchemy import bindparam, inspect, select, text
 
 from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
+from services.business_publication import business_slug, find_business_publication
 from services.query_preparation import PreparationError
 from utils.db_session import get_db_session
 
@@ -220,7 +221,7 @@ def _insert_element(session, publication_id, element):
     """One row, factored out so a failure mid-way can be simulated in tests.
     categoria_id stays NULL (Bot421 forces it on creation); created_at is set
     here because this insert bypasses the Bot421 model default."""
-    result = session.execute(text("""
+    session.execute(text("""
         INSERT INTO micrositio_catalogo_elemento
             (publicacion_id, categoria_id, tipo, estado, nombre, descripcion,
              precio, precio_promocional, moneda, sku, imagenes, destacado, created_at)
@@ -237,7 +238,14 @@ def _insert_element(session, publication_id, element):
             'imagenes': json.dumps(element['imagenes'], ensure_ascii=False),
             'destacado': element['destacado'],
             'created_at': datetime.now(timezone.utc).replace(tzinfo=None)})
-    return result.lastrowid
+
+
+def _stored_elements(session, publication_id):
+    return session.execute(text("""
+        SELECT id, tipo, estado, nombre, descripcion, precio, precio_promocional,
+               moneda, categoria_id, sku, imagenes, destacado
+        FROM micrositio_catalogo_elemento WHERE publicacion_id = :publication_id
+    """), {'publication_id': publication_id}).mappings().all()
 
 
 def persist_catalog_in_session(session, catalog):
@@ -254,37 +262,36 @@ def persist_catalog_in_session(session, catalog):
         Publicacion.id == publication_id)).scalar_one_or_none()
     if owner_id is None or owner_id != owner:
         raise PreparationError('business_catalog_owner_mismatch', 403)
+    if find_business_publication(session, owner, business_slug(owner, catalog['business_id'])) != publication_id:
+        raise PreparationError('business_catalog_microsite_mismatch', 409)
     inspector = inspect(session.connection())
     if (not inspector.has_table('micrositio_catalogo_elemento')
             or not inspector.has_table('micrositio_catalogo_categoria')):
         raise PreparationError('business_catalog_unavailable', 503)
-    stored = {row['sku']: row for row in session.execute(text("""
-        SELECT id, tipo, estado, nombre, descripcion, precio, precio_promocional,
-               moneda, categoria_id, sku, imagenes, destacado
-        FROM micrositio_catalogo_elemento WHERE publicacion_id = :publication_id
-    """), {'publication_id': publication_id}).mappings().all()}
-    by_sku, new = {}, 0
-    for element in catalog['elementos']:
-        existing = stored.get(element['sku'])
-        if existing is not None:
-            if not _same_content(existing, element):
+
+    expected = {element['sku']: element for element in catalog['elementos']}
+    rows = _stored_elements(session, publication_id)
+    matches = {}
+    for row in rows:
+        sku = row['sku']
+        if sku in expected:
+            if sku in matches or not _same_content(row, expected[sku]):
                 raise PreparationError('business_catalog_conflict', 409)
-            by_sku[element['sku']] = _serialize(existing)
-        else:
-            new += 1
+            matches[sku] = row
+    missing = [element for sku, element in expected.items() if sku not in matches]
     limit = _current_plan_limit(session, owner)
-    if limit is not None and len(stored) + new > limit:
+    if missing and limit is not None and len(rows) + len(missing) > limit:
         raise PreparationError('business_catalog_limit_exceeded', 409)
-    for element in catalog['elementos']:
-        if element['sku'] in by_sku:
-            continue
-        element_id = _insert_element(session, publication_id, element)
-        by_sku[element['sku']] = _serialize({**element, 'id': element_id, 'categoria_id': None,
-                                             'precio': element['precio'],
-                                             'precio_promocional': element['precio_promocional'],
-                                             'imagenes': json.dumps(element['imagenes'], ensure_ascii=False)})
+    if missing:
+        for element in missing:
+            _insert_element(session, publication_id, element)
+        persisted = [row for row in _stored_elements(session, publication_id) if row['sku'] in expected]
+        matches = {row['sku']: row for row in persisted}
+        if (len(persisted) != len(expected) or matches.keys() != expected.keys()
+                or any(not _same_content(matches[sku], element) for sku, element in expected.items())):
+            raise PreparationError('business_catalog_unverified', 503)
     return {'publication_id': publication_id,
-            'elementos': [by_sku[element['sku']] for element in catalog['elementos']]}
+            'elementos': [_serialize(matches[sku]) for sku in expected]}
 
 
 def persist_catalog(raw):
@@ -298,6 +305,7 @@ def persist_catalog(raw):
         return jsonify(error='invalid_business_catalog'), 400
     try:
         with get_db_session() as session:
-            return jsonify(persist_catalog_in_session(session, catalog))
+            result = persist_catalog_in_session(session, catalog)
+        return jsonify(result)
     except PreparationError as error:
         return jsonify(error=str(error)), error.status
