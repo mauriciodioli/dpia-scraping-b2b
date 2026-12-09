@@ -1,20 +1,19 @@
-"""Expose catalog prerequisites without inventing products or publishing partial data."""
+"""Read-only catalog request preview. No generation or persistence on GET."""
 def project_business_catalog(business):
     operations = business.setdefault('operations', {})
     dependencies = [8, 10, 15, 16, 34]
-    waiting = [key for key in dependencies if
-               (operations.get(str(key)) or {}).get('state') not in ('COMPLETED', 'DELIVERED')]
-    entry = {'dependencies': dependencies, 'waiting_for': waiting}
+    sources = {str(key): operations.get(str(key)) or {} for key in dependencies}
+    waiting = [key for key in dependencies if sources[str(key)].get('state') not in ('COMPLETED', 'DELIVERED')]
+    entry = {'dependencies': dependencies, 'waiting_for': waiting, 'can_continue': False}
     operations['11'] = entry
     if waiting:
-        entry.update(state='WAITING_DEPENDENCY', error='business_dependencies_pending',
-                     text='Faltan resultados de las operaciones: ' + ', '.join(map(str, waiting)))
+        entry.update(state='WAITING_DEPENDENCY', error='business_dependencies_pending')
         return
-    content = operations['34'].get('content') or {}
-    publication = operations['10'].get('publication') or {}
-    offers = content.get('offers')
     entry.update(state='PENDING_INTEGRATION', error='business_catalog_contract_pending',
-                 text='Los resultados anteriores están disponibles. Falta confirmar el contrato de elementos del catálogo.',
-                 catalog_source={'publication_id': publication.get('publication_id'),
-                                 'offers': offers if isinstance(offers, list) else [],
-                                 'currency': content.get('currency')})
+                 request_preview={
+                     'operation_id': 11,
+                     'sources': {key: {field: value for field, value in source.items()
+                                       if field in ('text', 'content', 'publication', 'result_id')}
+                                 for key, source in sources.items()},
+                     'instructions': 'Crear un listado de los productos y servicios existentes, con nombre, categoría, descripción breve, precio de venta y moneda respaldados por los resultados anteriores. Generar una imagen específica y correcta por producto. No inventar productos ni precios. Identificar datos faltantes y devolver JSON estructurado.',
+                 })
