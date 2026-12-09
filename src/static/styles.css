@@ -831,4 +831,4 @@ html[data-theme="dark"] #agentPage .agent-task-card.agent-task-video .agent-vide
 /* Avatar B2B: la foto del avatar dentro de los orbes existentes
  * (.consult-art y .agent-logo). Solo forma circular; los fondos de estado
  * (data-activity / data-active) y el giro no se tocaron. */
-.consult-art .dpia-symbol.avatar-img,.agent-identity .agent-logo .dpia-symbol.avatar-img{border-radius:50%;object-fit:cover}
+.consult-art .dpia-symbol.avatar-img,.agent-identity .agent-logo .dpia-symbol.avatar-img{border-radius:50%;object-fit:cover;object-position:50% 18%}

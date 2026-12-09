@@ -8,7 +8,7 @@
 @keyframes query-symbol-spin{to{transform:rotate(360deg)}}
 .avatar-float{position:fixed;right:max(16px,calc(50vw - 245px + 16px));bottom:96px;z-index:95;background:none;padding:0;border-radius:50%}
 .avatar-float-ring{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;padding:4px;background:radial-gradient(circle,#221548 20%,#7841d8 55%,#e2c9ff 75%,transparent 76%);box-shadow:0 0 24px #a35fea50}
-.avatar-float-ring img{width:56px;height:56px;border-radius:50%;object-fit:cover;display:block;background:#000}
+.avatar-float-ring img{width:56px;height:56px;border-radius:50%;object-fit:cover;object-position:50% 18%;display:block;background:#000}
 .avatar-float-ring--lg{width:60px;height:60px;flex:0 0 60px}
 .avatar-float-ring--lg img{width:52px;height:52px}
 /* Estado del agente (agent.js: logo.dataset.active, styles.css .agent-logo). */
