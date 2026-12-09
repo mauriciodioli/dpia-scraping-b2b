@@ -59,3 +59,7 @@ html[data-theme="dark"] .avatar-float-close,html[data-theme="dark"] .avatar-floa
 html[data-theme="dark"] .avatar-float-form input{background:#19132c;color:#f4f0ff;border-color:#65527c}
 html[data-theme="dark"] .avatar-float-status{color:#5cdda2}
 @media(prefers-reduced-motion:reduce){.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:none}.avatar-float,.avatar-float .avatar-float-ring,.avatar-float-modal .avatar-float-ring{animation:none}}
+/* Arreglo clic (2026-12-09): el botón flotante siempre tiene que recibir
+ * el clic — por encima de la barra inferior (z-index 5) y sin retardo
+ * táctil en móvil. */
+.avatar-float{cursor:pointer;touch-action:manipulation;pointer-events:auto}
