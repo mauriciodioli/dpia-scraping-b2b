@@ -24,12 +24,27 @@
  *
  * MAXIMIZAR (PR #39, rebase 2026-12-09 sobre master 8a2b7720): la modal se
  * puede maximizar con #avatarFloatMaximize; en vista maximizada se muestra
- * el avatar grande de cuerpo entero (.avatar-float-hero, DPIA_AVATAR_SRC). */
+ * el avatar grande de cuerpo entero (.avatar-float-hero, DPIA_AVATAR_SRC).
+ *
+ * ARREGLO LOOP (2026-12-09): la página se quedaba en negro y el clic no
+ * se capturaba porque syncState() escribía data-activity / data-active
+ * en el botón y en la modal, y el MutationObserver observaba todo
+ * document.body para esos mismos atributos. Cada escritura volvía a
+ * disparar el observador, que volvía a escribir, en un bucle de
+ * microtareas que dejaba el hilo principal sin responder (sin pintar,
+ * sin clics). El arreglo: syncState solo escribe cuando el valor cambió
+ * de verdad, el callback ignora las mutaciones del propio botón/modal
+ * (son salidas, no fuentes), y hay guarda de reentrada e init
+ * idempotente. Además todo el inicio está envuelto para que un fallo
+ * del avatar nunca pueda romper la página. */
 (() => {
+ try {
   // Respaldo delegado (se registra siempre, aunque init falle): si el
   // listener directo no corrió, el clic en el documento igual abre o
   // cierra la modal. Los listeners directos hacen stopPropagation,
   // así que cuando funcionan el respaldo no se dispara dos veces.
+  if (!window.__DPIA_AVATAR_FLOAT_DELEGATED__) {
+  window.__DPIA_AVATAR_FLOAT_DELEGATED__ = true;
   document.addEventListener('click', (e) => {
     const btn = document.getElementById('avatarFloatBtn');
     const modal = document.getElementById('avatarFloatModal');
@@ -51,6 +66,7 @@
       }
     } catch (_) { /* el clic no debe romper nunca la página */ }
   });
+  }
 
   function init() {
     const btn = document.getElementById('avatarFloatBtn');
@@ -60,6 +76,12 @@
     const input = document.getElementById('avatarFloatInput');
     const status = document.getElementById('avatarFloatStatus');
     if (!btn || !modal) return false;
+    // Idempotente: si el script se carga dos veces, no atar los
+    // listeners dos veces (un clic = una apertura, no dos).
+    // Va DESPUÉS del chequeo de existencia: si aún no hay botón,
+    // init debe devolver false para que reintente en DOMContentLoaded.
+    if (window.__DPIA_AVATAR_FLOAT_INIT__) return true;
+    window.__DPIA_AVATAR_FLOAT_INIT__ = true;
 
     // Cara recortada (avatar-asistente-cara.js): en los círculos pequeños
     // (botón minimizado, cabecera de la modal, orbe de Consultar) solo se
@@ -100,25 +122,47 @@
     function isMaximized() { try { return modal.classList.contains('avatar-float-modal--maximized'); } catch (_) { return false; } }
     try { maximizeBtn?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(!isMaximized()); }); } catch (_) {}
     const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
+    let syncing = false;
+    function setAttrIfChanged(el, name, value) {
+      // CLAVE anti-loop: solo escribir si el valor cambió. Escribir el
+      // mismo valor vuelve a disparar el MutationObserver y el bucle
+      // no termina nunca (comprobado: oldValue='running' -> 'running'
+      // sigue generando mutación).
+      if (value) {
+        if (el.dataset[name] !== value) el.dataset[name] = value;
+      } else if (el.hasAttribute('data-' + name)) {
+        el.removeAttribute('data-' + name);
+      }
+    }
     function syncState() {
+      if (syncing) return;
+      syncing = true;
       try {
-        const art = document.querySelector('.consult-art');
+        // La fuente de actividad es el orbe de Consultar, no el logo del
+        // agente (que también tiene clase .consult-art).
+        const art = document.querySelector('.consult-art:not(.agent-logo)');
         const logo = document.querySelector('.agent-logo');
         const activity = art ? art.dataset.activity || '' : '';
         const active = logo ? logo.dataset.active || '' : '';
         [btn, modal].forEach((el) => {
-          if (activity) el.dataset.activity = activity; else delete el.dataset.activity;
-          if (active) el.dataset.active = active; else delete el.dataset.active;
+          setAttrIfChanged(el, 'activity', activity);
+          setAttrIfChanged(el, 'active', active);
         });
         if (status) status.textContent = ACTIVITY_LABEL[activity] || (active === 'true' ? 'Agente activo' : 'En línea');
-      } catch (_) {}
+      } catch (_) {
+      } finally { syncing = false; }
     }
     syncState();
     // .agent-logo se crea dinámicamente al abrir Mi agente: observar todo
-    // el documento por cambios de data-activity / data-active.
+    // el documento por cambios de data-activity / data-active, pero
+    // IGNORAR las mutaciones del propio botón/modal: son salidas de
+    // syncState, no fuentes, y atenderlas re-dispararía el bucle.
     try {
       if (document.body) {
-        new MutationObserver(syncState).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-activity', 'data-active'] });
+        new MutationObserver((records) => {
+          if (!records || !records.some((r) => r.target !== btn && r.target !== modal)) return;
+          syncState();
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-activity', 'data-active'] });
       }
     } catch (_) {}
 
@@ -204,6 +248,7 @@
   }
 
   function tryInit() {
+    if (!document.body) return false;
     try { return init(); } catch (_) { return false; }
   }
   // El script se carga al final del body, así que el DOM ya existe; si
@@ -212,4 +257,5 @@
   if (!tryInit() && document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', tryInit);
   }
+ } catch (_) { /* el avatar nunca debe romper la página */ }
 })();
