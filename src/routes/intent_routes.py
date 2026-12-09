@@ -169,8 +169,7 @@ def business_progress():
             else:
                 publication_context = None
         video_request = resume and operation_id == 36
-        catalog_request = resume and operation_id == 11
-        if video_request or catalog_request:
+        if video_request:
             business = relay_business(owner, schedule_id=schedule_id)
             if not business:
                 return jsonify(error='schedule_not_found'), 404
@@ -184,13 +183,6 @@ def business_progress():
                 video = business['operations']['36']
                 if video.get('http_status'):
                     return jsonify(error=video['error'], message=video['diagnostic'], business=business), video['http_status']
-        if business and (request.method == 'GET' or catalog_request):
-            from services.business_catalog_operation import project_business_catalog
-            project_business_catalog(business)
-            if catalog_request:
-                entry = business['operations']['11']
-                return jsonify(error=entry.get('error', 'business_catalog_contract_pending'),
-                               message=entry.get('text'), business=business), 409
         response = jsonify(business=business)
         response.headers['Cache-Control'] = 'private, no-store'
         return response
