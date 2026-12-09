@@ -15,9 +15,8 @@ from controllers.publicaciones import (
     registrar_categoria_publicacion_s, registrar_codigo_postal_s,
 )
 from model.codigoPostal import CodigoPostal
-from model.image import Image
 from model.publicaciones.categoria_general import normalizar_slug
-from model.publicaciones.publicacion_imagen_video import Public_imagen_video
+from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
 from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
 from services.locations import city_key, postal_ids_for_city
@@ -227,15 +226,16 @@ def normalized_content_context(session, content):
     }
 
 
-def persist_normalized(session, owner, slug, content, photos):
+def persist_normalized(session, owner, slug, content, photos, *, origen='B2B', price=None, currency=None):
     user = session.execute(select(Usuario.correo_electronico).where(Usuario.id == owner)).scalar_one()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     publication_id = session.execute(Publicacion.__table__.insert().values(
-        user_id=owner, titulo=content['title'], texto=slug, correo_electronico=user,
+        user_id=owner, titulo=content['title'], texto=content.get('texto') or '', correo_electronico=user,
         descripcion=content['description'], color_texto='black', color_titulo='black',
-        fecha_creacion=now, estado='ACTIVO', botonCompra=False, pagoOnline=False,
-        imagen=photos[0], afiliado_link='',
+        fecha_creacion=now, estado='ACTIVO', botonCompra=origen == 'PWA', pagoOnline=False,
+        imagen=photos[0], afiliado_link='', precio=price, moneda=currency,
     )).inserted_primary_key[0]
+    session.add(PublicacionIdempotencia(publicacion_id=publication_id, origen=origen, clave_idempotencia=slug))
     registrar_categoria_publicacion_s(session, content['categoria_id'], publication_id)
     registrar_ambito_usuario_s(session, owner, content['ambito_id'], publication_id)
     registrar_codigo_postal_s(session, publication_id, content['codigo_postal_id'])
@@ -246,7 +246,7 @@ def persist_normalized(session, owner, slug, content, photos):
     """), {'publication_id': publication_id, 'language_id': content['idioma_id'], 'created_at': now})
     for index, url in enumerate(photos):
         cargar_imagen_s(session, request, f'{slug}-{index}.jpg', url, publication_id,
-                        'black', content['title'], 'image/png', owner, index)
+                        'black', content['title'], 'image/png' if origen == 'B2B' else None, owner, index)
     return publication_id
 
 
@@ -254,15 +254,11 @@ def business_slug(owner, root):
     return 'business-' + hashlib.sha256(f'{owner}:{root}'.encode()).hexdigest()
 
 
-def find_business_publication(conn, owner, slug):
-    publication_id = conn.execute(select(Publicacion.id).where(
-        Publicacion.user_id == owner, Publicacion.texto == slug)).scalar_one_or_none()
-    if publication_id is None:
-        publication_id = conn.execute(select(Publicacion.id).join(Public_imagen_video,
-            Public_imagen_video.publicacion_id == Publicacion.id).join(Image,
-            Image.id == Public_imagen_video.imagen_id).where(Publicacion.user_id == owner,
-            Image.user_id == owner, Image.title == f'{slug}-0.jpg').distinct()).scalar_one_or_none()
-    return publication_id
+def find_business_publication(session, owner, slug):
+    return session.execute(select(Publicacion.id).join(PublicacionIdempotencia).where(
+        Publicacion.user_id == owner, PublicacionIdempotencia.origen == 'B2B',
+        PublicacionIdempotencia.clave_idempotencia == slug,
+    )).scalar_one_or_none()
 
 
 def publication_result(publication_id):
@@ -282,19 +278,18 @@ def lookup(raw):
     except (ValueError, KeyError, TypeError, AttributeError):
         return jsonify(error='invalid_business_publication'), 400
     try:
-        with db.engine.connect() as conn:
-            active = conn.execute(select(Usuario.id).where(
+        with get_db_session() as session:
+            active = session.execute(select(Usuario.id).where(
                 Usuario.id == owner, Usuario.activo.is_(True))).scalar_one_or_none()
             if active is None:
                 raise PreparationError('business_owner_unavailable', 403)
-            publication_id = find_business_publication(conn, owner, business_slug(owner, root))
+            publication_id = find_business_publication(session, owner, business_slug(owner, root))
+            if publication_id is None and 'content' in body:
+                if normalized_schema(session):
+                    normalized_content_context(session, body['content'])
+                else:
+                    content_context(body['content'], owner, session=session)
         if publication_id is None:
-            if 'content' in body:
-                with get_db_session() as session:
-                    if normalized_schema(session):
-                        normalized_content_context(session, body['content'])
-                    else:
-                        content_context(body['content'], owner, session=session)
             return jsonify(found=False)
         return jsonify(publication_result(publication_id))
     except PreparationError as error:

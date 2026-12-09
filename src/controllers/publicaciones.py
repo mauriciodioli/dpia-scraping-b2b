@@ -4,6 +4,7 @@ from utils.db_session import get_db_session
 from sqlalchemy import func, or_
 from model.usuario import Usuario
 from sqlalchemy.exc import SQLAlchemyError
+from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
 from model.publicaciones.publicaciones import Publicacion
 from model.publicaciones.estado_publi_usu import Estado_publi_usu
 from model.publicaciones.publicacion_imagen_video import Public_imagen_video
@@ -60,7 +61,7 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
 
         if clave_publicacion is not None:
             titulo = producto
-            texto = clave_publicacion
+            texto = row.get("texto") or ""
             descripcion = row["descripcion"]
             precio = row["precio"] if producto_preparado_slug is not None else None
             moneda = row["moneda"] if producto_preparado_slug is not None else None
@@ -123,6 +124,11 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
 
         publicacion_id = publicacion.id
         publicaciones_ids.append(publicacion_id)
+        if clave_publicacion is not None:
+            session.add(PublicacionIdempotencia(
+                publicacion_id=publicacion_id, origen='B2B' if micrositio_slug is not None else 'PWA',
+                clave_idempotencia=clave_publicacion,
+            ))
         registrar_publicacion_ubicacion_s(
             session, publicacion_id, codigo_postal, user_id,
             postal_id=codigo_postal_id,

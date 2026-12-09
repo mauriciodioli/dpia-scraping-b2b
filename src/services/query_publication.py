@@ -12,6 +12,10 @@ from services.query_images import raw_product
 from services.query_preparation import PreparationError
 from model.usuario import Usuario
 from model.publicaciones.publicaciones import Publicacion
+from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
+from model.publicaciones.publicacion_imagen_video import Public_imagen_video
+from model.image import Image
+from services.business_publication import normalized_schema, normalized_content_context, persist_normalized
 from model.publicaciones.ambitos import Ambitos
 from model.publicaciones.ambitoCategoria import AmbitoCategoria
 from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
@@ -51,34 +55,65 @@ def publish_product(quota, operation_id, user_id, body):
             raise PreparationError('El precio original no es un número válido; no se inventará un precio.')
         payload={**body,'titulo':body['titulo'].strip(),'descripcion':body['descripcion'].strip()}
         digest=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
-        previous=stage.get('publication')
+        slug = 'pwa-' + hashlib.sha256(f'{user_id}:{operation_id}:{index}'.encode()).hexdigest()
+        previous = stage.get('publication')
+        existing = session.execute(select(
+            Publicacion.id, Publicacion.titulo, Publicacion.descripcion, Publicacion.moneda, Publicacion.precio
+        ).join(PublicacionIdempotencia).where(
+            Publicacion.user_id == user_id, PublicacionIdempotencia.origen == 'PWA',
+            PublicacionIdempotencia.clave_idempotencia == slug,
+        )).one_or_none()
         if previous:
-            if previous['fingerprint']!=digest:raise PreparationError('El producto ya tiene una publicación con otro contenido.',409)
-            exists=session.execute(select(Publicacion.id).where(Publicacion.id==previous['id'],Publicacion.user_id==user_id)).first()
-            if not exists:raise PreparationError('La publicación fue eliminada y no se volverá a crear con este pedido.',409)
-            return {'success':True,'guardado':True,'publicacion_id':previous['id']}
-        user=session.execute(select(Usuario.id).where(Usuario.id==user_id,Usuario.activo.is_(True))).scalar_one_or_none()
-        if not user:raise PreparationError('Iniciá sesión con un usuario activo.',401)
-        ids=prepared['ids'];context=prepared['context']
-        scope=session.get(Ambitos, ids['ambito_id']) if ids['ambito_id'] is not None else None
-        category=session.get(AmbitoCategoria, ids['categoria_id']) if ids['categoria_id'] is not None else None
-        relation=session.execute(select(AmbitoCategoriaRelation.id).where(
-            AmbitoCategoriaRelation.ambito_id==ids['ambito_id'],AmbitoCategoriaRelation.ambitoCategoria_id==ids['categoria_id'])).first()
-        if not scope or not category or not relation:raise PreparationError('La categoría ya no corresponde al ámbito seleccionado.',409)
-        slug='pwa-'+hashlib.sha256(f'{user_id}:{operation_id}:{index}'.encode()).hexdigest()
-        if session.execute(select(Publicacion.id).where(Publicacion.titulo == payload['titulo'])).first():
+            if previous['fingerprint'] != digest:
+                raise PreparationError('El producto ya tiene una publicación con otro contenido.', 409)
+            if existing is None or existing.id != previous['id']:
+                raise PreparationError('La publicación fue eliminada y no se volverá a crear con este pedido.', 409)
+            return {'success': True, 'guardado': True, 'publicacion_id': existing.id}
+
+        user = session.execute(select(Usuario.id).where(
+            Usuario.id == user_id, Usuario.activo.is_(True))).scalar_one_or_none()
+        if not user:
+            raise PreparationError('Iniciá sesión con un usuario activo.', 401)
+
+        ids, context = prepared['ids'], prepared['context']
+        if existing:
+            saved_photos = session.execute(select(Image.filepath).join(Public_imagen_video,
+                Public_imagen_video.imagen_id == Image.id).where(
+                    Public_imagen_video.publicacion_id == existing.id, Image.user_id == user_id)
+                .order_by(Public_imagen_video.id)).scalars().all()
+            if (existing.titulo != payload['titulo'] or existing.descripcion != payload['descripcion']
+                    or existing.moneda != body['moneda'] or existing.precio != price or saved_photos != photos):
+                raise PreparationError('El producto ya tiene una publicación con otro contenido.', 409)
+            publication_id = existing.id
+        elif session.execute(select(Publicacion.id).where(Publicacion.titulo == payload['titulo'])).first():
             raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.', 409)
-        publication_row = {
-            'usuario': user_id, 'Producto': payload['titulo'], 'descripcion': payload['descripcion'],
-            'ambito': context['ambito'], 'ambito_id': scope.id,
-            'Categoría': category.valor or category.nombre, 'categoria_id': category.id,
-            'codigoPostal': context['codigoPostal'], 'codigo_postal_id': ids['codigo_postal_id'],
-            'idioma': context['idioma'], 'fecha': datetime.now(timezone.utc).replace(tzinfo=None),
-            'estado': 'ACTIVO', 'botonCompra': True, 'pagoOnline': False, 'afiliado_link': '',
-            'precio': price, 'moneda': body['moneda'],
-        }
-        publication_row.update(zip(('imagen', 'imagen2', 'imagen3', 'imagen4', 'imagen5', 'imagen6'), photos))
-        publication_id, = completar_publicaciones([publication_row], session=session, producto_preparado_slug=slug)
+        elif normalized_schema(session):
+            content = normalized_content_context(session, {
+                **ids, 'postal_code': context['codigoPostal'], 'language': context['idioma'],
+                'city': context.get('ciudad'), 'country': context.get('pais'),
+                'title': payload['titulo'], 'description': payload['descripcion'],
+            })
+            publication_id = persist_normalized(session, user_id, slug, content, photos,
+                                                origen='PWA', price=price, currency=body['moneda'])
+        else:
+            scope = session.get(Ambitos, ids['ambito_id']) if ids['ambito_id'] is not None else None
+            category = session.get(AmbitoCategoria, ids['categoria_id']) if ids['categoria_id'] is not None else None
+            relation = session.execute(select(AmbitoCategoriaRelation.id).where(
+                AmbitoCategoriaRelation.ambito_id == ids['ambito_id'],
+                AmbitoCategoriaRelation.ambitoCategoria_id == ids['categoria_id'])).first()
+            if not scope or not category or not relation:
+                raise PreparationError('La categoría ya no corresponde al ámbito seleccionado.', 409)
+            publication_row = {
+                'usuario': user_id, 'Producto': payload['titulo'], 'descripcion': payload['descripcion'],
+                'ambito': context['ambito'], 'ambito_id': scope.id,
+                'Categoría': category.valor or category.nombre, 'categoria_id': category.id,
+                'codigoPostal': context['codigoPostal'], 'codigo_postal_id': ids['codigo_postal_id'],
+                'idioma': context['idioma'], 'fecha': datetime.now(timezone.utc).replace(tzinfo=None),
+                'estado': 'ACTIVO', 'botonCompra': True, 'pagoOnline': False, 'afiliado_link': '',
+                'precio': price, 'moneda': body['moneda'],
+            }
+            publication_row.update(zip(('imagen', 'imagen2', 'imagen3', 'imagen4', 'imagen5', 'imagen6'), photos))
+            publication_id, = completar_publicaciones([publication_row], session=session, producto_preparado_slug=slug)
         stage['publication']={'id':publication_id,'fingerprint':digest}
         session.execute(update(operaciones).where(operaciones.c.operacion_id==operation_id,
             operaciones.c.usuario_id==user_id).values(resultado_json=json.dumps(outcome,ensure_ascii=False)))
