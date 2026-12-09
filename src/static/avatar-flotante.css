@@ -1,0 +1,42 @@
+/* Avatar flotante B2B: botón circular + modal de ~1/4 de pantalla.
+ * Los colores de fondo son los mismos del orbe existente (.consult-art en
+ * styles.css): violeta por defecto, verde éxito, rojo error, naranja aviso.
+ * La lógica que cambia esos estados NO se tocó: avatar-flotante.js copia
+ * data-activity de .consult-art y data-active de .agent-logo a estos
+ * elementos, así el fondo del avatar conserva los estados y gira igual
+ * que el logo anterior. */
+@keyframes query-symbol-spin{to{transform:rotate(360deg)}}
+.avatar-float{position:fixed;right:max(16px,calc(50vw - 245px + 16px));bottom:96px;z-index:95;background:none;padding:0;border-radius:50%}
+.avatar-float-ring{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;padding:4px;background:radial-gradient(circle,#221548 20%,#7841d8 55%,#e2c9ff 75%,transparent 76%);box-shadow:0 0 24px #a35fea50}
+.avatar-float-ring img{width:56px;height:56px;border-radius:50%;object-fit:cover;display:block;background:#000}
+.avatar-float-ring--lg{width:60px;height:60px;flex:0 0 60px}
+.avatar-float-ring--lg img{width:52px;height:52px}
+/* Estado del agente (agent.js: logo.dataset.active, styles.css .agent-logo). */
+.avatar-float[data-active="true"] .avatar-float-ring,.avatar-float-modal[data-active="true"] .avatar-float-ring{background:radial-gradient(circle,#123d2a 20%,#26a765 55%,#c5ffdf 75%,transparent 76%);box-shadow:0 0 24px #26a76550}
+/* Estados de la consulta (queries.js: setQueryArtState, styles.css
+ * .consult-art[data-activity]). Van después para que, si hay actividad,
+ * el color de actividad prevalezca sobre el de agente activo. */
+.avatar-float[data-activity="success"] .avatar-float-ring,.avatar-float-modal[data-activity="success"] .avatar-float-ring{background:radial-gradient(circle,#123d2a 20%,#26a765 55%,#c5ffdf 75%,transparent 76%);box-shadow:0 0 24px #26a76570}
+.avatar-float[data-activity="error"] .avatar-float-ring,.avatar-float-modal[data-activity="error"] .avatar-float-ring{background:radial-gradient(circle,#4a1720 20%,#d84054 55%,#ffd1d7 75%,transparent 76%);box-shadow:0 0 24px #d8405470}
+.avatar-float[data-activity="warning"] .avatar-float-ring,.avatar-float-modal[data-activity="warning"] .avatar-float-ring{background:radial-gradient(circle,#533014 20%,#e18b28 55%,#ffe0b0 75%,transparent 76%);box-shadow:0 0 24px #e18b2870}
+.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:query-symbol-spin 8s linear infinite}
+.avatar-float-modal{position:fixed;right:max(16px,calc(50vw - 245px + 16px));bottom:96px;z-index:96;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100dvh - 220px));min-height:340px;display:flex;flex-direction:column;background:#fff;color:#17142f;border:1px solid #ddd5e9;border-radius:24px;box-shadow:0 24px 60px #0006;overflow:hidden}
+.avatar-float-modal[hidden]{display:none}
+.avatar-float-header{display:flex;align-items:center;gap:12px;padding:14px;border-bottom:1px solid #eee9f7}
+.avatar-float-identity{min-width:0;flex:1}
+.avatar-float-identity strong{display:block;font-size:15px}
+.avatar-float-status{font-size:12px;color:#167249}
+.avatar-float-close{background:#f3f1fb;border-radius:50%;width:36px;height:36px;font-size:22px;line-height:1;color:#17142f}
+.avatar-float-messages{flex:1;min-height:120px;overflow:auto;padding:14px;font-size:13px;line-height:1.5}
+.avatar-float-messages:empty::before{content:"Escribí tu consulta abajo y DPIA te responde acá. El chat completo y el historial siguen en Consultar.";color:#85819c}
+.avatar-float-actions{display:flex;gap:8px;padding:0 14px 10px}
+.avatar-float-actions button{flex:1;background:#f3f1fb;border-radius:14px;padding:10px 6px;font-size:12px;font-weight:700;color:#5b34d2}
+.avatar-float-form{display:flex;gap:8px;padding:12px 14px;border-top:1px solid #eee9f7}
+.avatar-float-form input{flex:1;min-width:0;border:1px solid #ddd9eb;border-radius:19px;padding:11px 14px;outline-color:#7349e0}
+.avatar-float-form button[type="submit"]{background:#3225cf;color:#fff;border-radius:50%;width:42px;height:42px;font-size:18px;flex:0 0 42px}
+html[data-theme="dark"] .avatar-float-modal{background:#241d3f;color:#f4f0ff;border-color:#65527c}
+html[data-theme="dark"] .avatar-float-header,html[data-theme="dark"] .avatar-float-form{border-color:#3d335c}
+html[data-theme="dark"] .avatar-float-close,html[data-theme="dark"] .avatar-float-actions button{background:#332a55;color:#f4f0ff}
+html[data-theme="dark"] .avatar-float-form input{background:#19132c;color:#f4f0ff;border-color:#65527c}
+html[data-theme="dark"] .avatar-float-status{color:#5cdda2}
+@media(prefers-reduced-motion:reduce){.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:none}}
