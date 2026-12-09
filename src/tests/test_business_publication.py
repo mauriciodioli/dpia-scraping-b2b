@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 from flask import Flask
-from sqlalchemy import event, inspect
+from sqlalchemy import event, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 from controllers import publicaciones
@@ -57,7 +57,7 @@ def app(monkeypatch):
     db.init_app(app)
     app.add_url_rule(PATH, view_func=execute, methods=['POST'])
 
-    def catalog(postal_id, language, scope_id=None, *, session=None):
+    def catalog(postal_id, language, scope_id=None, *, session=None, postal=None):
         assert postal_id == 12
         if scope_id is None:
             return [{'id': 7, 'nombre': 'Servicios'}]
@@ -95,13 +95,13 @@ def payload():
     }
 
 
-def send(app, body, *, signed=True):
+def send(app, body, *, signed=True, operation='business-publication'):
     raw = json.dumps(body).encode()
     stamp = str(int(time.time()))
     signature = hmac.new(SECRET.encode(), stamp.encode() + b'\n' + PATH.encode() + b'\n' + raw,
                          hashlib.sha256).hexdigest()
     return app.test_client().post(
-        PATH, data=raw, content_type='application/vnd.dpia.business-publication+json',
+        PATH, data=raw, content_type=f'application/vnd.dpia.{operation}+json',
         headers={'X-DPIA-Timestamp': stamp, 'X-DPIA-Signature': signature if signed else 'invalid'},
     )
 
@@ -478,3 +478,52 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
             assert deleted.value.status == 409
         finally:
             cupos.metadata.drop_all(db.engine)
+
+
+def test_normalized_publication_preflight_persists_relations_and_reuses_result(app):
+    body = payload()
+    body['content'].update(country='Italia', city='Roma', postal_code='00100',
+                           scope='servicios', category='reparacion')
+    lookup = {key: body[key] for key in ('owner_id', 'business_id', 'content')}
+    operation = 'business-publication-lookup'
+    with app.app_context(), db.engine.begin() as conn:
+        if conn.dialect.name != 'sqlite':
+            pytest.skip('Uses SQLite DDL to build an isolated normalized schema')
+        for column in ('ambito', 'categoria_id', 'idioma', 'codigoPostal'):
+            conn.execute(text(f'ALTER TABLE publicacion DROP COLUMN {column}'))
+        conn.execute(text('ALTER TABLE codigo_postal ADD COLUMN pais_id INTEGER'))
+        conn.execute(text('UPDATE codigo_postal SET pais_id = 1'))
+        statements = (
+            'CREATE TABLE geo_pais (id INTEGER PRIMARY KEY, nombre TEXT)',
+            'CREATE TABLE geo_ciudad (id INTEGER PRIMARY KEY, pais_id INTEGER, nombre TEXT)',
+            'CREATE TABLE geo_ciudad_codigo_postal (ciudad_id INTEGER, pais_id INTEGER, codigo_postal_id INTEGER)',
+            'CREATE TABLE idiomas (id INTEGER PRIMARY KEY, codigo TEXT)',
+            'CREATE TABLE publicacion_idioma (publicacion_id INTEGER, idioma_id INTEGER, created_at DATETIME)',
+            'ALTER TABLE ambitos ADD COLUMN idioma_id INTEGER',
+            'ALTER TABLE ambitoCategoria ADD COLUMN idioma_id INTEGER',
+            "INSERT INTO geo_pais VALUES (1, 'Italia')",
+            "INSERT INTO geo_ciudad VALUES (1, 1, 'Roma')",
+            'INSERT INTO geo_ciudad_codigo_postal VALUES (1, 1, 12)',
+            "INSERT INTO idiomas VALUES (1, 'es')",
+            "INSERT INTO ambitoCategoriaRelation (ambito_id, ambitoCategoria_id, estado) VALUES (7, 11, 'ACTIVO')",
+        )
+        for statement in statements:
+            conn.execute(text(statement))
+
+    assert send(app, lookup, operation=operation, signed=False).status_code == 401
+    stale = {**lookup, 'content': {**lookup['content'], 'city': 'Milano'}}
+    assert send(app, stale, operation=operation).json == {'error': 'business_publication_context_missing'}
+    assert send(app, lookup, operation=operation).json == {'found': False}
+
+    first = send(app, body)
+    assert first.status_code == 200
+    assert send(app, lookup, operation=operation).json == first.json
+    assert send(app, body).json == first.json
+    publication_id = first.json['publication_id']
+    with app.app_context(), get_db_session() as session:
+        assert session.query(Publicacion.id).count() == 1
+        assert session.query(Ambito_usuario).filter_by(publicacion_id=publication_id, ambito_id=7).count() == 1
+        assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication_id, categoria_id=11).count() == 1
+        assert session.query(PublicacionCodigoPostal).filter_by(publicacion_id=publication_id, codigoPostal_id=12).count() == 1
+        assert session.execute(text('SELECT idioma_id FROM publicacion_idioma')).scalar_one() == 1
+        assert session.query(Public_imagen_video).filter_by(publicacion_id=publication_id).count() == 3

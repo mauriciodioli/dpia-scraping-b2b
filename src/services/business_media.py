@@ -28,10 +28,10 @@ def ingest(raw):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
         return jsonify(error='invalid_business_image'), 400
-    if not Usuario.query.filter_by(id=owner, activo=True).first():
+    if not Usuario.query.with_entities(Usuario.id).filter_by(id=owner, activo=True).first():
         return jsonify(error='business_owner_unavailable'), 403
     if str(current_app.config.get('DPIA_BUSINESS_MEDIA_ENABLED', '')).lower() != 'true':
-        return jsonify(error='business_media_unavailable'), 503
+        return jsonify(error='business_media_disabled'), 503
     from google.api_core.exceptions import PreconditionFailed, GoogleAPIError
     from google.cloud import storage
     from google.auth.exceptions import DefaultCredentialsError, GoogleAuthError
@@ -51,5 +51,5 @@ def ingest(raw):
             pass  # Same task and bytes produced the same immutable name.
     except (GoogleAPIError, GoogleAuthError, OSError, ValueError) as error:
         current_app.logger.warning('Business media upload failed (%s)', type(error).__name__)
-        return jsonify(error='business_media_unavailable'), 503
+        return jsonify(error='business_media_storage_failed'), 503
     return jsonify(url=f'https://storage.googleapis.com/{BUCKET}/{name}', sha256=digest, illustrative=True)

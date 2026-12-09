@@ -6,17 +6,21 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 import requests
-from flask import jsonify
-from sqlalchemy import select
+from flask import jsonify, request
+from sqlalchemy import inspect, select, text
 
-from controllers.publicaciones import completar_publicaciones
+from controllers.publicaciones import (
+    cargar_imagen_s, completar_publicaciones, machear_categoria_codigoPostal_s,
+    registrar_ambito_usuario_s,
+    registrar_categoria_publicacion_s, registrar_codigo_postal_s,
+)
 from model.codigoPostal import CodigoPostal
 from model.image import Image
 from model.publicaciones.categoria_general import normalizar_slug
 from model.publicaciones.publicacion_imagen_video import Public_imagen_video
 from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
-from services.locations import postal_ids_for_city
+from services.locations import city_key, postal_ids_for_city
 from services.query_preparation import PreparationError
 from utils.db import db
 from utils.db_session import get_db_session
@@ -54,13 +58,38 @@ def publication_locations(country=None):
     raise PreparationError('business_locations_unavailable', 503)
 
 
-def publication_catalog(postal_id, language, scope_id=None, *, session=None):
+def normalized_schema(session):
+    columns = inspect(session.connection()).get_columns('codigo_postal')
+    return any(column['name'] == 'pais_id' for column in columns)
+
+
+def publication_postal(session, postal_id, *, city=None, normalized=False):
+    if not normalized:
+        return session.get(CodigoPostal, postal_id)
+    rows = session.execute(text("""
+        SELECT cp.id, cp.codigoPostal, p.nombre AS pais, c.nombre AS ciudad
+        FROM codigo_postal cp
+        JOIN geo_pais p ON p.id = cp.pais_id
+        JOIN geo_ciudad_codigo_postal loc ON loc.codigo_postal_id = cp.id AND loc.pais_id = p.id
+        JOIN geo_ciudad c ON c.id = loc.ciudad_id AND c.pais_id = p.id
+        WHERE cp.id = :postal_id
+        ORDER BY c.id
+    """), {'postal_id': postal_id}).all()
+    if city:
+        rows = [row for row in rows if city_key(row.ciudad) == city_key(city)]
+    if not rows or (not city and len({city_key(row.ciudad) for row in rows}) > 1):
+        return None
+    return rows[0]
+
+
+def publication_catalog(postal_id, language, scope_id=None, *, session=None, postal=None):
     if (type(postal_id) is not int or not 0 < postal_id <= 2147483647
             or not isinstance(language, str) or not re.fullmatch(r'[a-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?', language)
             or (scope_id is not None and (type(scope_id) is not int or not 0 < scope_id <= 2147483647))):
         raise PreparationError('invalid_business_publication')
     session = db.session if session is None else session
-    postal = session.get(CodigoPostal, postal_id)
+    if postal is None:
+        postal = publication_postal(session, postal_id, normalized=normalized_schema(session))
     if not postal or not postal.pais or not postal.ciudad:
         raise PreparationError('invalid_business_publication')
     body = {'idioma': 'in' if language == 'en' else language, 'codigo_postal': postal.codigoPostal}
@@ -99,14 +128,14 @@ def confirm_publication(payload, owner, *, session=None):
     session = db.session if session is None else session
     if not session.query(Usuario.id).filter_by(id=owner, activo=True).first():
         raise PreparationError('business_owner_unavailable', 403)
-    postal = session.get(CodigoPostal, payload['codigo_postal_id'])
+    postal = publication_postal(session, payload['codigo_postal_id'], normalized=normalized_schema(session))
     if not postal or not postal.pais or not postal.ciudad:
         raise PreparationError('invalid_business_publication')
-    scope = next((item for item in publication_catalog(postal.id, language, session=session)
+    scope = next((item for item in publication_catalog(postal.id, language, session=session, postal=postal)
                   if item['id'] == payload['ambito_id']), None)
     if not scope:
         raise PreparationError('invalid_business_publication')
-    category = next((item for item in publication_catalog(postal.id, language, scope['id'], session=session)
+    category = next((item for item in publication_catalog(postal.id, language, scope['id'], session=session, postal=postal)
                      if item['id'] == payload['categoria_id']), None)
     if not category:
         raise PreparationError('invalid_business_publication')
@@ -156,6 +185,71 @@ def verified_content_context(content, owner, *, session):
     return confirm_publication({key: content.get(key) for key in keys}, owner, session=session)
 
 
+def normalized_content_context(session, content):
+    ids = ('codigo_postal_id', 'ambito_id', 'categoria_id')
+    if (not isinstance(content, dict)
+            or any(type(content.get(key)) is not int or not 0 < content[key] <= 2147483647 for key in ids)
+            or any(not isinstance(content.get(key), str) or not 1 <= len(content[key].strip()) <= limit
+                   for key, limit in (('title', 120), ('description', 1000), ('language', 20)))):
+        raise PreparationError('business_publication_context_missing', 409)
+    postal = publication_postal(session, content['codigo_postal_id'], city=content.get('city'), normalized=True)
+    if postal is None or any(content.get(key) and (
+            not isinstance(content[key], str) or city_key(content[key]) != city_key(actual))
+            for key, actual in (('country', postal.pais), ('postal_code', postal.codigoPostal))):
+        raise PreparationError('business_publication_context_missing', 409)
+    taxonomy = session.execute(text("""
+        SELECT a.id, i.id AS idioma_id, a.nombre AS scope_name, a.valor AS scope_slug,
+               c.nombre AS category_name, c.valor AS category_slug
+        FROM ambitos a
+        JOIN ambitoCategoriaRelation r ON r.ambito_id = a.id
+        JOIN ambitoCategoria c ON c.id = r.ambitoCategoria_id
+        JOIN idiomas i ON i.codigo = :language
+        WHERE a.id = :ambito_id AND c.id = :categoria_id
+          AND UPPER(COALESCE(a.estado, 'ACTIVO')) = 'ACTIVO'
+          AND UPPER(COALESCE(c.estado, 'ACTIVO')) = 'ACTIVO'
+          AND UPPER(COALESCE(r.estado, 'ACTIVO')) = 'ACTIVO'
+          AND (a.idioma_id IS NULL OR a.idioma_id = i.id)
+          AND (c.idioma_id IS NULL OR c.idioma_id = i.id)
+    """), {**{key: content[key] for key in ids[1:]}, 'language': content['language']}).first()
+    if taxonomy is None or any(content.get(key) and (
+            not isinstance(content[key], str)
+            or normalizar_slug(content[key]) not in {normalizar_slug(item) for item in names if item})
+            for key, names in (('scope', (taxonomy.scope_name, taxonomy.scope_slug)),
+                               ('category', (taxonomy.category_name, taxonomy.category_slug)))):
+        raise PreparationError('business_publication_context_missing', 409)
+    return {
+        **{key: content[key] for key in ids},
+        'title': content['title'].strip(), 'description': content['description'].strip(),
+        'language': content['language'], 'idioma_id': taxonomy.idioma_id,
+        'country': postal.pais, 'city': postal.ciudad, 'postal_code': postal.codigoPostal,
+        'scope': taxonomy.scope_slug or taxonomy.scope_name,
+        'category': taxonomy.category_slug or taxonomy.category_name,
+    }
+
+
+def persist_normalized(session, owner, slug, content, photos):
+    user = session.execute(select(Usuario.correo_electronico).where(Usuario.id == owner)).scalar_one()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    publication_id = session.execute(Publicacion.__table__.insert().values(
+        user_id=owner, titulo=content['title'], texto=slug, correo_electronico=user,
+        descripcion=content['description'], color_texto='black', color_titulo='black',
+        fecha_creacion=now, estado='ACTIVO', botonCompra=False, pagoOnline=False,
+        imagen=photos[0], afiliado_link='',
+    )).inserted_primary_key[0]
+    registrar_categoria_publicacion_s(session, content['categoria_id'], publication_id)
+    registrar_ambito_usuario_s(session, owner, content['ambito_id'], publication_id)
+    registrar_codigo_postal_s(session, publication_id, content['codigo_postal_id'])
+    machear_categoria_codigoPostal_s(session, content['categoria_id'], content['codigo_postal_id'])
+    session.execute(text("""
+        INSERT INTO publicacion_idioma (publicacion_id, idioma_id, created_at)
+        VALUES (:publication_id, :language_id, :created_at)
+    """), {'publication_id': publication_id, 'language_id': content['idioma_id'], 'created_at': now})
+    for index, url in enumerate(photos):
+        cargar_imagen_s(session, request, f'{slug}-{index}.jpg', url, publication_id,
+                        'black', content['title'], 'image/png', owner, index)
+    return publication_id
+
+
 def business_slug(owner, root):
     return 'business-' + hashlib.sha256(f'{owner}:{root}'.encode()).hexdigest()
 
@@ -180,7 +274,7 @@ def publication_result(publication_id):
 def lookup(raw):
     try:
         body = json.loads(raw)
-        if set(body) != {'owner_id', 'business_id'}:
+        if not isinstance(body, dict) or set(body) - {'content'} != {'owner_id', 'business_id'}:
             raise ValueError
         owner, root = body['owner_id'], body['business_id']
         if type(owner) is not int or owner < 1 or str(UUID(root)) != root:
@@ -195,6 +289,12 @@ def lookup(raw):
                 raise PreparationError('business_owner_unavailable', 403)
             publication_id = find_business_publication(conn, owner, business_slug(owner, root))
         if publication_id is None:
+            if 'content' in body:
+                with get_db_session() as session:
+                    if normalized_schema(session):
+                        normalized_content_context(session, body['content'])
+                    else:
+                        content_context(body['content'], owner, session=session)
             return jsonify(found=False)
         return jsonify(publication_result(publication_id))
     except PreparationError as error:
@@ -212,20 +312,24 @@ def persist_business(owner, root, content, photos):
         publication_id = find_business_publication(session, owner, slug)
 
         if publication_id is None:
-            prepared = content_context(content, owner, session=session)
             if session.execute(select(Publicacion.id).where(Publicacion.titulo == content['title'])).first():
                 raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.', 409)
-            row = {
-                'usuario': owner, 'Producto': content['title'], 'descripcion': content['description'],
-                'ambito': prepared['scope'], 'ambito_id': prepared['ambito_id'],
-                'Categoría': prepared['category'], 'categoria_id': prepared['categoria_id'],
-                'categoria_sin_catalogo': prepared.get('categoria_sin_catalogo', False),
-                'codigoPostal': prepared['postal_code'], 'codigo_postal_id': prepared['codigo_postal_id'],
-                'idioma': prepared['language'], 'fecha': datetime.now(timezone.utc).replace(tzinfo=None),
-                'estado': 'ACTIVO', 'botonCompra': False, 'pagoOnline': False, 'afiliado_link': '',
-                'imagen': photos[0], 'imagen2': photos[1], 'imagen3': photos[2],
-            }
-            publication_id, = completar_publicaciones([row], session=session, micrositio_slug=slug)
+            if normalized_schema(session):
+                prepared = normalized_content_context(session, content)
+                publication_id = persist_normalized(session, owner, slug, prepared, photos)
+            else:
+                prepared = content_context(content, owner, session=session)
+                row = {
+                    'usuario': owner, 'Producto': content['title'], 'descripcion': content['description'],
+                    'ambito': prepared['scope'], 'ambito_id': prepared['ambito_id'],
+                    'Categoría': prepared['category'], 'categoria_id': prepared['categoria_id'],
+                    'categoria_sin_catalogo': prepared.get('categoria_sin_catalogo', False),
+                    'codigoPostal': prepared['postal_code'], 'codigo_postal_id': prepared['codigo_postal_id'],
+                    'idioma': prepared['language'], 'fecha': datetime.now(timezone.utc).replace(tzinfo=None),
+                    'estado': 'ACTIVO', 'botonCompra': False, 'pagoOnline': False, 'afiliado_link': '',
+                    'imagen': photos[0], 'imagen2': photos[1], 'imagen3': photos[2],
+                }
+                publication_id, = completar_publicaciones([row], session=session, micrositio_slug=slug)
 
     return publication_result(publication_id)
 
