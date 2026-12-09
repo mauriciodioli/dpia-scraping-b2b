@@ -20,11 +20,17 @@
   const status = document.getElementById('avatarFloatStatus');
   if (!btn || !modal) return;
 
-  // La imagen real vive embebida en avatar-asistente.js (el conector de
-  // GitHub no sube binarios); las plantillas apuntan a la ruta canónica
-  // /static/images/avatar-asistente.jpg para cuando el archivo exista.
-  if (window.DPIA_AVATAR_SRC) {
-    document.querySelectorAll('img.avatar-img').forEach((img) => { img.src = window.DPIA_AVATAR_SRC; });
+  // Cara recortada (avatar-asistente-cara.js): en los círculos pequeños
+  // (botón minimizado, cabecera de la modal, orbe de Consultar) solo se
+  // muestra la cara, no el cuerpo entero. La imagen real vive embebida
+  // como data URI porque el conector de GitHub no sube binarios; las
+  // plantillas apuntan a la ruta canónica
+  // /static/images/avatar-asistente-cara.jpg para cuando el archivo exista.
+  // DPIA_AVATAR_SRC (cuerpo entero, avatar-asistente.js) queda solo como
+  // respaldo y para un futuro avatar grande; ningún círculo lo usa.
+  const faceSrc = window.DPIA_AVATAR_CARA_SRC || window.DPIA_AVATAR_SRC;
+  if (faceSrc) {
+    document.querySelectorAll('img.avatar-img').forEach((img) => { img.src = faceSrc; });
   }
 
   const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
