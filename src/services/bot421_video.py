@@ -135,7 +135,7 @@ def dispatch(action, owner, publication_id, body, *, business=False):
                     if points > budget:
                         raise PreparationError('VIDEO_BUDGET_INSUFFICIENT', 409)
                     production.update(commercial_approval=True, budget_credits=budget)
-                    if quota.credits(owner)['available'] < points:
+                    if quota.credits(owner, connection=conn)['available'] < points:
                         raise PreparationError('INSUFFICIENT_POINTS', 402)
                 if previous and previous.get('key') == body['idempotency_key']:
                     previous_quote = previous.get('commercial')
@@ -147,7 +147,7 @@ def dispatch(action, owner, publication_id, body, *, business=False):
                         bad('La cotización cambió.', 409)
                     if revision != body['expected_revision']:
                         bad('La configuración cambió.', 409)
-                    if not business and quota.credits(owner)['available'] < points:
+                    if not business and quota.credits(owner, connection=conn)['available'] < points:
                         bad('Saldo insuficiente.', 402)
                     video = dict(params.get('video') or {})
                     video.update(script=script, production=production)

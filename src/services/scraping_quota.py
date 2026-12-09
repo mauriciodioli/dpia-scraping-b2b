@@ -13,6 +13,8 @@ from sqlalchemy.dialects.mysql import CHAR, insert
 from sqlalchemy.exc import IntegrityError
 from services.query_preparation import PreparationError
 from utils.db import db
+from utils.db_session import get_db_session
+from contextlib import nullcontext
 
 metadata = MetaData()
 cupos = Table('pwa_scraping_cupos', metadata,
@@ -130,8 +132,9 @@ class MySQLScrapingQuota:
                 operaciones.c.usuario_id == user_id).values(**values))
             return True
 
-    def credits(self, user_id):
-        with self._engine().begin() as conn:
+    def credits(self, user_id, *, connection=None):
+        with (nullcontext(connection) if connection is not None else get_db_session()) as resource:
+            conn = resource if connection is not None else resource.connection()
             total = self._lock(conn, user_id)
             counts = dict(conn.execute(select(operaciones.c.estado, func.sum(POINT_COST)).where(
                 operaciones.c.usuario_id == user_id).group_by(operaciones.c.estado)).all())
