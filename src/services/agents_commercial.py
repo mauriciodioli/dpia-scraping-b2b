@@ -77,6 +77,9 @@ def execute():
     if media:
         from services.business_media import ingest
         return ingest(raw)
+    if request.mimetype == 'application/vnd.dpia.business-publication-lookup+json':
+        from services.business_publication import lookup
+        return lookup(raw)
     if request.mimetype == 'application/vnd.dpia.business-publication+json':
         from services.business_publication import publish
         return publish(raw)

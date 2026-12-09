@@ -148,8 +148,53 @@ def verified_content_context(content, owner):
         'ambito': verified['scope'], 'categoria': verified['category']}}
 
 
+def business_slug(owner, root):
+    return 'business-' + hashlib.sha256(f'{owner}:{root}'.encode()).hexdigest()
+
+
+def find_business_publication(conn, owner, slug):
+    publication_id = conn.execute(select(Publicacion.id).where(
+        Publicacion.user_id == owner, Publicacion.texto == slug)).scalar_one_or_none()
+    if publication_id is None:
+        publication_id = conn.execute(select(Publicacion.id).join(Public_imagen_video,
+            Public_imagen_video.publicacion_id == Publicacion.id).join(Image,
+            Image.id == Public_imagen_video.imagen_id).where(Publicacion.user_id == owner,
+            Image.user_id == owner, Image.title == f'{slug}-0.jpg').distinct()).scalar_one_or_none()
+    return publication_id
+
+
+def publication_result(publication_id):
+    url = site_url(publication_id)
+    verify_site(url)
+    return {'publication_id': publication_id, 'microsite_id': publication_id, 'url': url}
+
+
+def lookup(raw):
+    try:
+        body = json.loads(raw)
+        if set(body) != {'owner_id', 'business_id'}:
+            raise ValueError
+        owner, root = body['owner_id'], body['business_id']
+        if type(owner) is not int or owner < 1 or str(UUID(root)) != root:
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return jsonify(error='invalid_business_publication'), 400
+    try:
+        with db.engine.connect() as conn:
+            active = conn.execute(select(Usuario.id).where(
+                Usuario.id == owner, Usuario.activo.is_(True))).scalar_one_or_none()
+            if active is None:
+                raise PreparationError('business_owner_unavailable', 403)
+            publication_id = find_business_publication(conn, owner, business_slug(owner, root))
+        if publication_id is None:
+            return jsonify(found=False)
+        return jsonify(publication_result(publication_id))
+    except PreparationError as error:
+        return jsonify(error=str(error)), error.status
+
+
 def persist_business(owner, root, content, photos):
-    slug = 'business-' + hashlib.sha256(f'{owner}:{root}'.encode()).hexdigest()
+    slug = business_slug(owner, root)
     publication_id = None
     prepared = None
     while publication_id is None:
@@ -158,13 +203,7 @@ def persist_business(owner, root, content, photos):
                 Usuario.id == owner, Usuario.activo.is_(True)).with_for_update()).mappings().first()
             if user is None:
                 raise PreparationError('business_owner_unavailable', 403)
-            publication_id = conn.execute(select(Publicacion.id).where(
-                Publicacion.user_id == owner, Publicacion.texto == slug)).scalar_one_or_none()
-            if publication_id is None:
-                publication_id = conn.execute(select(Publicacion.id).join(Public_imagen_video,
-                    Public_imagen_video.publicacion_id == Publicacion.id).join(Image,
-                    Image.id == Public_imagen_video.imagen_id).where(Publicacion.user_id == owner,
-                    Image.user_id == owner, Image.title == f'{slug}-0.jpg')).scalar_one_or_none()
+            publication_id = find_business_publication(conn, owner, slug)
 
             if publication_id is None and prepared is not None:
                 publication_id = persist_prepared_publication(conn, user=user, slug=slug,
@@ -173,9 +212,7 @@ def persist_business(owner, root, content, photos):
                     price=None, currency=None, purchase_enabled=False)
         if publication_id is None:
             prepared = content_context(content, owner)
-    url = site_url(publication_id)
-    verify_site(url)
-    return {'publication_id': publication_id, 'microsite_id': publication_id, 'url': url}
+    return publication_result(publication_id)
 
 
 def publish(raw):

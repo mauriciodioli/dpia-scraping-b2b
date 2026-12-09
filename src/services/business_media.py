@@ -1,5 +1,6 @@
 """Authenticated ingestion into the existing DPIA public media bucket."""
 import hashlib
+from pathlib import Path
 import re
 from uuid import UUID
 
@@ -33,14 +34,22 @@ def ingest(raw):
         return jsonify(error='business_media_unavailable'), 503
     from google.api_core.exceptions import PreconditionFailed, GoogleAPIError
     from google.cloud import storage
-    from google.auth.exceptions import GoogleAuthError
+    from google.auth.exceptions import DefaultCredentialsError, GoogleAuthError
     name = f'business/{owner}/{task}-{digest}.png'
     try:
-        blob = storage.Client().bucket(BUCKET).blob(name)
+        try:
+            client = storage.Client()
+        except DefaultCredentialsError:
+            credentials = Path(current_app.root_path) / 'utils' / 'upload_to_gcs.json'
+            if not credentials.is_file():
+                raise
+            client = storage.Client.from_service_account_json(str(credentials))
+        blob = client.bucket(BUCKET).blob(name)
         try:
             blob.upload_from_string(image, content_type='image/png', if_generation_match=0, timeout=30)
         except PreconditionFailed:
             pass  # Same task and bytes produced the same immutable name.
-    except (GoogleAPIError, GoogleAuthError, OSError):
+    except (GoogleAPIError, GoogleAuthError, OSError, ValueError) as error:
+        current_app.logger.warning('Business media upload failed (%s)', type(error).__name__)
         return jsonify(error='business_media_unavailable'), 503
     return jsonify(url=f'https://storage.googleapis.com/{BUCKET}/{name}', sha256=digest, illustrative=True)
