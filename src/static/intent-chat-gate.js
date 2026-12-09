@@ -107,6 +107,7 @@
   business_publication_service_unavailable:'Agents no recibió una respuesta válida del servicio de publicación de B2B.',
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
   business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
+  business_catalog_not_persisted:'Agents todavía no confirmó el catálogo guardado con sus imágenes definitivas.',
   business_operation_not_ready:'Esta operación todavía no puede continuar.',
   business_operation_already_active:'Esta operación ya está activa.'};
  function openBusiness(start){
@@ -242,6 +243,86 @@
    if(typeof value==='string'&&/^\s*[\[{]/.test(value)){try{parsed=JSON.parse(value);}catch{}}
    render(parent,parsed);
   }
+  // Operación 11 — catálogo de Bot421. Contrato de solo lectura (no se toca Bot421):
+  // POST /api/micrositios/<pid>/catalogo crea un micrositio_catalogo_elemento con
+  // tipo fisico|digital|servicio, estado borrador|publicado, nombre ≤150,
+  // descripcion ≤4000, precio ≥0, moneda EUR|USD|MXN|ARS|COP|CLP|PEN|BRL,
+  // sku ≤100, imagenes: array JSON de ≤5 URLs HTTPS definitivas, destacado.
+  // La confirmación de persistencia que Agents debe devolver en la proyección
+  // de la operación 11 es catalog: {micrositio_id, items: [{id, nombre,
+  // precio, moneda, imagenes}]} con el id de Bot421 y al menos una imagen
+  // definitiva por elemento. Sin ese bloque la operación no se marca
+  // completada, aunque Agents devuelva el JSON o las imágenes.
+  function catalogPersisted(evidence,plan){
+   const catalog=evidence?.catalog;
+   if(!catalog||!Array.isArray(catalog.items)||!catalog.items.length)return false;
+   if(!Number.isSafeInteger(catalog.micrositio_id)||catalog.micrositio_id<1)return false;
+   const microsite=plan?.operations?.['10']?.publication?.publication_id;
+   if(Number.isSafeInteger(microsite)&&microsite>0&&catalog.micrositio_id!==microsite)return false;
+   return catalog.items.every(item=>Number.isSafeInteger(item?.id)&&item.id>0
+    &&typeof item?.nombre==='string'&&item.nombre.trim()!==''
+    &&Array.isArray(item.imagenes)&&item.imagenes.length>0
+    &&item.imagenes.every(url=>typeof url==='string'&&/^https:\/\/[^/\s]+/.test(url)));
+  }
+  function catalogRequest(plan){
+   // Arma el pedido COMPLETO de la operación 11 con los resultados reales de
+   // las operaciones anteriores, sin inventar datos y sin truncar. Es solo
+   // lectura: no proyecta estado ni bloquea el envío. El pedido se envía por
+   // el continue-operation existente (operation_id 11) y Agents lo construye
+   // desde su propio estado; lo que se muestra aquí son los mismos insumos.
+   // Devuelve {request, missing, ready}.
+   const operations=plan?.operations||{};
+   const microsite=operations['10']?.publication||{};
+   const commercial=operations['34']?.content||{};
+   const missing=[];
+   const micrositeId=microsite.publication_id;
+   if(!Number.isSafeInteger(micrositeId)||micrositeId<1)missing.push('micrositio de la operación 10');
+   const offers=Array.isArray(commercial.offers)?commercial.offers.filter(item=>typeof item==='string'&&item.trim()!==''):[];
+   const evidenceTexts={};
+   for(const operation of [8,15,16]){
+    const text=operations[String(operation)]?.text;
+    if(typeof text==='string'&&text.trim()!=='')evidenceTexts['operacion_'+operation]=text;
+   }
+   if(!offers.length&&!Object.keys(evidenceTexts).length)missing.push('productos o servicios de las operaciones 8, 15, 16 o 34');
+   const commercialInfo={};
+   for(const key of ['title','description','identity','scope','category','country','city','postal_code','language','visual_direction']){
+    if(commercial[key]!=null&&commercial[key]!=='')commercialInfo[key]=commercial[key];
+   }
+   const images=(operations['35']?.images||[]).map(picture=>picture?.url).filter(url=>typeof url==='string'&&url);
+   const agentsInstruction=operations['11']?.request_preview;
+   const request={
+    operation:'continue_business',operation_id:11,
+    micrositio_id:Number.isSafeInteger(micrositeId)?micrositeId:null,
+    micrositio_url:typeof microsite.url==='string'?microsite.url:null,
+    moneda:typeof commercial.currency==='string'?commercial.currency:null,
+    productos_servicios:offers,
+    informacion_comercial:commercialInfo,
+    evidencia_precios:evidenceTexts,
+    imagenes_negocio:images,
+    instrucciones_imagen:'Generar una imagen específica por cada elemento del catálogo, coherente con la dirección visual y con el producto o servicio que representa. Cada elemento guardado debe llevar su imagen definitiva.',
+    destino:{metodo:'POST',url:Number.isSafeInteger(micrositeId)?'/api/micrositios/'+micrositeId+'/catalogo':null,
+     contrato:'micrositio_catalogo_elemento: tipo fisico|digital|servicio, estado borrador|publicado, nombre ≤150, descripcion ≤4000, precio ≥0, precio_promocional ≤ precio, moneda EUR|USD|MXN|ARS|COP|CLP|PEN|BRL, sku ≤100, imagenes ≤5 URLs HTTPS definitivas, destacado'},
+   };
+   if(typeof agentsInstruction==='string'&&agentsInstruction)request.instruccion_agents=agentsInstruction;
+   const hasAnything=request.micrositio_id!=null||offers.length||Object.keys(evidenceTexts).length
+    ||Object.keys(commercialInfo).length||images.length||!!request.instruccion_agents;
+   return {request:hasAnything?request:null,missing,ready:!missing.length};
+  }
+  function renderCatalogResult(parent,catalog){
+   node('strong','Catálogo guardado en el micrositio',parent);
+   const list=node('ul','',parent);
+   for(const item of catalog.items){
+    const line=node('li','',list);
+    const parts=[item.nombre];
+    if(item.precio!=null&&item.moneda)parts.push(item.precio+' '+item.moneda);
+    else if(item.precio!=null)parts.push(String(item.precio));
+    node('span',parts.join(' · '),line);
+    for(const url of item.imagenes||[]){
+     const link=node('a','Imagen',line);link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+     link.style.overflowWrap='anywhere';
+    }
+   }
+  }
   function progress(plan,error,reconnecting=false){
    const scroll=dialog.scrollTop;
    const expanded=new Set(Array.from(dialog.querySelectorAll('details[open][data-business-detail]'),
@@ -273,15 +354,23 @@
        (operation!==1 && evidence?.task_id ? tasksById.get(evidence.task_id) : null);
      const state=evidence?.state||content?.state||task?.state;
      const hasResult=typeof evidence?.text==='string'&&evidence.text.trim()!=='';
+     const catalog=operation===11?catalogRequest(plan):null;
+     const hasCatalog=operation===11&&catalogPersisted(evidence,plan);
      let status=operation===36 && state==='UNCONFIRMED' ? 'unconfirmed' : businessStates[state];
      if(!status){
-      if(hasResult||monitor?.enabled)status='done';
+      if(operation===11&&hasResult)status='unconfirmed';
+      else if(hasResult||monitor?.enabled)status='done';
       else if(content?.available===false)status='waiting';
       else if(integrations[operation])status='integration';
       else if(research.has(operation)&&failed)status='blocked';
       else if(research.has(operation)&&plan?.job?.result_id)status='unconfirmed';
       else status='pending';
      }
+     // Operación 11: solo se completa con persistencia confirmada por Agents
+     // (todos los elementos guardados en Bot421 con su imagen definitiva).
+     // Un JSON o unas imágenes no bastan: si Agents dice COMPLETED sin el
+     // bloque catalog, la operación queda "Sin confirmar".
+     if(operation===11&&status==='done'&&!hasCatalog)status='unconfirmed';
      const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true);
      const mayRetry=operation===36 && Boolean(scheduleId && evidence?.can_retry);
      const videoError=operation===36 ? operationErrors.get(operation) : null;
@@ -292,6 +381,7 @@
      if(status==='done')count++;
      const displayStatus=submitting?'requesting':status;
      const reason=(videoError?.code||(!videoError&&operationErrors.get(operation)))||evidence?.error||content?.error||task?.error||
+       (operation===11&&businessStates[state]==='done'&&!hasCatalog?'business_catalog_not_persisted':null)||
        (status==='error'?state:null);
      const legacyContinuation=content?.available===true && state==null && !hasResult && !mayContinue;
      const diagnostic=operation===36 ? (videoError?.message||evidence?.diagnostic) : null;
@@ -300,7 +390,7 @@
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
      const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview]);
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview,evidence?.catalog,catalog]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
      const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
@@ -317,31 +407,35 @@
       const needsConfirmation=operation===10&&evidence?.needs_confirmation;
       const next=action((operation===36 ? mayRetry : status==='error'&&!needsConfirmation)?'Reintentar':'Continuar',
        ()=>needsConfirmation?confirmMicrosite(plan):continueOperation(operation),controls);
-      next.disabled=!mayContinue&&!mayRetry;
+      next.disabled=(!mayContinue&&!mayRetry)||(operation===11&&catalog&&!catalog.ready);
      }
      const detail=node('div','',row);detail.className='business-step-detail';
      if(monitor){
       node('small','Programación '+monitor.id+' · '+(monitor.next_run_at?
        new Date(monitor.next_run_at).toLocaleString(document.documentElement.lang||'es'):'Sin próxima corrida'),detail);
-     }else if(hasResult){
+     }else if(hasResult||hasCatalog){
       const section=node('details','',detail);section.dataset.businessDetail=operation;
       section.open=expanded.has(String(operation));
       node('summary','Ver resultado',section);
       node('strong',drafts[operation]||'Resultado de Agents',section);
       if(operation===10 && typeof site==='string' && /^https:\/\/dpia\.site\/publicacion\/[1-9]\d*$/.test(site)){
        const link=node('a',site,section);link.href=site;link.style.overflowWrap='anywhere';
-      }else renderBusinessResult(section,evidence.text);
+      }else{
+       if(hasResult)renderBusinessResult(section,evidence.text);
+       if(hasCatalog)renderCatalogResult(section,evidence.catalog);
+      }
      }else if(waitingFor.length){
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
       node('small',integrations[operation]||drafts[operation],detail);
      }
-     if(operation===11 && evidence?.request_preview){
+     if(operation===11&&catalog?.request){
       const preview=node('details','',detail);preview.dataset.businessDetail='request-'+operation;
       preview.open=expanded.has(preview.dataset.businessDetail);
       node('summary','Ver solicitud a Agents',preview);
-      const raw=node('pre',typeof evidence.request_preview==='string'?evidence.request_preview:JSON.stringify(evidence.request_preview,null,2),preview);
+      const raw=node('pre',JSON.stringify(catalog.request,null,2),preview);
       raw.style.whiteSpace='pre-wrap';raw.style.overflowWrap='anywhere';
+      if(catalog.missing.length)node('small','Falta para el catálogo: '+catalog.missing.join('; ')+'.',preview);
      }
      if(assessment){
       const evaluationDetail=node('details','',detail);evaluationDetail.dataset.businessDetail='evaluation-'+operation;
@@ -716,3 +810,4 @@
  document.addEventListener('click',event=>{if(fingerprint!==identity())reset();else if(!preview.contains(event.target))render();},true);
  window.DPIAIntentGateState=()=>relevant()?phase:'NOT_APPLICABLE';window.DPIAConfirmedObjective=null;render();
 })();
+
