@@ -1,0 +1,261 @@
+/* Avatar flotante B2B: botón circular + modal de chat (~1/4 de pantalla).
+ * Un solo avatar para todos los clientes, imagen fija (ver
+ * avatar-asistente.js). Sin HeyGen en vivo y sin backend nuevo: el envío
+ * reutiliza el flujo existente (#promptText / #intentChatInput +
+ * #preparePrompt) y el historial sigue en Consultar.
+ *
+ * ESTADOS (no se tocó la lógica original): el fondo del avatar conserva
+ * los estados del logo anterior. Este archivo solo COPIA, con un
+ * MutationObserver, data-activity del orbe de consulta (.consult-art,
+ * queries.js setQueryArtState: running/success/error/warning, con giro
+ * query-symbol-spin) y data-active del logo del agente (.agent-logo,
+ * agent.js: "true" cuando el agente está active/running) al botón
+ * flotante y a la modal. Los colores son los mismos de styles.css.
+ *
+ * ARREGLO CLIC (2026-12-09): el clic del botón flotante tiene que abrir
+ * la modal sí o sí. Por eso el inicio es defensivo: si el script corre
+ * antes de que el DOM esté listo, reintenta en DOMContentLoaded; cada
+ * paso (sincronizar estados, espejar mensajes, abrir, cerrar, ir al chat
+ * completo) está protegido para que un fallo en uno no bloquee la
+ * apertura; y hay un respaldo delegado en el documento que abre/cierra
+ * la modal aunque el listener directo no se haya atado. "Abrir chat
+ * completo" también tiene respaldo: si window.show no existe o falla,
+ * muestra #consultPage directamente.
+ *
+ * MAXIMIZAR (PR #39, rebase 2026-12-09 sobre master 8a2b7720): la modal se
+ * puede maximizar con #avatarFloatMaximize; en vista maximizada se muestra
+ * el avatar grande de cuerpo entero (.avatar-float-hero, DPIA_AVATAR_SRC).
+ *
+ * ARREGLO LOOP (2026-12-09): la página se quedaba en negro y el clic no
+ * se capturaba porque syncState() escribía data-activity / data-active
+ * en el botón y en la modal, y el MutationObserver observaba todo
+ * document.body para esos mismos atributos. Cada escritura volvía a
+ * disparar el observador, que volvía a escribir, en un bucle de
+ * microtareas que dejaba el hilo principal sin responder (sin pintar,
+ * sin clics). El arreglo: syncState solo escribe cuando el valor cambió
+ * de verdad, el callback ignora las mutaciones del propio botón/modal
+ * (son salidas, no fuentes), y hay guarda de reentrada e init
+ * idempotente. Además todo el inicio está envuelto para que un fallo
+ * del avatar nunca pueda romper la página. */
+(() => {
+ try {
+  // Respaldo delegado (se registra siempre, aunque init falle): si el
+  // listener directo no corrió, el clic en el documento igual abre o
+  // cierra la modal. Los listeners directos hacen stopPropagation,
+  // así que cuando funcionan el respaldo no se dispara dos veces.
+  if (!window.__DPIA_AVATAR_FLOAT_DELEGATED__) {
+  window.__DPIA_AVATAR_FLOAT_DELEGATED__ = true;
+  document.addEventListener('click', (e) => {
+    const btn = document.getElementById('avatarFloatBtn');
+    const modal = document.getElementById('avatarFloatModal');
+    if (!btn || !modal || !e.target) return;
+    try {
+      if (btn.contains(e.target) && modal.hidden) {
+        modal.hidden = false;
+        btn.hidden = true;
+        btn.setAttribute('aria-expanded', 'true');
+      } else if (e.target.closest && e.target.closest('#avatarFloatClose') && !modal.hidden) {
+        modal.hidden = true;
+        btn.hidden = false;
+        btn.setAttribute('aria-expanded', 'false');
+        try {
+          modal.classList.remove('avatar-float-modal--maximized');
+          const mx = document.getElementById('avatarFloatMaximize');
+          if (mx) { mx.setAttribute('aria-expanded', 'false'); mx.setAttribute('aria-label', 'Maximizar'); mx.title = 'Maximizar'; mx.textContent = '⛶'; }
+        } catch (_) {}
+      }
+    } catch (_) { /* el clic no debe romper nunca la página */ }
+  });
+  }
+
+  function init() {
+    const btn = document.getElementById('avatarFloatBtn');
+    const modal = document.getElementById('avatarFloatModal');
+    const messages = document.getElementById('avatarFloatMessages');
+    const form = document.getElementById('avatarFloatForm');
+    const input = document.getElementById('avatarFloatInput');
+    const status = document.getElementById('avatarFloatStatus');
+    if (!btn || !modal) return false;
+    // Idempotente: si el script se carga dos veces, no atar los
+    // listeners dos veces (un clic = una apertura, no dos).
+    // Va DESPUÉS del chequeo de existencia: si aún no hay botón,
+    // init debe devolver false para que reintente en DOMContentLoaded.
+    if (window.__DPIA_AVATAR_FLOAT_INIT__) return true;
+    window.__DPIA_AVATAR_FLOAT_INIT__ = true;
+
+    // Cara recortada (avatar-asistente-cara.js): en los círculos pequeños
+    // (botón minimizado, cabecera de la modal, orbe de Consultar) solo se
+    // muestra la cara, no el cuerpo entero. La imagen real vive embebida
+    // como data URI porque el conector de GitHub no sube binarios; las
+    // plantillas apuntan a la ruta canónica
+    // /static/images/avatar-asistente-cara.jpg para cuando el archivo exista.
+    // DPIA_AVATAR_SRC (cuerpo entero, avatar-asistente.js) queda solo como
+    // respaldo y para un futuro avatar grande; ningún círculo lo usa.
+    const faceSrc = window.DPIA_AVATAR_CARA_SRC || window.DPIA_AVATAR_SRC;
+    if (faceSrc) {
+      try {
+        document.querySelectorAll('img.avatar-img').forEach((img) => { img.src = faceSrc; });
+      } catch (_) {}
+    }
+    // Maximizar (PR #39): botón en la cabecera de la modal. El héroe
+    // muestra el avatar grande de cuerpo entero (DPIA_AVATAR_SRC), nunca
+    // la cara recortada: su img no tiene clase avatar-img, así el bucle
+    // de arriba que pone la cara en los círculos pequeños no lo toca.
+    const maximizeBtn = document.getElementById('avatarFloatMaximize');
+    const heroImg = document.getElementById('avatarFloatHeroImg');
+    try {
+      const fullSrc = window.DPIA_AVATAR_SRC || '/static/images/avatar-asistente.jpg';
+      if (heroImg && fullSrc) heroImg.src = fullSrc;
+    } catch (_) {}
+    function setMaximized(on) {
+      try {
+        modal.classList.toggle('avatar-float-modal--maximized', on);
+        modal.setAttribute('aria-modal', on ? 'true' : 'false');
+        if (maximizeBtn) {
+          maximizeBtn.setAttribute('aria-expanded', String(on));
+          maximizeBtn.setAttribute('aria-label', on ? 'Restaurar tamaño' : 'Maximizar');
+          maximizeBtn.title = on ? 'Restaurar tamaño' : 'Maximizar';
+          maximizeBtn.textContent = on ? '🗗' : '⛶';
+        }
+      } catch (_) {}
+    }
+    function isMaximized() { try { return modal.classList.contains('avatar-float-modal--maximized'); } catch (_) { return false; } }
+    try { maximizeBtn?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(!isMaximized()); }); } catch (_) {}
+    const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
+    let syncing = false;
+    function setAttrIfChanged(el, name, value) {
+      // CLAVE anti-loop: solo escribir si el valor cambió. Escribir el
+      // mismo valor vuelve a disparar el MutationObserver y el bucle
+      // no termina nunca (comprobado: oldValue='running' -> 'running'
+      // sigue generando mutación).
+      if (value) {
+        if (el.dataset[name] !== value) el.dataset[name] = value;
+      } else if (el.hasAttribute('data-' + name)) {
+        el.removeAttribute('data-' + name);
+      }
+    }
+    function syncState() {
+      if (syncing) return;
+      syncing = true;
+      try {
+        // La fuente de actividad es el orbe de Consultar, no el logo del
+        // agente (que también tiene clase .consult-art).
+        const art = document.querySelector('.consult-art:not(.agent-logo)');
+        const logo = document.querySelector('.agent-logo');
+        const activity = art ? art.dataset.activity || '' : '';
+        const active = logo ? logo.dataset.active || '' : '';
+        [btn, modal].forEach((el) => {
+          setAttrIfChanged(el, 'activity', activity);
+          setAttrIfChanged(el, 'active', active);
+        });
+        if (status) status.textContent = ACTIVITY_LABEL[activity] || (active === 'true' ? 'Agente activo' : 'En línea');
+      } catch (_) {
+      } finally { syncing = false; }
+    }
+    syncState();
+    // .agent-logo se crea dinámicamente al abrir Mi agente: observar todo
+    // el documento por cambios de data-activity / data-active, pero
+    // IGNORAR las mutaciones del propio botón/modal: son salidas de
+    // syncState, no fuentes, y atenderlas re-dispararía el bucle.
+    try {
+      if (document.body) {
+        new MutationObserver((records) => {
+          if (!records || !records.some((r) => r.target !== btn && r.target !== modal)) return;
+          syncState();
+        }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['data-activity', 'data-active'] });
+      }
+    } catch (_) {}
+
+    function mirrorMessages() {
+      try {
+        if (!messages) return;
+        const source = document.getElementById('intentChatMessages');
+        messages.replaceChildren();
+        if (source && source.children.length) messages.append(...source.cloneNode(true).children);
+      } catch (_) {}
+    }
+    function open(e) {
+      if (e) e.stopPropagation();
+      try { mirrorMessages(); } catch (_) {}
+      modal.hidden = false;
+      btn.hidden = true;
+      btn.setAttribute('aria-expanded', 'true');
+      try { syncState(); } catch (_) {}
+      try { input?.focus(); } catch (_) {}
+    }
+    function close(e) {
+      if (e) e.stopPropagation();
+      try { setMaximized(false); } catch (_) {}
+      modal.hidden = true;
+      btn.hidden = false;
+      btn.setAttribute('aria-expanded', 'false');
+      try { btn.focus(); } catch (_) {}
+    }
+    btn.addEventListener('click', open);
+    document.getElementById('avatarFloatClose')?.addEventListener('click', close);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.hidden) close(); });
+
+    function showConsultPage() {
+      if (typeof window.show === 'function') {
+        try { window.show('consultPage'); return; } catch (_) {}
+      }
+      // Respaldo si window.show no existe o falla: mostrar Consultar
+      // directamente, sin depender de app.js.
+      try {
+        ['onboard', 'home', 'mapPage', 'creditsPage', 'accountPage', 'agentPage'].forEach((id) => {
+          const page = document.getElementById(id);
+          if (page) page.hidden = true;
+        });
+        const consult = document.getElementById('consultPage');
+        if (consult) consult.hidden = false;
+        const nav = document.getElementById('nav');
+        if (nav) nav.hidden = false;
+        if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+      } catch (_) {}
+    }
+    function openPage(tabId) {
+      close();
+      showConsultPage();
+      try { if (tabId) document.getElementById(tabId)?.click(); } catch (_) {}
+    }
+    document.getElementById('avatarFloatOpenChat')?.addEventListener('click', () => openPage('queryCurrentTab'));
+    document.getElementById('avatarFloatOpenHistory')?.addEventListener('click', () => openPage('queryHistoryTab'));
+
+    // Enviar reutilizando el flujo existente: el campo de chat de intención
+    // cuando está visible, si no el campo de consulta, y el botón Enviar
+    // (#preparePrompt) que ya maneja intent-chat-gate / queries.js.
+    form?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = input?.value.trim();
+      if (!text) return;
+      const chatInput = document.getElementById('intentChatInput');
+      const prompt = document.getElementById('promptText');
+      const send = document.getElementById('preparePrompt');
+      const field = (chatInput && !chatInput.hidden) ? chatInput : prompt;
+      if (field) field.value = text;
+      if (send && !send.hidden && !send.disabled) {
+        close();
+        send.click();
+      } else {
+        // Sin botón de envío disponible: dejar el texto cargado en Consultar.
+        close();
+        showConsultPage();
+        try { field?.focus(); } catch (_) {}
+      }
+      if (input) input.value = '';
+    });
+    return true;
+  }
+
+  function tryInit() {
+    if (!document.body) return false;
+    try { return init(); } catch (_) { return false; }
+  }
+  // El script se carga al final del body, así que el DOM ya existe; si
+  // alguna vez se mueve al <head>, el reintento en DOMContentLoaded
+  // ata los listeners cuando los elementos ya están.
+  if (!tryInit() && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', tryInit);
+  }
+ } catch (_) { /* el avatar nunca debe romper la página */ }
+})();

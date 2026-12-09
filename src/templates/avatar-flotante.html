@@ -1,0 +1,36 @@
+<!-- Avatar flotante B2B: un solo avatar para todos los clientes.
+  Botón circular abajo a la derecha, visible en chat, historial y agente.
+  Al tocarlo abre una modal flotante (~1/4 de pantalla) con el avatar más
+  grande arriba y el chat abajo. La lógica de estados NO vive acá: los
+  colores y el giro se copian del orbe existente (.consult-art) y del logo
+  del agente (.agent-logo) en avatar-flotante.js, sin tocar esa lógica. -->
+<button id="avatarFloatBtn" class="avatar-float" type="button" aria-label="Abrir chat con DPIA" aria-expanded="false" aria-controls="avatarFloatModal">
+  <span class="avatar-float-ring"><img class="avatar-img" src="/static/images/avatar-asistente-cara.jpg" alt="" aria-hidden="true"></span>
+</button>
+<div id="avatarFloatModal" class="avatar-float-modal" hidden role="dialog" aria-modal="false" aria-labelledby="avatarFloatTitle">
+  <div class="avatar-float-header">
+    <span class="avatar-float-ring avatar-float-ring--lg" id="avatarFloatModalRing"><img class="avatar-img" src="/static/images/avatar-asistente-cara.jpg" alt="Asistente DPIA"></span>
+    <div class="avatar-float-identity">
+      <strong id="avatarFloatTitle">DPIA · Asistente</strong>
+      <span id="avatarFloatStatus" class="avatar-float-status" role="status">En línea</span>
+    </div>
+    <button id="avatarFloatMaximize" class="avatar-float-maximize" type="button" aria-label="Maximizar" aria-expanded="false" title="Maximizar">⛶</button>
+    <button id="avatarFloatClose" class="avatar-float-close" type="button" aria-label="Cerrar chat">×</button>
+  </div>
+  <!-- Avatar grande de cuerpo entero: solo se ve con la modal maximizada.
+    No lleva la clase avatar-img a propósito: avatar-flotante.js pone la
+    cara recortada en todos los img.avatar-img, y este debe seguir siendo
+    el cuerpo entero (DPIA_AVATAR_SRC / avatar-asistente.jpg). -->
+  <div class="avatar-float-hero" id="avatarFloatHero">
+    <img id="avatarFloatHeroImg" class="avatar-float-hero-img" src="/static/images/avatar-asistente.jpg" alt="Asistente DPIA">
+  </div>
+  <div id="avatarFloatMessages" class="avatar-float-messages" role="log" aria-live="polite"></div>
+  <div class="avatar-float-actions">
+    <button id="avatarFloatOpenChat" type="button">Abrir chat completo</button>
+    <button id="avatarFloatOpenHistory" type="button">Ver historial</button>
+  </div>
+  <form id="avatarFloatForm" class="avatar-float-form">
+    <input id="avatarFloatInput" type="text" placeholder="Escribí tu consulta…" aria-label="Mensaje para DPIA" autocomplete="off">
+    <button type="submit" aria-label="Enviar">↑</button>
+  </form>
+</div>

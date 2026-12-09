@@ -34,7 +34,25 @@ def monetary_balance(user_id):
     return {'currency': currency, 'amount': str(amount), 'policy_version': version}
 
 
-def dispatch(action, owner, publication_id, body):
+def generation_preferences(body):
+    from services.agent_configuration import bad
+    from services.video_task_preferences import validate
+
+    configuration = {k: body[k] for k in ('duration','format','language','avatar_id','voice_id')}
+    if (type(body['duration']) is not int or body['duration'] not in (15,30,60)
+            or body['format'] not in ('16:9','9:16','1:1') or body['language'] not in ('es','en','it')
+            or type(body['expected_revision']) is not int):
+        bad('Configuración inválida.', 422)
+    script = validate('script', {k:body[k] for k in ('custom_script','instructions')})
+    if not script['custom_script'].strip():
+        bad('Ingresá un guion.', 422)
+    production = validate('production', {'duration_seconds':body['duration'],
+        'format':body['format'], 'language':body['language'], 'avatar_id':body['avatar_id'],
+        'voice_id':body['voice_id'], 'background':body['background'], 'automatic_production':True})
+    return configuration, script, production
+
+
+def dispatch(action, owner, publication_id, body, *, business=False):
     if action == 'billing_topup_quote':
         from services.scraping_quota import TOPUP_PACKAGES, topup_package
         if body.get('amount_cents') is None:
@@ -80,22 +98,12 @@ def dispatch(action, owner, publication_id, body):
         task = store.prepare_publication_video(owner, publication_id)
         prefs = VideoTaskPreferences()
         if action == 'generate':
-            from services.video_task_preferences import validate
             from sqlalchemy import update
             from datetime import datetime, timezone
             from services.agent_configuration import bad
-            configuration = {k: body[k] for k in ('duration','format','language','avatar_id','voice_id')}
-            if (type(body['duration']) is not int or body['duration'] not in (15,30,60)
-                    or body['format'] not in ('16:9','9:16','1:1') or body['language'] not in ('es','en','it')
-                    or type(body['expected_revision']) is not int):
-                bad('Configuración inválida.', 422)
-            script = validate('script', {k:body[k] for k in ('custom_script','instructions')})
-            if not script['custom_script'].strip():
-                bad('Ingresá un guion.', 422)
-            production = validate('production', {'duration_seconds':body['duration'],
-                'format':body['format'], 'language':body['language'], 'avatar_id':body['avatar_id'],
-                'voice_id':body['voice_id'], 'background':body['background'], 'automatic_production':True})
-            quote = video_quote(owner, task['agent_id'], task['id'], configuration)
+            configuration, script, production = generation_preferences(body)
+            options = {'preserve_error': True} if business else {}
+            quote = video_quote(owner, task['agent_id'], task['id'], configuration, **options)
             accepted = body.get('accepted_quote')
             if 'accepted_quote' in body and (not isinstance(accepted, dict)
                     or type(accepted.get('policy_revision')) is not int):
@@ -114,6 +122,21 @@ def dispatch(action, owner, publication_id, body):
                 params = dict(row['parametros'] or {})
                 revision = params.get('_configuration_revision', 1)
                 previous = params.get('_publication_execution')
+                if business:
+                    if accepted is not None:
+                        raise PreparationError('business_video_manual_quote_invalid', 422)
+                    if previous and previous.get('key') != body['idempotency_key']:
+                        raise PreparationError('business_video_another_request', 409)
+                    saved = (params.get('video') or {}).get('production') or {}
+                    budget = saved.get('budget_credits')
+                    if (saved.get('automatic_production') is not True or saved.get('commercial_approval') is not True
+                            or type(budget) is not int or budget < 1):
+                        raise PreparationError('VIDEO_PRODUCTION_APPROVAL_REQUIRED', 409)
+                    if points > budget:
+                        raise PreparationError('VIDEO_BUDGET_INSUFFICIENT', 409)
+                    production.update(commercial_approval=True, budget_credits=budget)
+                    if quota.credits(owner)['available'] < points:
+                        raise PreparationError('INSUFFICIENT_POINTS', 402)
                 if previous and previous.get('key') == body['idempotency_key']:
                     previous_quote = previous.get('commercial')
                     if (previous.get('configuration') != {**configuration,'background':body['background'],'script':script}
@@ -124,7 +147,7 @@ def dispatch(action, owner, publication_id, body):
                         bad('La cotización cambió.', 409)
                     if revision != body['expected_revision']:
                         bad('La configuración cambió.', 409)
-                    if quota.credits(owner)['available'] < points:
+                    if not business and quota.credits(owner)['available'] < points:
                         bad('Saldo insuficiente.', 402)
                     video = dict(params.get('video') or {})
                     video.update(script=script, production=production)
@@ -134,7 +157,8 @@ def dispatch(action, owner, publication_id, body):
                             **({'commercial': {**commercial, 'points': points}} if accepted else {})})
                     conn.execute(update(tables['agente_tareas']).where(tables['agente_tareas'].c.id==task['id'])
                         .values(parametros=params, habilitada=True, actualizado_en=datetime.now(timezone.utc).replace(tzinfo=None)))
-            result = schedule_immediate_task(owner, task['agent_id'], task['id'], body['idempotency_key'], existing=True)
+            result = schedule_immediate_task(owner, task['agent_id'], task['id'], body['idempotency_key'],
+                                             existing=True, **options)
             return {'state':'SCHEDULED','task_id':task['id'],'schedule':result['schedule'],'replayed':result['replayed']}
         if action == 'quote':
             quote = video_quote(owner, task['agent_id'], task['id'], {k:body[k] for k in ('duration','format','language','avatar_id','voice_id')})
@@ -162,22 +186,57 @@ def dispatch(action, owner, publication_id, body):
         return {'script': prefs.section(owner, task['agent_id'], task['id'], 'script'),
                 'balance': monetary_balance(owner)}
     except PreparationError as exc:
-        return {'error': 'video_operation_unavailable', 'message': str(exc)}, exc.status
+        error = str(exc)
+        code = getattr(exc, 'code', None) or (error if re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,79}', error) else None)
+        return {'error': code if business and code else 'video_operation_unavailable', 'message': error}, exc.status
 
 
-def generation_status(owner, publication_id):
+def _business_video_tasks(conn, owner, job_id):
+    from sqlalchemy import DateTime, text
+
+    rows = conn.execute(text("""
+        SELECT t.id AS task_id, t.tool_id AS tool, t.state AS task_state,
+               a.id AS attempt_id, a.number, a.worker_id, a.provider_id, a.state,
+               a.error_code, a.started_at, a.finished_at
+        FROM ae_tasks t
+        LEFT JOIN ae_attempts a ON a.task_id=t.id AND a.owner_id=t.owner_id
+        WHERE t.owner_id=:owner AND t.job_id=:job
+        ORDER BY t.position, a.number
+    """).columns(started_at=DateTime(), finished_at=DateTime()),
+        {'owner': owner, 'job': job_id}).mappings()
+    tasks = {}
+    for row in rows:
+        task = tasks.setdefault(row['task_id'], {
+            'id': row['task_id'], 'job_id': job_id, 'operation_id': 36, 'tool': row['tool'],
+            'state': row['task_state'], 'attempts': [],
+        })
+        if row['attempt_id']:
+            start, end = row['started_at'], row['finished_at']
+            task['attempts'].append({
+                **{key: row[key] for key in ('number', 'worker_id', 'provider_id', 'state', 'error_code')},
+                'id': row['attempt_id'], 'started_at': start.isoformat() + 'Z' if start else None,
+                'finished_at': end.isoformat() + 'Z' if end else None,
+                'duration_seconds': (end - start).total_seconds() if start and end else None,
+            })
+            task['error'] = row['error_code']
+    return list(tasks.values())
+
+
+def generation_status(owner, publication_id, *, request_id=None):
     """Read the exact latest publication request, never a recurring task's latest job."""
     from uuid import uuid5, NAMESPACE_URL
-    from sqlalchemy import text
+    from sqlalchemy import DateTime, text
     from utils.db import db
     with db.engine.connect() as conn:
-        row = conn.execute(text("""
+        scope = ("JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$._publication_execution.key'))=:request_id"
+                 if request_id else "JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$.source.publication_id'))=:publication")
+        row = conn.execute(text(f"""
             SELECT t.id, t.parametros
             FROM agente_tareas t JOIN agentes a ON a.id=t.agente_id
             WHERE a.usuario_id=:owner AND t.tipo='VIDEO_GENERAR'
-              AND JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$.source.publication_id'))=:publication
+              AND {scope}
             ORDER BY t.id DESC LIMIT 1
-        """), dict(owner=owner, publication=str(publication_id))).mappings().first()
+        """), dict(owner=owner, request_id=request_id, publication=str(publication_id))).mappings().first()
         params = row['parametros'] if row else {}
         if isinstance(params, str):
             params = json.loads(params)
@@ -186,16 +245,27 @@ def generation_status(owner, publication_id):
             return {'state':'IDLE'}
         schedule = str(uuid5(NAMESPACE_URL, 'immediate-task:'+str(owner)+':'+key))
         run = conn.execute(text("""
-            SELECT j.id, j.state, j.error_code, j.finished_at
+            SELECT j.id, j.state, j.error_code, j.finished_at, s.enabled
             FROM ae_schedules s LEFT JOIN ae_jobs j
               ON j.schedule_id=s.id AND j.owner_id=s.owner_id
               AND j.legacy_task_id=s.legacy_task_id AND j.agent_id=s.agent_id
             WHERE s.id=:schedule AND s.owner_id=:owner AND s.legacy_task_id=:task
             ORDER BY j.created_at DESC LIMIT 1
-        """), dict(schedule=schedule, owner=owner, task=row['id'])).mappings().first()
+        """).columns(finished_at=DateTime()), dict(schedule=schedule, owner=owner, task=row['id'])).mappings().first()
         if run is None:
             return {'state':'UNCONFIRMED','schedule_id':schedule}
         result = {'schedule_id': schedule, 'job_id': run['id'], 'state': run['state'] or 'SCHEDULED'}
+        if request_id and run['id']:
+            result['tasks'] = _business_video_tasks(conn, owner, run['id'])
+        elif request_id and not run['enabled']:
+            failure = conn.execute(text("""
+                SELECT JSON_UNQUOTE(JSON_EXTRACT(details,'$.reason_code'))
+                FROM ae_agent_events
+                WHERE owner_id=:owner AND action='SCHEDULE_RUN_FAILED'
+                  AND JSON_UNQUOTE(JSON_EXTRACT(details,'$.schedule_id'))=:schedule
+                ORDER BY created_at DESC LIMIT 1
+            """), {'owner': owner, 'schedule': schedule}).scalar()
+            result.update(state='FAILED' if failure else 'CANCELLED', reason_code=failure)
         if run['finished_at']:
             result['finished_at'] = run['finished_at'].isoformat() + 'Z'
         if run['error_code']:
@@ -213,7 +283,7 @@ def generation_status(owner, publication_id):
 
 def generation_notifications(owner=None, publications=None):
     """Recover terminal publication jobs from persisted immediate schedules."""
-    from sqlalchemy import bindparam, text
+    from sqlalchemy import DateTime, bindparam, text
     from utils.db import db
 
     public = publications is not None
@@ -249,7 +319,8 @@ def generation_notifications(owner=None, publications=None):
         """)
         if public:
             statement = statement.bindparams(bindparam('publications', expanding=True))
-        rows = conn.execute(statement, {'publications': publications} if public else {'owner': owner}).mappings()
+        rows = conn.execute(statement.columns(finished_at=DateTime()),
+                            {'publications': publications} if public else {'owner': owner}).mappings()
 
         executions = []
         for row in rows:

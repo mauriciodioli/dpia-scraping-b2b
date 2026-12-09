@@ -94,6 +94,11 @@
   business_integration_unavailable:'Agents no confirmó la conexión.',
   business_dependencies_pending:'Faltan resultados de proveedores, productos o identidad comercial.',
   business_codex_unavailable:'Codex no está disponible para este agente.',
+  INSUFFICIENT_POINTS:'El usuario no tiene puntos suficientes para generar el video.',
+  VIDEO_PRODUCTION_APPROVAL_REQUIRED:'Habilitá la producción automática y la autorización comercial en la tarea de video.',
+  VIDEO_BUDGET_INSUFFICIENT:'La cotización supera el presupuesto autorizado para el video.',
+  business_video_schedule_unconfirmed:'Agents todavía no confirmó la programación del video.',
+  business_video_another_request:'La tarea de video ya está asociada a otra solicitud.',
   business_video_sponsorship_unavailable:'La generación de portada todavía requiere la autorización de costo del negocio.',
   business_publication_context_missing:'Faltan datos confirmados de ubicación o categoría para publicar.',
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
@@ -107,7 +112,7 @@
   const requestedSchedule=new URLSearchParams(location.search).get('business_schedule');
   let timer, scheduleId=(!start&&requestedSchedule)||null, lastPlan=null, lastResponse=null, retryDelay=6000;
   let progressRequest=null, closed=false, refreshAfterRead=false;
-  const submissions=new Map(), operationErrors=new Map(), renderedRows=new Map();
+  const submissions=new Map(), operationErrors=new Map(), renderedRows=new Map(), autoVideoRequested=new Set();
   const current=()=>!closed&&dialog.isConnected&&account===identity();
   function withDeadline(controller, delay){
    return setTimeout(()=>controller.abort(),delay);
@@ -264,7 +269,7 @@
        (operation!==1 && evidence?.task_id ? tasksById.get(evidence.task_id) : null);
      const state=evidence?.state||content?.state||task?.state;
      const hasResult=typeof evidence?.text==='string'&&evidence.text.trim()!=='';
-     let status=businessStates[state];
+     let status=operation===36 && state==='UNCONFIRMED' ? 'unconfirmed' : businessStates[state];
      if(!status){
       if(hasResult||monitor?.enabled)status='done';
       else if(content?.available===false)status='waiting';
@@ -274,19 +279,23 @@
       else status='pending';
      }
      const mayContinue=Boolean(scheduleId && (evidence?.can_continue??content?.can_continue??task?.can_continue)===true);
-     const showContinue=mayContinue || (evidence?.continuation_supported===true && ['pending','error','blocked','unconfirmed','waiting','integration'].includes(status));
+     const mayRetry=operation===36 && Boolean(scheduleId && evidence?.can_retry);
+     const videoError=operation===36 ? operationErrors.get(operation) : null;
+     const showContinue=operation===36 ? (mayContinue||mayRetry) && Boolean(evidence?.debug||videoError||evidence?.error)
+       : mayContinue || (evidence?.continuation_supported===true && ['pending','error','blocked','unconfirmed','waiting','integration'].includes(status));
      const waitingFor=evidence?.waiting_for||[];
-     const submitting=submissions.has(operation);
+     const submitting=submissions.has(operation) && (operation!==36 || submissions.get(36)!==null);
      if(status==='done')count++;
      const displayStatus=submitting?'requesting':status;
-     const reason=operationErrors.get(operation)||evidence?.error||content?.error||task?.error||
+     const reason=(videoError?.code||(!videoError&&operationErrors.get(operation)))||evidence?.error||content?.error||task?.error||
        (status==='error'?state:null);
      const legacyContinuation=content?.available===true && state==null && !hasResult && !mayContinue;
+     const diagnostic=operation===36 ? (videoError?.message||evidence?.diagnostic) : null;
      const assessment=evidence?.assessment;
      const ownTasks=(plan?.tasks||[]).filter(task=>String(task.operation_id)===String(operation)
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
-     const signature=JSON.stringify([displayStatus,mayContinue,showContinue,waitingFor,reason,legacyContinuation,site,evidence?.needs_confirmation,
+     const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
        evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
@@ -302,9 +311,9 @@
      badge.setAttribute('role','status');
      if(showContinue&&!submitting){
       const needsConfirmation=operation===10&&evidence?.needs_confirmation;
-      const next=action(status==='error'&&!needsConfirmation?'Reintentar':'Continuar',
+      const next=action((operation===36 ? mayRetry : status==='error'&&!needsConfirmation)?'Reintentar':'Continuar',
        ()=>needsConfirmation?confirmMicrosite(plan):continueOperation(operation),controls);
-      next.disabled=!mayContinue;
+      next.disabled=!mayContinue&&!mayRetry;
      }
      const detail=node('div','',row);detail.className='business-step-detail';
      if(monitor){
@@ -314,7 +323,10 @@
       const section=node('details','',detail);section.dataset.businessDetail=operation;
       section.open=expanded.has(String(operation));
       node('summary','Ver resultado',section);
-      node('strong',drafts[operation]||'Resultado de Agents',section);renderBusinessResult(section,evidence.text);
+      node('strong',drafts[operation]||'Resultado de Agents',section);
+      if(operation===10 && typeof site==='string' && /^https:\/\/dpia\.site\/publicacion\/[1-9]\d*$/.test(site)){
+       const link=node('a',site,section);link.href=site;link.style.overflowWrap='anywhere';
+      }else renderBusinessResult(section,evidence.text);
      }else if(waitingFor.length){
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
@@ -332,7 +344,7 @@
       if(evaluation.length)node('p',evaluation.join(' · '),evaluationDetail);
       if(assessment.classification_reason)node('p',assessment.classification_reason,evaluationDetail);
      }
-     if(ownTasks.some(task=>task.attempts?.length)){
+     if(ownTasks.some(task=>task.attempts?.length)||(operation===36&&ownTasks.length)){
       const trace=node('details','',detail);trace.dataset.businessDetail='attempts-'+operation;
       trace.open=expanded.has(trace.dataset.businessDetail);
       node('summary','Tareas e intentos',trace);
@@ -351,7 +363,11 @@
       const link=node('a','Abrir micrositio',detail);link.href=site;
      }
      if(legacyContinuation)node('small',businessErrors.business_operation_continuation_unavailable,detail);
-     if(typeof reason==='string')node('small',businessErrors[reason]||reason,detail);
+     if(typeof reason==='string'){
+      node('small',businessErrors[reason]||reason,detail);
+      if(operation===36&&businessErrors[reason])node('small',reason,detail);
+     }
+     if(diagnostic&&diagnostic!==reason&&diagnostic!==businessErrors[reason])node('small',diagnostic,detail);
     });
    });
    bar.value=count;bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
@@ -560,7 +576,7 @@
   async function continueOperation(operation, publicationContext){
    if(!current()||submissions.has(operation)||!scheduleId)return;
    const controller=new AbortController();
-   const timeout=withDeadline(controller,18000);
+   const timeout=withDeadline(controller,operation===36 ? 120000 : 18000);
    submissions.set(operation,controller);
    operationErrors.delete(operation);
    progress(lastPlan);
@@ -572,17 +588,28 @@
       ...(publicationContext&&{publication_context:publicationContext})})
     });
     const data=await response.json();
-    if(!response.ok)throw Error(data.error||'business_integration_unavailable');
+    if(operation===36&&current()&&data.business?.schedule?.id===scheduleId){
+     lastResponse=data;
+     lastPlan=data.business;
+    }
+    if(!response.ok){
+     const error=Error(data.error||'business_integration_unavailable');
+     error.detail=data.message;
+     throw error;
+    }
     return true;
    }catch(error){
     if(publicationContext)throw error;
-    if(current())operationErrors.set(operation,error.name==='AbortError'||error instanceof TypeError ?
+    if(current()&&operation===36)operationErrors.set(operation,{code:error.name==='AbortError'||error.name==='TimeoutError'||error instanceof TypeError
+      ? 'business_video_schedule_unconfirmed' : error.message,message:error.detail});
+    else if(current())operationErrors.set(operation,error.name==='AbortError'||error instanceof TypeError ?
       'No se confirmó la solicitud. Consultá el estado.' : error.message);
    }finally{
     clearTimeout(timeout);
     if(current()){
      // Hold this operation's control until a GET begun after its POST settles.
      submissions.set(operation,null);
+     if(operation===36)progress(lastPlan);
      if(progressRequest)refreshAfterRead=true;
      else scheduleRead(0);
     }
@@ -604,10 +631,17 @@
     const data=await response.json();
     if(!response.ok){const failure=Error(data.error||'business_integration_unavailable');failure.httpStatus=response.status;throw failure;}
     if(!current())return;
+    if(refreshAfterRead&&submissions.get(36)===null&&!settled.includes(36))return;
     scheduleId=data.business?.schedule?.id||scheduleId;
     for(const operation of settled)submissions.delete(operation);
     lastResponse=data;lastPlan=data.business;retryDelay=6000;
+    const video=lastPlan?.operations?.['36'];
+    if(['SCHEDULED','QUEUED','RUNNING','REVIEWING','APPROVED','READY_FOR_DELIVERY','COMPLETED','DELIVERED'].includes(video?.state))operationErrors.delete(36);
     progress(lastPlan);
+    if(scheduleId&&video?.can_start_automatically&&!autoVideoRequested.has(scheduleId)&&!submissions.has(36)){
+     autoVideoRequested.add(scheduleId);
+     void continueOperation(36);
+    }
     if(lastPlan)nextDelay=6000;
    }catch(error){
     if(!current())return;

@@ -14,7 +14,7 @@ class Publicacion(db.Model):
     __tablename__ = 'publicacion'
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     user_id = Column(Integer, ForeignKey('usuarios.id'))   
-    titulo = db.Column(db.String(120), unique=True, nullable=False)
+    titulo = db.Column(db.String(120), nullable=False)
     texto = db.Column(db.Text, nullable=False)
     ambito = db.Column(db.String(120), nullable=False)
     categoria_id = db.Column(db.Integer, nullable=True)
@@ -25,15 +25,16 @@ class Publicacion(db.Model):
     fecha_creacion = db.Column(db.DateTime)
     estado = db.Column(db.String(120), nullable=False)
     botonCompra = db.Column(db.Boolean, default=False)
-    imagen = db.Column(db.String(255), nullable=True)
+    imagen = db.Column(db.String(2048), nullable=True)
     idioma = db.Column(db.String(255), nullable=True)
-    codigo_postal_id = db.Column(db.Integer, nullable=True)
     codigoPostal = db.Column(db.String(255), nullable=True)
     pagoOnline = db.Column(db.Boolean, default=True)
     afiliado_link = db.Column(db.String(500), nullable=True)
     # NUEVOS CAMPOS
     precio = db.Column(db.Float, nullable=True)
     moneda = db.Column(db.String(10), nullable=True)
+    cal_link = db.Column(db.String(255), nullable=True)
+    citas_enabled = db.Column(db.Boolean, nullable=True, default=False)
     
 
     def __init__(
