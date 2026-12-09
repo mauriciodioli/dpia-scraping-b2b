@@ -108,6 +108,11 @@
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
   business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
   business_catalog_not_persisted:'Agents todavía no confirmó el catálogo guardado con sus imágenes definitivas.',
+  invalid_business_catalog:'El catálogo que envió Agents no cumple el contrato de Bot421.',
+  business_catalog_owner_mismatch:'El micrositio no pertenece a este negocio.',
+  business_catalog_conflict:'El catálogo ya tiene un elemento con ese SKU y otro contenido.',
+  business_catalog_limit_exceeded:'El plan del micrositio no admite más elementos en el catálogo.',
+  business_catalog_unavailable:'El catálogo de Bot421 no está disponible.',
   business_operation_not_ready:'Esta operación todavía no puede continuar.',
   business_operation_already_active:'Esta operación ya está activa.'};
  function openBusiness(start){
@@ -117,7 +122,7 @@
   const requestedSchedule=new URLSearchParams(location.search).get('business_schedule');
   let timer, scheduleId=(!start&&requestedSchedule)||null, lastPlan=null, lastResponse=null, retryDelay=6000;
   let progressRequest=null, closed=false, refreshAfterRead=false;
-  const submissions=new Map(), operationErrors=new Map(), renderedRows=new Map(), autoVideoRequested=new Set();
+  const submissions=new Map(), operationErrors=new Map(), renderedRows=new Map(), autoVideoRequested=new Set(), autoCatalogRequested=new Set();
   const current=()=>!closed&&dialog.isConnected&&account===identity();
   function withDeadline(controller, delay){
    return setTimeout(()=>controller.abort(),delay);
@@ -248,21 +253,33 @@
   // tipo fisico|digital|servicio, estado borrador|publicado, nombre ≤150,
   // descripcion ≤4000, precio ≥0, moneda EUR|USD|MXN|ARS|COP|CLP|PEN|BRL,
   // sku ≤100, imagenes: array JSON de ≤5 URLs HTTPS definitivas, destacado.
-  // La confirmación de persistencia que Agents debe devolver en la proyección
-  // de la operación 11 es catalog: {micrositio_id, items: [{id, nombre,
-  // precio, moneda, imagenes}]} con el id de Bot421 y al menos una imagen
-  // definitiva por elemento. Sin ese bloque la operación no se marca
-  // completada, aunque Agents devuelva el JSON o las imágenes.
-  function catalogPersisted(evidence,plan){
-   const catalog=evidence?.catalog;
-   if(!catalog||!Array.isArray(catalog.items)||!catalog.items.length)return false;
-   if(!Number.isSafeInteger(catalog.micrositio_id)||catalog.micrositio_id<1)return false;
+  // La confirmación de persistencia que Agents devuelve en la proyección de
+  // la operación 11 es catalog_persisted: {publication_id, elementos:
+  // [{id, nombre, precio, moneda, imagenes}]} con el id de Bot421 y al menos
+  // una imagen definitiva por elemento (Agents verifica la respuesta de B2B
+  // elemento por elemento antes de marcar COMPLETED). Sin ese bloque la
+  // operación no se marca completada, aunque Agents devuelva el JSON o las
+  // imágenes. El bloque catalog de la proyección es solo el JSON validado
+  // del análisis (sin ids ni imágenes) y no confirma nada.
+  function catalogPersistedBlock(evidence,plan){
+   const persisted=evidence?.catalog_persisted;
+   if(!persisted||!Array.isArray(persisted.elementos)||!persisted.elementos.length)return null;
+   if(!Number.isSafeInteger(persisted.publication_id)||persisted.publication_id<1)return null;
    const microsite=plan?.operations?.['10']?.publication?.publication_id;
-   if(Number.isSafeInteger(microsite)&&microsite>0&&catalog.micrositio_id!==microsite)return false;
-   return catalog.items.every(item=>Number.isSafeInteger(item?.id)&&item.id>0
-    &&typeof item?.nombre==='string'&&item.nombre.trim()!==''
-    &&Array.isArray(item.imagenes)&&item.imagenes.length>0
-    &&item.imagenes.every(url=>typeof url==='string'&&/^https:\/\/[^/\s]+/.test(url)));
+   if(Number.isSafeInteger(microsite)&&microsite>0&&persisted.publication_id!==microsite)return null;
+   const items=[];
+   for(const element of persisted.elementos){
+    if(!Number.isSafeInteger(element?.id)||element.id<=0
+     ||typeof element?.nombre!=='string'||!element.nombre.trim()
+     ||!Array.isArray(element.imagenes)||!element.imagenes.length
+     ||!element.imagenes.every(url=>typeof url==='string'&&/^https:\/\/[^/\s]+/.test(url)))return null;
+    items.push({id:element.id,nombre:element.nombre,precio:element.precio??null,
+     moneda:element.moneda??null,imagenes:element.imagenes});
+   }
+   return {micrositio_id:persisted.publication_id,items};
+  }
+  function catalogPersisted(evidence,plan){
+   return catalogPersistedBlock(evidence,plan)!==null;
   }
   function catalogRequest(plan){
    // Arma el pedido COMPLETO de la operación 11 con los resultados reales de
@@ -390,7 +407,7 @@
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
      const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview,evidence?.catalog,catalog]);
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview,evidence?.catalog,evidence?.catalog_persisted,catalog]);
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
      const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
@@ -422,7 +439,7 @@
        const link=node('a',site,section);link.href=site;link.style.overflowWrap='anywhere';
       }else{
        if(hasResult)renderBusinessResult(section,evidence.text);
-       if(hasCatalog)renderCatalogResult(section,evidence.catalog);
+       if(hasCatalog)renderCatalogResult(section,catalogPersistedBlock(evidence,plan));
       }
      }else if(waitingFor.length){
       node('small','Esperando operaciones: '+waitingFor.join(', '),detail);
@@ -746,6 +763,24 @@
     if(scheduleId&&video?.can_start_automatically&&!autoVideoRequested.has(scheduleId)&&!submissions.has(36)){
      autoVideoRequested.add(scheduleId);
      void continueOperation(36);
+    }
+    // Operación 11: proceso automático, sin intervención humana. Cuando una
+    // etapa termina (el análisis, las imágenes o la persistencia) Agents la
+    // deja en REVIEWING/APPROVED con can_continue y catalog_stage en la
+    // etapa siguiente; el modal encadena solo a la siguiente sin esperar el
+    // clic en «Continuar». Una vez por etapa y por negocio, y solo con el
+    // pedido completo en la primera etapa (el mismo criterio que deshabilita
+    // el botón manual). El botón manual queda como reintento. No se toca el
+    // comportamiento de las demás operaciones (10, 35, 36): solo se
+    // auto-continúa la 11, y solo mientras el modal está abierto y sondea.
+    const catalogOp=lastPlan?.operations?.['11'];
+    if(scheduleId&&catalogOp?.can_continue===true&&!submissions.has(11)){
+     const stage=catalogOp.catalog_stage;
+     const ready=stage==='catalog'?catalogRequest(lastPlan).ready:stage==='images'||stage==='persist';
+     if(ready&&!autoCatalogRequested.has(scheduleId+':'+stage)){
+      autoCatalogRequested.add(scheduleId+':'+stage);
+      void continueOperation(11);
+     }
     }
     if(lastPlan)nextDelay=6000;
    }catch(error){

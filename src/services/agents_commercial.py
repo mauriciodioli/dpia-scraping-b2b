@@ -83,6 +83,9 @@ def execute():
     if request.mimetype == 'application/vnd.dpia.business-publication+json':
         from services.business_publication import publish
         return publish(raw)
+    if request.mimetype == 'application/vnd.dpia.business-catalog+json':
+        from services.business_catalog import persist_catalog
+        return persist_catalog(raw)
     try:
         body=request.get_json(silent=True)
         required={'owner_id','agent_id','job_id','task_id','operation_id','request','max_output_tokens','model','generation_timeout_seconds','scraping_timeout_seconds'}
