@@ -114,6 +114,15 @@ def prepare_business_video(owner, business):
     }
     configuration, _, _ = generation_preferences(body)
     quote = video_quote(owner, agent_id, task_id, configuration, preserve_error=True)
+    # Operation 36 is the automatic business-cover workflow. Preserve the
+    # existing task budget and all other production preferences.
+    values = {**preferences['values'], 'duration_seconds': 15,
+              'automatic_production': True, 'commercial_approval': True}
+    if values != preferences['values']:
+        preferences = VideoTaskPreferences().section(
+            owner, agent_id, task_id, 'production',
+            {'expected_revision': preferences['revision'], 'values': values})
+        body['expected_revision'] = preferences['revision']
     return {
         'owner_id': owner, 'publication_id': publication_id, 'business_content_parent': root,
         'business_operation_id': 36, 'generation_body': body, 'indicative_quote': quote,
