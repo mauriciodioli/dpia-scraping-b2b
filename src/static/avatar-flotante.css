@@ -20,13 +20,29 @@
 .avatar-float[data-activity="error"] .avatar-float-ring,.avatar-float-modal[data-activity="error"] .avatar-float-ring{background:radial-gradient(circle,#4a1720 20%,#d84054 55%,#ffd1d7 75%,transparent 76%);box-shadow:0 0 24px #d8405470}
 .avatar-float[data-activity="warning"] .avatar-float-ring,.avatar-float-modal[data-activity="warning"] .avatar-float-ring{background:radial-gradient(circle,#533014 20%,#e18b28 55%,#ffe0b0 75%,transparent 76%);box-shadow:0 0 24px #e18b2870}
 .avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:query-symbol-spin 8s linear infinite}
-.avatar-float-modal{position:fixed;right:max(16px,calc(50vw - 245px + 16px));bottom:96px;z-index:96;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100dvh - 220px));min-height:340px;display:flex;flex-direction:column;background:#fff;color:#17142f;border:1px solid #ddd5e9;border-radius:24px;box-shadow:0 24px 60px #0006;overflow:hidden}
+.avatar-float-modal{position:fixed;right:max(16px,calc(50vw - 245px + 16px));bottom:96px;z-index:96;width:min(380px,calc(100vw - 32px));height:min(520px,calc(100dvh - 220px));min-height:340px;display:flex;flex-direction:column;background:#fff;color:#17142f;border:1px solid #ddd5e9;border-radius:24px;box-shadow:0 24px 60px #0006;overflow:hidden;transition:width .25s ease,height .25s ease,top .25s ease,right .25s ease,left .25s ease,transform .25s ease}
+/* Vista maximizada: modal grande y centrada, con el avatar de cuerpo
+ * entero bien visible. En PC ocupa ~90vw x 90vh (hasta 960x900 px);
+ * en pantallas chicas casi toda la pantalla. La flotación suave en
+ * espera (PR #37, avatar-idle-float/glow) queda pausada acá: el anillo
+ * no anima mientras la modal está maximizada. */
+.avatar-float-modal--maximized{left:50%;right:auto;top:5dvh;bottom:auto;transform:translateX(-50%);width:min(960px,92vw);height:min(900px,90dvh);min-height:0}
+.avatar-float-hero{display:none;align-items:center;justify-content:center;flex:0 0 auto;padding:16px 16px 4px;background:#000}
+.avatar-float-hero-img{display:block;height:300px;width:auto;max-width:100%;object-fit:contain}
+.avatar-float-modal--maximized .avatar-float-hero{display:flex}
+.avatar-float-modal--maximized .avatar-float-hero-img{height:min(44dvh,420px)}
+.avatar-float-modal--maximized .avatar-float-ring{animation:none}
+@media(max-width:640px){
+  .avatar-float-modal--maximized{left:8px;right:8px;top:8px;bottom:8px;transform:none;width:auto;height:auto}
+  .avatar-float-modal--maximized .avatar-float-hero-img{height:min(38dvh,320px)}
+}
 .avatar-float-modal[hidden]{display:none}
 .avatar-float-header{display:flex;align-items:center;gap:12px;padding:14px;border-bottom:1px solid #eee9f7}
 .avatar-float-identity{min-width:0;flex:1}
 .avatar-float-identity strong{display:block;font-size:15px}
 .avatar-float-status{font-size:12px;color:#167249}
-.avatar-float-close{background:#f3f1fb;border-radius:50%;width:36px;height:36px;font-size:22px;line-height:1;color:#17142f}
+.avatar-float-close,.avatar-float-maximize{background:#f3f1fb;border-radius:50%;width:36px;height:36px;font-size:22px;line-height:1;color:#17142f}
+.avatar-float-maximize{font-size:18px}
 .avatar-float-messages{flex:1;min-height:120px;overflow:auto;padding:14px;font-size:13px;line-height:1.5}
 .avatar-float-messages:empty::before{content:"Escribí tu consulta abajo y DPIA te responde acá. El chat completo y el historial siguen en Consultar.";color:#85819c}
 .avatar-float-actions{display:flex;gap:8px;padding:0 14px 10px}
@@ -36,7 +52,7 @@
 .avatar-float-form button[type="submit"]{background:#3225cf;color:#fff;border-radius:50%;width:42px;height:42px;font-size:18px;flex:0 0 42px}
 html[data-theme="dark"] .avatar-float-modal{background:#241d3f;color:#f4f0ff;border-color:#65527c}
 html[data-theme="dark"] .avatar-float-header,html[data-theme="dark"] .avatar-float-form{border-color:#3d335c}
-html[data-theme="dark"] .avatar-float-close,html[data-theme="dark"] .avatar-float-actions button{background:#332a55;color:#f4f0ff}
+html[data-theme="dark"] .avatar-float-close,html[data-theme="dark"] .avatar-float-maximize,html[data-theme="dark"] .avatar-float-actions button{background:#332a55;color:#f4f0ff}
 html[data-theme="dark"] .avatar-float-form input{background:#19132c;color:#f4f0ff;border-color:#65527c}
 html[data-theme="dark"] .avatar-float-status{color:#5cdda2}
-@media(prefers-reduced-motion:reduce){.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:none}}
+@media(prefers-reduced-motion:reduce){.avatar-float[data-activity="running"] img,.avatar-float-modal[data-activity="running"] img{animation:none}.avatar-float-modal{transition:none}}

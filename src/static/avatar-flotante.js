@@ -33,6 +33,28 @@
     document.querySelectorAll('img.avatar-img').forEach((img) => { img.src = faceSrc; });
   }
 
+  const maximizeBtn = document.getElementById('avatarFloatMaximize');
+  const heroImg = document.getElementById('avatarFloatHeroImg');
+  // Avatar grande de cuerpo entero para la vista maximizada: usa
+  // DPIA_AVATAR_SRC (avatar-asistente.js), nunca la cara recortada.
+  // El img del héroe no tiene clase avatar-img, así el bucle de arriba
+  // que pone la cara en los círculos pequeños no lo toca.
+  const fullSrc = window.DPIA_AVATAR_SRC || '/static/images/avatar-asistente.jpg';
+  if (heroImg && fullSrc) heroImg.src = fullSrc;
+
+  function setMaximized(on) {
+    modal.classList.toggle('avatar-float-modal--maximized', on);
+    modal.setAttribute('aria-modal', on ? 'true' : 'false');
+    if (maximizeBtn) {
+      maximizeBtn.setAttribute('aria-expanded', String(on));
+      maximizeBtn.setAttribute('aria-label', on ? 'Restaurar tamaño' : 'Maximizar');
+      maximizeBtn.title = on ? 'Restaurar tamaño' : 'Maximizar';
+      maximizeBtn.textContent = on ? '🗗' : '⛶';
+    }
+  }
+  function isMaximized() { return modal.classList.contains('avatar-float-modal--maximized'); }
+  maximizeBtn?.addEventListener('click', () => setMaximized(!isMaximized()));
+
   const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
   function syncState() {
     const art = document.querySelector('.consult-art');
@@ -65,6 +87,7 @@
     input?.focus();
   }
   function close() {
+    setMaximized(false);
     modal.hidden = true;
     btn.hidden = false;
     btn.setAttribute('aria-expanded', 'false');
