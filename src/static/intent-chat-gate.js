@@ -340,11 +340,8 @@
       const preview=node('details','',detail);preview.dataset.businessDetail='request-'+operation;
       preview.open=expanded.has(preview.dataset.businessDetail);
       node('summary','Ver solicitud a Agents',preview);
-      const raw=node('pre',JSON.stringify(evidence.request_preview,null,2),preview);
+      const raw=node('pre',typeof evidence.request_preview==='string'?evidence.request_preview:JSON.stringify(evidence.request_preview,null,2),preview);
       raw.style.whiteSpace='pre-wrap';raw.style.overflowWrap='anywhere';
-      const next=action('Continuar',()=>continueOperation(operation),controls);
-      next.disabled=true;
-      node('small','Envío pendiente de integración con Agents.',preview);
      }
      if(assessment){
       const evaluationDetail=node('details','',detail);evaluationDetail.dataset.businessDetail='evaluation-'+operation;
