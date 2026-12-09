@@ -21,7 +21,10 @@
  * la modal aunque el listener directo no se haya atado. "Abrir chat
  * completo" también tiene respaldo: si window.show no existe o falla,
  * muestra #consultPage directamente.
- * (La maximización de la modal va en OTRO PR aparte, no en este.) */
+ *
+ * MAXIMIZAR (PR #39, rebase 2026-12-09 sobre master 8a2b7720): la modal se
+ * puede maximizar con #avatarFloatMaximize; en vista maximizada se muestra
+ * el avatar grande de cuerpo entero (.avatar-float-hero, DPIA_AVATAR_SRC). */
 (() => {
   // Respaldo delegado (se registra siempre, aunque init falle): si el
   // listener directo no corrió, el clic en el documento igual abre o
@@ -40,6 +43,11 @@
         modal.hidden = true;
         btn.hidden = false;
         btn.setAttribute('aria-expanded', 'false');
+        try {
+          modal.classList.remove('avatar-float-modal--maximized');
+          const mx = document.getElementById('avatarFloatMaximize');
+          if (mx) { mx.setAttribute('aria-expanded', 'false'); mx.setAttribute('aria-label', 'Maximizar'); mx.title = 'Maximizar'; mx.textContent = '⛶'; }
+        } catch (_) {}
       }
     } catch (_) { /* el clic no debe romper nunca la página */ }
   });
@@ -67,6 +75,30 @@
         document.querySelectorAll('img.avatar-img').forEach((img) => { img.src = faceSrc; });
       } catch (_) {}
     }
+    // Maximizar (PR #39): botón en la cabecera de la modal. El héroe
+    // muestra el avatar grande de cuerpo entero (DPIA_AVATAR_SRC), nunca
+    // la cara recortada: su img no tiene clase avatar-img, así el bucle
+    // de arriba que pone la cara en los círculos pequeños no lo toca.
+    const maximizeBtn = document.getElementById('avatarFloatMaximize');
+    const heroImg = document.getElementById('avatarFloatHeroImg');
+    try {
+      const fullSrc = window.DPIA_AVATAR_SRC || '/static/images/avatar-asistente.jpg';
+      if (heroImg && fullSrc) heroImg.src = fullSrc;
+    } catch (_) {}
+    function setMaximized(on) {
+      try {
+        modal.classList.toggle('avatar-float-modal--maximized', on);
+        modal.setAttribute('aria-modal', on ? 'true' : 'false');
+        if (maximizeBtn) {
+          maximizeBtn.setAttribute('aria-expanded', String(on));
+          maximizeBtn.setAttribute('aria-label', on ? 'Restaurar tamaño' : 'Maximizar');
+          maximizeBtn.title = on ? 'Restaurar tamaño' : 'Maximizar';
+          maximizeBtn.textContent = on ? '🗗' : '⛶';
+        }
+      } catch (_) {}
+    }
+    function isMaximized() { try { return modal.classList.contains('avatar-float-modal--maximized'); } catch (_) { return false; } }
+    try { maximizeBtn?.addEventListener('click', (e) => { if (e) e.stopPropagation(); setMaximized(!isMaximized()); }); } catch (_) {}
     const ACTIVITY_LABEL = { running: 'Buscando…', success: 'Listo', error: 'Hubo un error', warning: 'Revisá los resultados' };
     function syncState() {
       try {
@@ -109,6 +141,7 @@
     }
     function close(e) {
       if (e) e.stopPropagation();
+      try { setMaximized(false); } catch (_) {}
       modal.hidden = true;
       btn.hidden = false;
       btn.setAttribute('aria-expanded', 'false');

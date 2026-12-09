@@ -14,7 +14,15 @@
       <strong id="avatarFloatTitle">DPIA · Asistente</strong>
       <span id="avatarFloatStatus" class="avatar-float-status" role="status">En línea</span>
     </div>
+    <button id="avatarFloatMaximize" class="avatar-float-maximize" type="button" aria-label="Maximizar" aria-expanded="false" title="Maximizar">⛶</button>
     <button id="avatarFloatClose" class="avatar-float-close" type="button" aria-label="Cerrar chat">×</button>
+  </div>
+  <!-- Avatar grande de cuerpo entero: solo se ve con la modal maximizada.
+    No lleva la clase avatar-img a propósito: avatar-flotante.js pone la
+    cara recortada en todos los img.avatar-img, y este debe seguir siendo
+    el cuerpo entero (DPIA_AVATAR_SRC / avatar-asistente.jpg). -->
+  <div class="avatar-float-hero" id="avatarFloatHero">
+    <img id="avatarFloatHeroImg" class="avatar-float-hero-img" src="/static/images/avatar-asistente.jpg" alt="Asistente DPIA">
   </div>
   <div id="avatarFloatMessages" class="avatar-float-messages" role="log" aria-live="polite"></div>
   <div class="avatar-float-actions">
