@@ -51,6 +51,17 @@
  * de pantalla (tarjeta blanca de 380 px en PC, con fondo oscuro
  * detrás), como la modal de Dam y como la modal de chat. ANTES era
  * inset:0 a pantalla completa y quedaba horrible.
+ * VISOR DESLIZABLE + VIDEO (2026-12-09, pedido de Mauri): en móvil la
+ * tarjeta también es de 380 px (antes width:100%); el visor muestra
+ * el video en loop de 6 s en modo cara (antes solo foto fija) y se
+ * puede deslizar hacia abajo para ver el cuerpo entero y hacia arriba
+ * para volver a solo la cara/hombros, con Pointer Events sobre la
+ * imagen o con el tirador (role=slider) y las flechas del teclado,
+ * todo dentro de la web. Flotar fuera de la app como Dam es imposible
+ * en web: exige una app Android nativa con permiso de overlay.
+ * Además el logo de Mi agente (.agent-logo, creado dinámicamente
+ * después de init) ahora también recibe la cara y el video en loop:
+ * antes el observador solo le ataba el clic y siempre quedaba fijo.
  * ARREGLO LOOP (2026-12-09): la página se quedaba en negro y el clic no
  * se capturaba porque syncState() escribía data-activity / data-active
  * en el botón y en la modal, y el MutationObserver observaba todo
@@ -79,9 +90,11 @@
     if (!btn || !e.target) return;
     try {
       if (btn.contains(e.target) && (!viewer || viewer.hidden)) {
-        if (viewer) viewer.hidden = false;
-        btn.hidden = true;
-        btn.setAttribute('aria-expanded', 'true');
+        // Abrir con openFaceViewer() cuando init ya corrió: así el
+        // visor arranca en cara con el video en loop. Si init no
+        // corrió (respaldo), mostrarlo directo como antes.
+        if (window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__) { window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__(); }
+        else { if (viewer) viewer.hidden = false; btn.hidden = true; btn.setAttribute('aria-expanded', 'true'); }
       } else if ((!viewer || viewer.hidden) && e.target.closest && e.target.closest('.consult-art, .agent-logo')) {
         // CUALQUIER avatar abre el mismo visor de cara: el orbe de
         // Consultar y el logo del agente eran <div> sin listener y no
@@ -98,9 +111,8 @@
             if (mx) { mx.setAttribute('aria-expanded', 'false'); mx.setAttribute('aria-label', 'Maximizar'); mx.title = 'Maximizar'; mx.textContent = '⛶'; }
           }
         } catch (_) {}
-        if (viewer) viewer.hidden = false;
-        btn.hidden = true;
-        btn.setAttribute('aria-expanded', 'true');
+        if (window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__) { window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__(); }
+        else { if (viewer) viewer.hidden = false; btn.hidden = true; btn.setAttribute('aria-expanded', 'true'); }
       } else if (viewer && !viewer.hidden && e.target.closest && e.target.closest('#avatarFaceViewerOpenChat')) {
         // Respaldo delegado del botón "Abrir chat": cierra el visor y
         // abre la modal de chat existente (el listener directo hace lo
@@ -110,9 +122,10 @@
         btn.hidden = true;
         btn.setAttribute('aria-expanded', 'true');
       } else if (viewer && !viewer.hidden && (e.target === viewer || (e.target.closest && e.target.closest('#avatarFaceViewerClose')))) {
-        viewer.hidden = true;
-        btn.hidden = false;
-        btn.setAttribute('aria-expanded', 'false');
+        // Cerrar con closeFaceViewer() cuando init ya corrió: pausa
+        // el video del visor y vuelve a la cara. Si no, como antes.
+        if (window.__DPIA_AVATAR_FLOAT_CLOSE_VIEWER__) { window.__DPIA_AVATAR_FLOAT_CLOSE_VIEWER__(); }
+        else { viewer.hidden = true; btn.hidden = false; btn.setAttribute('aria-expanded', 'false'); }
       } else if (modal && e.target.closest && e.target.closest('#avatarFloatClose') && !modal.hidden) {
         modal.hidden = true;
         btn.hidden = false;
@@ -139,6 +152,7 @@
     const btn = document.getElementById('avatarFloatBtn');
     if (!viewer || !btn || !viewer.hidden) return;
     e.preventDefault();
+    if (window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__) { try { window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__(); } catch (_) {} return; }
     try { viewer.hidden = false; } catch (_) {}
     try { btn.hidden = true; btn.setAttribute('aria-expanded', 'true'); } catch (_) {}
   });
@@ -181,6 +195,35 @@
         });
       } catch (_) {}
     }
+    // Avatares creados DESPUÉS de init (el logo de Mi agente se crea
+    // en agent.js al abrir esa pantalla): ponerles la cara recortada
+    // y el video en loop, igual que a los que ya existían en init.
+    // Antes el observador solo les ataba el clic y el logo quedaba
+    // siempre en foto fija. Idempotente por elemento
+    // (dataset.avatarLoopDone); upgradeImg() reemplaza el img por un
+    // <video>, así un segundo pase ya no lo encuentra como img. No
+    // escribe data-activity/data-active: no toca el arreglo loop
+    // (PR #40) ni la lógica de estados. Se define acá pero solo se
+    // llama después de init (el observador dispara más tarde), así
+    // que puede usar faceSrc y loopVideos, declarados más abajo.
+    function upgradeNewAvatars() {
+      try {
+        document.querySelectorAll('img.avatar-img').forEach((img) => {
+          if (!img || img.dataset.avatarLoopDone) return;
+          img.dataset.avatarLoopDone = '1';
+          if (faceSrc) {
+            img.src = faceSrc;
+            img.dataset.avatarCrop = window.DPIA_AVATAR_CARA_SRC ? 'cara' : 'cuerpo';
+          }
+          try {
+            if (window.DPIA_AVATAR_LOOP && window.DPIA_AVATAR_LOOP.available && window.DPIA_AVATAR_LOOP.available()) {
+              const v = window.DPIA_AVATAR_LOOP.upgradeImg(img);
+              if (v) loopVideos.push(v);
+            }
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
     bindAvatarTriggers();
     // El logo del agente se crea al abrir Mi agente (después de init):
     // observar solo altas de nodos y atar los nuevos avatares. Solo
@@ -190,7 +233,7 @@
     try {
       if (document.body && !window.__DPIA_AVATAR_FLOAT_TRIGGERS_OBSERVED__) {
         window.__DPIA_AVATAR_FLOAT_TRIGGERS_OBSERVED__ = true;
-        new MutationObserver(() => { try { bindAvatarTriggers(); } catch (_) {} }).observe(document.body, { subtree: true, childList: true });
+        new MutationObserver(() => { try { bindAvatarTriggers(); upgradeNewAvatars(); } catch (_) {} }).observe(document.body, { subtree: true, childList: true });
       }
     } catch (_) {}
 
@@ -206,6 +249,7 @@
     if (faceSrc) {
       try {
         document.querySelectorAll('img.avatar-img').forEach((img) => {
+          img.dataset.avatarLoopDone = '1';
           img.src = faceSrc;
           // Marcar de dónde viene la imagen: si es la cara recortada
           // ('cara') se ve tal cual; si falta y cayó al cuerpo entero
@@ -219,16 +263,80 @@
     // (cabeza + hombros, fondo blanco), sin chat debajo. Su img NO lleva
     // clase avatar-img a propósito: el bucle de arriba pone la cara
     // ajustada en los círculos pequeños y no debe tocar el visor.
+    // VIDEO EN EL VISOR (2026-12-09): en modo cara el visor muestra el
+    // video en loop de 6 s (upgradeImg, misma clase y tamaño, foto
+    // como póster y vuelta a foto fija si falla o si el autoplay queda
+    // bloqueado). DESLIZABLE: viewerCrop 0 = solo cara/hombros,
+    // 1 = cuerpo entero (foto fija de DPIA_AVATAR_BLANCO_SRC, la misma
+    // del héroe maximizado; el loop es solo de la cara).
     const viewer = document.getElementById('avatarFaceViewer');
     const viewerImg = document.getElementById('avatarFaceViewerImg');
+    const viewerCard = viewer ? viewer.querySelector('.avatar-face-viewer-card') : null;
+    const viewerMedia = document.getElementById('avatarFaceViewerMedia');
+    const viewerHandle = document.getElementById('avatarFaceViewerHandle');
+    const viewerHandleText = document.getElementById('avatarFaceViewerHandleText');
+    const faceLargeSrc = window.DPIA_AVATAR_CARA_GRANDE_SRC || faceSrc;
+    const fullBodySrc = window.DPIA_AVATAR_BLANCO_SRC || window.DPIA_AVATAR_SRC || '/static/images/avatar-asistente-fondo-blanco.jpg';
+    let viewerCrop = 0;
+    let viewerVideo = null;
     try {
-      const faceLargeSrc = window.DPIA_AVATAR_CARA_GRANDE_SRC || faceSrc;
       if (viewerImg && faceLargeSrc) viewerImg.src = faceLargeSrc;
     } catch (_) {}
+    function viewerLoopAvailable() {
+      try { return !!(window.DPIA_AVATAR_LOOP && window.DPIA_AVATAR_LOOP.available && window.DPIA_AVATAR_LOOP.available()); } catch (_) { return false; }
+    }
+    function restoreViewerImg() {
+      // Volver a la foto fija: pausar el video del visor y poner de
+      // nuevo el img original en su lugar (upgradeImg solo restaura
+      // ante error o sin fotogramas; acá lo hacemos al cerrar o al
+      // pasar a cuerpo entero, para no dejar un video oculto sonando).
+      try { if (viewerVideo) { try { viewerVideo.pause(); } catch (_) {} } } catch (_) {}
+      try {
+        if (viewerVideo && viewerVideo.parentNode && viewerImg) viewerVideo.parentNode.replaceChild(viewerImg, viewerVideo);
+      } catch (_) {}
+      viewerVideo = null;
+    }
+    function applyViewerVideo() {
+      // Solo en modo cara y si el img sigue en el DOM: upgradeImg()
+      // lo reemplaza por el <video> con su misma clase
+      // (avatar-face-viewer-img), así hereda el tamaño del CSS.
+      if (viewerCrop !== 0 || viewerVideo || !viewerImg || !viewerImg.parentNode) return;
+      try {
+        if (!viewerLoopAvailable()) return;
+        const v = window.DPIA_AVATAR_LOOP.upgradeImg(viewerImg);
+        if (v) viewerVideo = v;
+      } catch (_) {}
+    }
+    function setViewerCrop(v) {
+      const next = v >= 0.5 ? 1 : 0;
+      const changed = next !== viewerCrop;
+      viewerCrop = next;
+      try {
+        if (viewerCard) viewerCard.classList.toggle('avatar-face-viewer--full', next === 1);
+        if (viewerHandle) {
+          viewerHandle.setAttribute('aria-valuenow', String(next));
+          viewerHandle.setAttribute('aria-valuetext', next === 1 ? 'Cuerpo entero' : 'Solo la cara');
+        }
+        if (viewerHandleText) viewerHandleText.textContent = next === 1 ? 'Deslizá hacia arriba para ver solo la cara' : 'Deslizá hacia abajo para ver el cuerpo entero';
+      } catch (_) {}
+      if (!changed) return;
+      try {
+        if (next === 1) {
+          restoreViewerImg();
+          if (viewerImg && fullBodySrc) viewerImg.src = fullBodySrc;
+        } else {
+          if (viewerImg && faceLargeSrc) viewerImg.src = faceLargeSrc;
+          applyViewerVideo();
+        }
+      } catch (_) {}
+      try { syncState(); } catch (_) {}
+    }
     function openFaceViewer(e) {
       if (e) e.stopPropagation();
       try { if (viewer) viewer.hidden = false; } catch (_) {}
       try { btn.hidden = true; btn.setAttribute('aria-expanded', 'true'); } catch (_) {}
+      // Al abrir, siempre arranca en cara/hombros con el video en loop.
+      try { setViewerCrop(0); applyViewerVideo(); } catch (_) {}
       // El botón flotante ya no abre la modal de chat (open(), PR #48),
       // así que syncState() no corría al tocarlo: al abrir/cerrar el
       // visor se evalúa igual si el loop debe pausarse (trabajando) o
@@ -238,10 +346,78 @@
     }
     function closeFaceViewer(e) {
       if (e) e.stopPropagation();
+      try { restoreViewerImg(); viewerCrop = 0; if (viewerCard) viewerCard.classList.remove('avatar-face-viewer--full'); if (viewerImg && faceLargeSrc) viewerImg.src = faceLargeSrc; } catch (_) {}
       try { if (viewer) viewer.hidden = true; } catch (_) {}
       try { btn.hidden = false; btn.setAttribute('aria-expanded', 'false'); btn.focus(); } catch (_) {}
       try { syncState(); } catch (_) {}
     }
+    // Puentes para los respaldos delegados del documento (arriba): que
+    // abrir/cerrar desde ahí también pasen por el video y el crop.
+    try { window.__DPIA_AVATAR_FLOAT_OPEN_VIEWER__ = openFaceViewer; window.__DPIA_AVATAR_FLOAT_CLOSE_VIEWER__ = closeFaceViewer; } catch (_) {}
+    // DESLIZAR EL VISOR: arrastrar la imagen hacia abajo = cuerpo
+    // entero, hacia arriba = solo la cara. Pointer Events (ratón +
+    // táctil). Un toque corto (<8 px) no cambia nada, así no se rompe
+    // el clic; después de un arrastre, el clic del tirador se suprime
+    // una vez para no deshacer el cambio. Durante el arrastre la
+    // imagen se mueve un poco como respuesta visual y al soltar se
+    // acomoda en cara o cuerpo entero. No toca data-activity ni
+    // data-active ni el MutationObserver de estados.
+    let viewerDrag = null;
+    let viewerSuppressClick = false;
+    function viewerDragStart(e) {
+      if (!viewer || viewer.hidden || !viewerMedia) return;
+      viewerSuppressClick = false; // un gesto nuevo no hereda el del anterior
+      try {
+        const y = (e.clientY !== undefined) ? e.clientY : null;
+        if (y === null || y === undefined) return;
+        viewerDrag = { startY: y, moved: 0 };
+        try { viewerMedia.style.transition = 'none'; } catch (_) {}
+        try { if (e.pointerId !== undefined && viewerMedia.setPointerCapture) viewerMedia.setPointerCapture(e.pointerId); } catch (_) {}
+        if (e.cancelable) e.preventDefault();
+      } catch (_) {}
+    }
+    function viewerDragMove(e) {
+      if (!viewerDrag) return;
+      try {
+        const y = (e.clientY !== undefined) ? e.clientY : null;
+        if (y === null || y === undefined) return;
+        const dy = y - viewerDrag.startY;
+        viewerDrag.moved = dy;
+        if (viewerMedia) viewerMedia.style.transform = 'translateY(' + Math.max(-40, Math.min(40, dy * 0.25)) + 'px)';
+        if (e.cancelable) e.preventDefault();
+      } catch (_) {}
+    }
+    function viewerDragEnd() {
+      if (!viewerDrag) return;
+      const dy = viewerDrag.moved;
+      viewerDrag = null;
+      try { if (viewerMedia) { viewerMedia.style.transition = ''; viewerMedia.style.transform = ''; } } catch (_) {}
+      try {
+        if (Math.abs(dy) < 8) return;
+        viewerSuppressClick = true;
+        setViewerCrop(dy > 0 ? 1 : 0);
+      } catch (_) {}
+    }
+    try {
+      if (viewerMedia) {
+        viewerMedia.addEventListener('pointerdown', viewerDragStart);
+        viewerMedia.addEventListener('pointermove', viewerDragMove);
+        viewerMedia.addEventListener('pointerup', viewerDragEnd);
+        viewerMedia.addEventListener('pointercancel', viewerDragEnd);
+      }
+      if (viewerHandle) {
+        viewerHandle.addEventListener('click', (e) => {
+          if (e) e.stopPropagation();
+          if (viewerSuppressClick) { viewerSuppressClick = false; return; }
+          try { setViewerCrop(viewerCrop === 1 ? 0 : 1); } catch (_) {}
+        });
+        viewerHandle.addEventListener('keydown', (e) => {
+          if (!e) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); try { setViewerCrop(1); } catch (_) {} }
+          else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); try { setViewerCrop(0); } catch (_) {} }
+        });
+      }
+    } catch (_) {}
     try { document.getElementById('avatarFaceViewerClose')?.addEventListener('click', closeFaceViewer); } catch (_) {}
     // Botón "Abrir chat" del visor (debajo de la cara): cierra el visor
     // y abre la modal de chat existente reutilizando open() — no duplica
@@ -250,6 +426,7 @@
     // abajo en init; las declaraciones de función se elevan (hoisting).
     function openChatFromViewer(e) {
       if (e) e.stopPropagation();
+      try { restoreViewerImg(); viewerCrop = 0; if (viewerCard) viewerCard.classList.remove('avatar-face-viewer--full'); if (viewerImg && faceLargeSrc) viewerImg.src = faceLargeSrc; } catch (_) {}
       try { if (viewer) viewer.hidden = true; } catch (_) {}
       try { open(); } catch (_) {}
     }
@@ -344,6 +521,17 @@
               if (pr && pr.catch) pr.catch(() => {});
             }
           });
+          // El video del visor también se pausa al trabajar (o si el
+          // visor está cerrado o en cuerpo entero, donde no hay video)
+          // y se reanuda solo con el visor abierto en modo cara.
+          if (viewerVideo) {
+            const showViewerVideo = viewer && !viewer.hidden && viewerCrop === 0;
+            if (busy || !showViewerVideo) { if (!viewerVideo.paused) viewerVideo.pause(); }
+            else if (viewerVideo.paused && viewerVideo.readyState >= 2) {
+              const pr = viewerVideo.play();
+              if (pr && pr.catch) pr.catch(() => {});
+            }
+          }
         } catch (_) {}
       } catch (_) {
       } finally { syncing = false; }

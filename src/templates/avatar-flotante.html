@@ -25,11 +25,19 @@
   (botón flotante, cabecera de la modal, orbe de Consultar, logo del
   agente). Cerrar con la X, con Escape o tocando fuera de la tarjeta.
   El botón "Abrir chat" (debajo de la cara, sin taparla) cierra el
-  visor y abre la modal de chat existente. -->
+  visor y abre la modal de chat existente.
+  VISOR DESLIZABLE (2026-12-09): la cara se puede deslizar hacia
+  abajo para ver el cuerpo entero y hacia arriba para volver a solo
+  la cara/hombros, con el tirador o arrastrando la imagen, dentro de
+  la misma web. En modo cara el visor muestra el video en loop de 6 s;
+  en cuerpo entero muestra la foto fija de cuerpo entero. -->
 <div id="avatarFaceViewer" class="avatar-face-viewer" hidden role="dialog" aria-modal="true" aria-label="Asistente DPIA">
   <div class="avatar-face-viewer-card">
     <button id="avatarFaceViewerClose" class="avatar-face-viewer-close" type="button" aria-label="Cerrar">×</button>
-    <img id="avatarFaceViewerImg" class="avatar-face-viewer-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Asistente DPIA">
+    <div class="avatar-face-viewer-media" id="avatarFaceViewerMedia">
+      <div class="avatar-face-viewer-handle" id="avatarFaceViewerHandle" role="slider" tabindex="0" aria-label="Deslizar para ver el cuerpo entero o solo la cara" aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-valuetext="Solo la cara"><span id="avatarFaceViewerHandleText">Deslizá hacia abajo para ver el cuerpo entero</span></div>
+      <img id="avatarFaceViewerImg" class="avatar-face-viewer-img" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="Asistente DPIA">
+    </div>
     <button id="avatarFaceViewerOpenChat" class="avatar-face-viewer-open-chat" type="button">Abrir chat</button>
   </div>
 </div>
