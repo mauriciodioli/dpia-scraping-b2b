@@ -2,6 +2,12 @@
 
 Business intelligence and research microservice for the [DPIA platform](https://dpia.site).
 
+## Microservices, infrastructure and security
+
+DPIA B2B participates in the Dockerized microservices architecture on AWS, with platform-level Nginx reverse proxy and HTTPS/TLS. Signed internal service requests, ownership checks, authorization, idempotency and transactional persistence protect business workflows.
+
+This describes the platform architecture; live infrastructure and security effectiveness have not been independently audited for this README. Internal addresses, credentials and deployment secrets are intentionally omitted.
+
 ## Overview
 
 This service connects business objectives with structured research and business preparation workflows. It integrates with DPIA Agents to obtain evidence-backed results, track progress and support commercial decision-making.
