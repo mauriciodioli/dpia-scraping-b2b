@@ -18,6 +18,7 @@ import pytest
 from flask import Flask
 from sqlalchemy import Boolean, Column, DateTime, Integer, Numeric, String, Table, Text, inspect, text
 
+from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
 from model.publicaciones.publicaciones import Publicacion
 from model.image import Image
 from model.publicaciones.publicacion_imagen_video import Public_imagen_video
@@ -70,7 +71,7 @@ BUSINESS_ID = str(uuid4())
 
 
 def _publication(owner, publication_id, title='Micrositio de prueba'):
-    return Publicacion(owner, title, 'business-' + hashlib.sha256(f'{owner}:{BUSINESS_ID}'.encode()).hexdigest(), 'Servicios', None,
+    return Publicacion(owner, title, '', 'Servicios', None,
                        'owner@example.com', 'Descripción.', 'black', 'black',
                        datetime.now(timezone.utc).replace(tzinfo=None), 'ACTIVO',
                        '00100', False, '')
@@ -122,7 +123,7 @@ def app(monkeypatch):
             pytest.fail('Use an empty database dedicated to these tests')
         db.metadata.create_all(db.engine, tables=[Usuario.__table__, Publicacion.__table__,
                                                   CATALOG_TABLE, CATALOG_CATEGORY_TABLE, SUBSCRIPTION_TABLE,
-                                                  Image.__table__, Public_imagen_video.__table__])
+                                                  Image.__table__, Public_imagen_video.__table__, PublicacionIdempotencia.__table__])
         with get_db_session() as session:
             owner = Usuario('owner@example.com')
             owner.id = 1
@@ -134,12 +135,17 @@ def app(monkeypatch):
             publication.id = 9
             foreign = _publication(2, 10, 'Micrositio ajeno')
             foreign.id = 10
+            for post in (publication, foreign):
+                post.idempotencias.append(PublicacionIdempotencia(
+                    origen='B2B',
+                    clave_idempotencia='business-' + hashlib.sha256(f'{post.user_id}:{BUSINESS_ID}'.encode()).hexdigest(),
+                ))
             session.add_all([owner, other, inactive, publication, foreign])
     yield app
     with app.app_context():
         db.metadata.drop_all(db.engine, tables=[Usuario.__table__, Publicacion.__table__,
                                                 CATALOG_TABLE, CATALOG_CATEGORY_TABLE, SUBSCRIPTION_TABLE,
-                                                  Image.__table__, Public_imagen_video.__table__])
+                                                  Image.__table__, Public_imagen_video.__table__, PublicacionIdempotencia.__table__])
 
 
 def send(app, body, *, signed=True, content_type=None):
