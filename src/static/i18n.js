@@ -71,7 +71,7 @@ Object.assign(DPIA_TRANSLATIONS,{
    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
    let node;
    while((node=walker.nextNode())){
-    if(node.parentElement?.closest('script,style,[data-catalog-name],[data-i18n]'))continue;
+    if(node.parentElement?.closest('script,style,[data-catalog-name],[data-i18n],[data-i18n-verbatim]'))continue;
     const current=node.nodeValue;
     const previous=sourceText.get(node);
     if(!previous||current!==previous.rendered)sourceText.set(node,{original:current,rendered:current});
@@ -733,4 +733,41 @@ Object.assign(DPIA_TRANSLATIONS, {
  'Creando micrositio…':['Creating microsite…','Tworzenie mikrowitryny…','Creazione del microsito…'],
  'Ámbito sugerido':['Suggested interest','Sugerowany obszar','Ambito suggerito'],
  'Categoría sugerida':['Suggested category','Sugerowana kategoria','Categoria suggerita']
+});
+
+
+Object.assign(DPIA_TRANSLATIONS, {
+ 'Relacionar productos, insumos y proveedores':['Link products, inputs and suppliers','Powiąż produkty, surowce i dostawców','Collega prodotti, materiali e fornitori'],
+ 'Falta una relación operativa entre proveedores, insumos y productos.':['Suppliers, inputs and products still need to be linked.','Dostawcy, surowce i produkty wymagają powiązania.','Fornitori, materiali e prodotti devono ancora essere collegati.'],
+ 'Ver solicitud a Agents':['View request to Agents','Wyświetl żądanie wysłane do Agents','Visualizza la richiesta ad Agents'],
+ 'Tareas e intentos':['Tasks and attempts','Zadania i próby','Attività e tentativi'],
+ 'Evaluación del resultado':['Result assessment','Ocena wyniku','Valutazione del risultato'],
+ 'Sin confirmar':['Unconfirmed','Niepotwierdzone','Da confermare'],
+ 'Resultado de Agents':['Agents result','Wynik Agents','Risultato di Agents'],
+ 'Reintentar':['Retry','Ponów','Riprova'],
+ 'Pendiente':['Pending','Oczekujące','In sospeso'],
+ 'Lista para entrega':['Ready for delivery','Gotowa do dostarczenia','Pronta per la consegna'],
+ 'Aprobada':['Approved','Zatwierdzona','Approvata'],
+ 'Esperando operaciones:':['Waiting for operations:','Oczekiwanie na operacje:','In attesa delle operazioni:'],
+ 'No se confirmó la solicitud. Consultá el estado.':['The request was not confirmed. Check its status.','Nie potwierdzono żądania. Sprawdź jego stan.','La richiesta non è stata confermata. Controlla lo stato.'],
+ 'Faltan resultados de proveedores, productos o identidad comercial.':['Supplier, product or brand identity results are missing.','Brakuje wyników dotyczących dostawców, produktów lub tożsamości marki.','Mancano i risultati relativi a fornitori, prodotti o identità commerciale.'],
+ 'El agente no tiene presupuesto suficiente para preparar el negocio.':['The agent does not have enough budget to prepare the business.','Agent nie ma wystarczającego budżetu na przygotowanie firmy.','L’agente non dispone di budget sufficiente per preparare l’attività.'],
+ 'Pendientes de identificación o verificación':['Pending identification or verification','Do zidentyfikowania lub zweryfikowania','In attesa di identificazione o verifica'],
+ 'Proveedor sin comercio_id confirmado:':['Supplier without a confirmed commerce ID:','Dostawca bez potwierdzonego identyfikatora firmy:','Fornitore senza ID attività confermato:'],
+ 'Composición pendiente:':['Composition pending:','Brak składu:','Composizione in sospeso:'],
+ 'Unidad incompatible con el recurso existente:':['Unit incompatible with the existing input:','Jednostka niezgodna z istniejącym surowcem:','Unità incompatibile con il materiale esistente:'],
+ 'Precio de proveedor sin evidencia:':['Supplier price without evidence:','Cena dostawcy bez potwierdzenia:','Prezzo del fornitore senza riscontro:'],
+ 'Recurso pendiente:':['Input pending:','Brak surowca:','Materiale in sospeso:'],
+ 'Cantidad sin evidencia:':['Quantity without evidence:','Ilość bez potwierdzenia:','Quantità senza riscontro:'],
+ 'ID de publicación':['Publication ID','Identyfikator publikacji','ID pubblicazione'],
+ 'IDs de productos':['Product IDs','Identyfikatory produktów','ID prodotti'],
+ 'IDs de insumos':['Input IDs','Identyfikatory surowców','ID materiali'],
+ 'Clave de idempotencia':['Idempotency key','Klucz idempotencji','Chiave di idempotenza'],
+ 'No se confirmó el micrositio y su catálogo persistido.':['The microsite and its saved catalog could not be confirmed.','Nie potwierdzono mikrowitryny i jej zapisanego katalogu.','Impossibile confermare il microsito e il catalogo salvato.'],
+ 'Business devolvió datos que no se pudieron verificar.':['Business returned data that could not be verified.','Business zwrócił dane, których nie można zweryfikować.','Business ha restituito dati che non è stato possibile verificare.'],
+ 'La propuesta de relaciones comerciales no es válida.':['The proposed commercial relationships are invalid.','Proponowane powiązania handlowe są nieprawidłowe.','Le relazioni commerciali proposte non sono valide.'],
+ 'Faltan herramientas MCP autorizadas de Business para este agente.':['This agent is missing authorized Business MCP tools.','Temu agentowi brakuje autoryzowanych narzędzi MCP Business.','A questo agente mancano strumenti MCP autorizzati di Business.'],
+ 'La conexión de Business cambió desde el intento anterior.':['The Business connection changed since the previous attempt.','Połączenie z Business zmieniło się od poprzedniej próby.','La connessione a Business è cambiata dal tentativo precedente.'],
+ 'Hay datos pendientes para relacionar los productos, insumos y proveedores.':['Some information needed to link products, inputs and suppliers is pending.','Brakuje danych potrzebnych do powiązania produktów, surowców i dostawców.','Mancano dati per collegare prodotti, materiali e fornitori.'],
+ 'Business todavía no confirmó las relaciones comerciales guardadas.':['Business has not yet confirmed the saved commercial relationships.','Business nie potwierdził jeszcze zapisanych powiązań handlowych.','Business non ha ancora confermato le relazioni commerciali salvate.']
 });

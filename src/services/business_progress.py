@@ -40,6 +40,10 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
         if response.status_code in (400, 404, 409) and isinstance(data, dict):
             error = data.get('error')
             code = error.get('code') if isinstance(error, dict) else error
+            if operation_id == 13 and response.status_code == 409 and code in (
+                    'business_operation_continuation_unavailable', 'business_relationships_catalog_unverified',
+                    'business_relationships_mcp_required', 'business_relationships_mcp_target_changed'):
+                raise PreparationError(code, 409)
             if operation_id is not None and code in ('invalid_contract', 'invalid_request', 'unknown_operation'):
                 raise PreparationError('business_operation_continuation_unavailable', 409)
             if code in ('business_agent_required', 'business_budget_insufficient', 'agent_paused',

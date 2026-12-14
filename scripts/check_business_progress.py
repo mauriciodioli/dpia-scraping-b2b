@@ -136,6 +136,129 @@ def test_continuation_relay_keeps_operation_id_and_never_uses_legacy_fallback():
         transport.assert_called_once()
 
 
+def test_operation_13_preserves_explicit_unsupported_contract_without_fallback():
+    from types import SimpleNamespace
+
+    app = Flask(__name__)
+    app.config.update(SECRET_KEY='test-session', AGENTS_INTERNAL_URL='http://agents.test',
+                      PWA_ACTIVATION_SECRET=SECRET)
+    app.register_blueprint(intent_bp)
+    client = app.test_client()
+    with client.session_transaction() as state:
+        state['user_id'] = 7
+    payload = {'schedule_id': '57a74b01-8e37-4153-b76d-9aa6c3d42be2', 'operation_id': 13}
+    with patch('services.business_progress.requests.post', return_value=SimpleNamespace(
+        status_code=409, json=lambda: {'error': 'business_operation_continuation_unavailable'}
+    )) as transport:
+        response = client.post('/api/consultas/negocio/progreso', json=payload,
+                               headers={'X-DPIA-Action': 'continue-operation'})
+        assert response.status_code == 409
+        assert response.json['error'] == 'business_operation_continuation_unavailable'
+        transport.assert_called_once()
+        assert json.loads(transport.call_args.kwargs['data']) == {
+            'operation': 'continue_business', 'owner_id': 7, **payload,
+        }
+
+
+def test_relationships_modal_reuses_the_existing_execution_controls():
+    from pathlib import Path
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = """
+    <select id="languageSelect"><option value="es">ES</option><option value="en">EN</option><option value="pl">PL</option><option value="it">IT</option></select>
+    <div id="agentPage"><div class="page-head"></div></div>
+    <button id="preparePrompt"></button><textarea id="promptText"></textarea>
+    <div id="queryConversation"></div><div id="intentPromptSection"></div>
+    <div id="intentPromptDisplay"></div><div id="intentChatMessages"></div>
+    <div id="intentTaskPreview"></div><textarea id="intentChatInput"></textarea><label id="intentChatInputLabel"></label>
+    """
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    preview = 'Proveedor sin comercio_id confirmado: Molino Sur. Verificá la publicación 9 y el producto 101.'
+    operation = {'state': 'PENDING', 'continuation_supported': True,
+                 'can_continue': True, 'request_preview': preview}
+    plan = {'schedule': {'id': schedule}, 'job': {'state': 'DELIVERED'}, 'operations': {
+        '7': {'state': 'COMPLETED', 'text': 'Proveedores de la empresa existente'},
+        '10': {'state': 'COMPLETED', 'publication': {'publication_id': 9}},
+        '13': operation,
+    }, 'tasks': [{'id': 'inventory', 'operation_id': 13, 'state': 'COMPLETED',
+                  'tool': 'business_list_resources', 'attempts': [{'worker_id': 'mcp-worker'}]}]}
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page()
+        page.clock.install()
+        page.route('http://b2b.test/**', lambda route: route.fulfill(content_type='text/html', body=fixture))
+        page.goto('http://b2b.test/?business_schedule=' + schedule)
+        page.evaluate("""() => {
+          window.queryJourney='start';
+          window.queryMode='buscar';
+          window.currentEmail='owner@example.test';
+          window.calls=[];
+          window.fetch=(url,options)=>new Promise(resolve=>calls.push({url,options,resolve}));
+          window.reply=(index,body)=>calls[index].resolve({ok:true,json:async()=>({business:body})});
+        }""")
+        page.add_script_tag(path=root / 'src/static/i18n.js')
+        page.add_script_tag(path=root / 'src/static/intent-chat-gate.js')
+        open_modal = page.get_by_role('button', name='Preparando tu negocio')
+        modal = page.locator('#businessPrototype')
+        row = modal.locator('[data-business-operation="13"]')
+        open_modal.click()
+        page.evaluate('(plan) => reply(0,plan)', plan)
+        row.get_by_text('Ver solicitud a Agents', exact=True).click()
+        expect(row.locator('pre')).to_have_text(preview)
+        expect(row.locator('[data-state=pending]')).to_be_visible()
+        row.get_by_role('button', name='Continuar', exact=True).click()
+        expect(row.locator('.business-operation-spinner')).to_have_count(1)
+        expect(row.get_by_role('button', name='Continuar', exact=True)).to_have_count(0)
+        assert page.evaluate('JSON.parse(calls[1].options.body)') == {'schedule_id': schedule, 'operation_id': 13}
+        modal.get_by_role('button', name='Cerrar', exact=True).click()
+        open_modal.click()
+        assert page.evaluate('calls[2].url').endswith('?schedule_id=' + schedule)
+        operation.update(state='RUNNING', can_continue=False)
+        page.evaluate('(plan) => reply(2,plan)', plan)
+        expect(row.locator('[data-state=running]')).to_be_visible()
+        expect(row.locator('.business-operation-spinner')).to_have_count(1)
+
+        operation.pop('state')
+        operation.update(text='{"pendientes":["Proveedor sin comercio_id confirmado: Molino Sur"]}',
+                         assessment={'manager_decision': 'ACCEPT'})
+        page.clock.run_for(6500)
+        page.evaluate('(plan) => reply(3,plan)', plan)
+        expect(row.locator('[data-state=unconfirmed]')).to_be_visible()
+        expect(row.locator('[data-state=done]')).to_have_count(0)
+        row.get_by_text('Ver resultado', exact=True).click()
+        expect(row.get_by_text('Proveedor sin comercio_id confirmado: Molino Sur', exact=True)).to_be_visible()
+        row.get_by_text('Evaluación del resultado', exact=True).click()
+        expect(row.get_by_text('Manager · ACCEPT')).to_be_visible()
+        row.get_by_text('Tareas e intentos', exact=True).click()
+        expect(row.get_by_text('Worker mcp-worker')).to_be_visible()
+
+        operation.update(state='FAILED', can_continue=True, error='business_relationships_pending')
+        page.clock.run_for(6500)
+        page.evaluate('(plan) => reply(4,plan)', plan)
+        row.get_by_role('button', name='Reintentar').click()
+        assert page.evaluate('JSON.parse(calls[5].options.body)') == {'schedule_id': schedule, 'operation_id': 13}
+        operation.update(state='COMPLETED', can_continue=False,
+                         relationships_persisted={'publication_id': 9, 'product_ids': [101]},
+                         text='{"publication_id":9,"product_ids":[101]}')
+        operation.pop('error')
+        page.evaluate('(plan) => reply(5,plan)', plan)
+        page.clock.run_for(100)
+        page.evaluate('(plan) => reply(6,plan)', plan)
+        expect(row.locator('[data-state=done]')).to_be_visible()
+        expect(row.get_by_role('button', name='Reintentar')).to_have_count(0)
+        assert page.evaluate("calls.filter(call=>call.options.method==='POST').length") == 2
+        for lang, label in [('en','View request to Agents'), ('pl','Wyświetl żądanie wysłane do Agents'),
+                            ('it','Visualizza la richiesta ad Agents'), ('es','Ver solicitud a Agents')]:
+            page.locator('#languageSelect').evaluate(
+                "(select, lang) => { select.value=lang; select.dispatchEvent(new Event('change')); }", lang)
+            expect(row.get_by_text(label, exact=True)).to_have_count(1)
+            expect(row.locator('pre')).to_have_text(preview)
+        browser.close()
+
+
 def test_business_modal_tracks_parallel_operations_and_preserves_existing_results():
     from pathlib import Path
     from shutil import which

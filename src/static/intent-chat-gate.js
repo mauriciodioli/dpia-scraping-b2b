@@ -108,6 +108,13 @@
   business_microsite_unavailable:'Bot421 todavía no confirmó que el micrositio sea accesible.',
   business_operation_continuation_unavailable:'Agents todavía no admite continuar esta operación por separado.',
   business_catalog_not_persisted:'Agents todavía no confirmó el catálogo guardado con sus imágenes definitivas.',
+  business_relationships_catalog_unverified:'No se confirmó el micrositio y su catálogo persistido.',
+  business_relationships_invalid_evidence:'Business devolvió datos que no se pudieron verificar.',
+  business_relationships_invalid_plan:'La propuesta de relaciones comerciales no es válida.',
+  business_relationships_mcp_required:'Faltan herramientas MCP autorizadas de Business para este agente.',
+  business_relationships_mcp_target_changed:'La conexión de Business cambió desde el intento anterior.',
+  business_relationships_pending:'Hay datos pendientes para relacionar los productos, insumos y proveedores.',
+  business_relationships_unverified:'Business todavía no confirmó las relaciones comerciales guardadas.',
   invalid_business_catalog:'El catálogo que envió Agents no cumple el contrato de Bot421.',
   business_catalog_owner_mismatch:'El micrositio no pertenece a este negocio.',
   business_catalog_conflict:'El catálogo ya tiene un elemento con ese SKU y otro contenido.',
@@ -222,7 +229,15 @@
     });
    }catch(error){if(current()){message.textContent=error.message;action('Reintentar',pausedPanel);}}
   }
-  function renderBusinessResult(parent,value){
+  function renderBusinessResult(parent,value,operation){
+   const relationshipLabels=operation===13?{
+    pendientes:'Pendientes de identificación o verificación',publication_id:'ID de publicación',
+    product_ids:'IDs de productos',resource_ids:'IDs de insumos',idempotency_key:'Clave de idempotencia'
+   }:{};
+   const pendingPrefixes=operation===13?[
+    'Proveedor sin comercio_id confirmado:', 'Composición pendiente:', 'Unidad incompatible con el recurso existente:',
+    'Precio de proveedor sin evidencia:', 'Recurso pendiente:', 'Cantidad sin evidencia:'
+   ]:[];
    const names={title:'Nombre comercial',identity:'Identidad y posicionamiento',description:'Descripción',category:'Categoría',country:'País',city:'Ciudad',postal_code:'Código postal',scope:'Ámbito de atención',language:'Idioma',currency:'Moneda',offers:'Productos y precios',visual_direction:'Dirección visual',video_script:'Guion del video'};
    function render(target,data){
     if(data==null||data===''){node('p','Pendiente de confirmar',target);return;}
@@ -233,11 +248,14 @@
      const keys=Object.keys(data);
      for(const key of [...Object.keys(names).filter(k=>keys.includes(k)),...keys.filter(k=>!Object.prototype.hasOwnProperty.call(names,k))]){
       const group=node('section','',target);group.style.cssText='margin:12px 0;overflow-wrap:anywhere';
-      node('strong',names[key]||key.replace(/_/g,' '),group);render(group,data[key]);
+      node('strong',relationshipLabels[key]||names[key]||key.replace(/_/g,' '),group);render(group,data[key]);
      }
     }else{
      const p=node('p','',target);
-     for(const part of String(data).split(/(https?:\/\/[^\s|<>]+)/g)){
+     const text=String(data);
+     const prefix=pendingPrefixes.find(label=>text.startsWith(label+' '));
+     if(prefix)node('span',prefix,p);
+     for(const part of (prefix?text.slice(prefix.length):text).split(/(https?:\/\/[^\s|<>]+)/g)){
       if(/^https?:\/\//i.test(part)){
        try{const url=new URL(part);const a=node('a',url.hostname.replace(/^www\./,''),p);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';}catch{p.append(document.createTextNode(part));}
       }else p.append(document.createTextNode(part));
@@ -369,13 +387,14 @@
      const monitor=plan?.monitors?.[operation];
      const task=tasksByOperation.get(String(operation))||
        (operation!==1 && evidence?.task_id ? tasksById.get(evidence.task_id) : null);
-     const state=evidence?.state||content?.state||task?.state;
+     const state=operation===13 ? evidence?.state : evidence?.state||content?.state||task?.state;
      const hasResult=typeof evidence?.text==='string'&&evidence.text.trim()!=='';
      const catalog=operation===11?catalogRequest(plan):null;
      const hasCatalog=operation===11&&catalogPersisted(evidence,plan);
      let status=operation===36 && state==='UNCONFIRMED' ? 'unconfirmed' : businessStates[state];
      if(!status){
-      if(operation===11&&hasResult)status='unconfirmed';
+      if(operation===13)status=evidence?'unconfirmed':'integration';
+      else if(operation===11&&hasResult)status='unconfirmed';
       else if(hasResult||monitor?.enabled)status='done';
       else if(content?.available===false)status='waiting';
       else if(integrations[operation])status='integration';
@@ -438,7 +457,7 @@
       if(operation===10 && typeof site==='string' && /^https:\/\/dpia\.site\/publicacion\/[1-9]\d*$/.test(site)){
        const link=node('a',site,section);link.href=site;link.style.overflowWrap='anywhere';
       }else{
-       if(hasResult)renderBusinessResult(section,evidence.text);
+       if(hasResult)renderBusinessResult(section,evidence.text,operation);
        if(hasCatalog)renderCatalogResult(section,catalogPersistedBlock(evidence,plan));
       }
      }else if(waitingFor.length){
@@ -446,13 +465,16 @@
      }else if((status==='integration'||!state)&&(integrations[operation]||drafts[operation])){
       node('small',integrations[operation]||drafts[operation],detail);
      }
-     if(operation===11&&catalog?.request){
+     const requestPreview=operation===11&&catalog?.request ? JSON.stringify(catalog.request,null,2)
+       : operation===13&&typeof evidence?.request_preview==='string' ? evidence.request_preview : null;
+     if(requestPreview){
       const preview=node('details','',detail);preview.dataset.businessDetail='request-'+operation;
       preview.open=expanded.has(preview.dataset.businessDetail);
       node('summary','Ver solicitud a Agents',preview);
-      const raw=node('pre',JSON.stringify(catalog.request,null,2),preview);
+      const raw=node('pre',requestPreview,preview);
+      if(operation===13)raw.setAttribute('data-i18n-verbatim','');
       raw.style.whiteSpace='pre-wrap';raw.style.overflowWrap='anywhere';
-      if(catalog.missing.length)node('small','Falta para el catálogo: '+catalog.missing.join('; ')+'.',preview);
+      if(catalog?.missing.length)node('small','Falta para el catálogo: '+catalog.missing.join('; ')+'.',preview);
      }
      if(assessment){
       const evaluationDetail=node('details','',detail);evaluationDetail.dataset.businessDetail='evaluation-'+operation;
