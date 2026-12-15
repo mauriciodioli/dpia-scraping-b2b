@@ -88,7 +88,7 @@
   REVIEWING:'review',APPROVED:'approved',READY_FOR_DELIVERY:'delivery',CORRECTION_REQUIRED:'error'
  };
  const spinning=new Set(['scheduled','queued','running','requesting']);
- const businessErrors={business_image_disabled:'La generación de imágenes no está habilitada en Agents.',business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
+ const businessErrors={insufficient_quota:'Saldo o cuota del proveedor de IA agotados. Volvé a intentar cuando haya cuota disponible.',business_image_disabled:'La generación de imágenes no está habilitada en Agents.',business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
   business_budget_insufficient:'El agente no tiene presupuesto suficiente para preparar el negocio.',
   agent_paused:'El agente está pausado.',session_required:'Iniciá sesión para ver el progreso.',
   business_integration_unavailable:'Agents no confirmó la conexión.',
@@ -499,7 +499,7 @@
         const timing=[attempt.started_at,attempt.finished_at].filter(Boolean)
          .map(value=>new Date(value).toLocaleString(document.documentElement.lang||'es'));
         node('p',[attempt.worker_id&&'Worker '+attempt.worker_id,attempt.provider_id,...timing,
-         attempt.duration_seconds!=null&&attempt.duration_seconds+' s',attempt.error_code].filter(Boolean).join(' · '),trace);
+         attempt.duration_seconds!=null&&attempt.duration_seconds+' s',(businessErrors[attempt.error_code]||attempt.error_code)].filter(Boolean).join(' · '),trace);
        }
       }
      }
