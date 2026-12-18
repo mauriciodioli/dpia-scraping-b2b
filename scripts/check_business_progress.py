@@ -359,7 +359,7 @@ def test_business_modal_tracks_parallel_operations_and_preserves_existing_result
 
 def test_microsite_confirmation_reuses_bot_locations_and_validates_catalog_ids():
     from types import SimpleNamespace
-    from model.codigoPostal import CodigoPostal
+    from model.codigoPostal import CodigoPostal, GeoPais, GeoCiudad, GeoCiudadCodigoPostal
     from model.usuario import Usuario
     from services.business_publication import confirm_publication
     from utils.db import db
@@ -409,12 +409,12 @@ def test_microsite_confirmation_reuses_bot_locations_and_validates_catalog_ids()
     body = {'schedule_id': schedule, 'operation_id': 10, 'publication_context': payload}
     headers = {'X-DPIA-Action': 'continue-operation'}
     with app.app_context(), patch('services.business_publication.requests.post', side_effect=bot_catalog):
-        Usuario.__table__.create(db.engine)
-        CodigoPostal.__table__.create(db.engine)
+        db.create_all()
         db.session.execute(Usuario.__table__.insert().values(id=7, correo_electronico='fixture@example.test', activo=True))
-        db.session.add(CodigoPostal('52-200', 'Wrocław', 'Polonia'))
-        db.session.flush()
-        db.session.query(CodigoPostal).update({'id': 42})
+        db.session.add_all([GeoPais(id=1, nombre='Polonia', iso2='PL'),
+                            GeoCiudad(id=1, nombre='Wrocław', pais_id=1),
+                            CodigoPostal(id=42, codigoPostal='52-200', pais_id=1),
+                            GeoCiudadCodigoPostal(ciudad_id=1, codigo_postal_id=42, pais_id=1)])
         db.session.commit()
         verified = confirm_publication(payload, 7)
         assert verified['country'] == 'Polonia' and verified['postal_code'] == '52-200'
@@ -541,7 +541,7 @@ def test_microsite_modal_cancels_then_confirms_the_selected_guadalajara_postal_c
 
 
 def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay():
-    from model.codigoPostal import CodigoPostal
+    from model.codigoPostal import CodigoPostal, GeoPais, GeoCiudad, GeoCiudadCodigoPostal
     from model.publicaciones.ambitoCategoria import AmbitoCategoria
     from model.publicaciones.ambitos import Ambitos
     from model.publicaciones.publicacion_imagen_video import Public_imagen_video
@@ -571,7 +571,15 @@ def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay()
             scope.id = 10
             category = AmbitoCategoria('Empanadas', '', 'blue', idioma='es', valor='empanadas')
             category.id = 11
-            session.add_all((user, scope, category, CodigoPostal('44100', 'Guadalajara', 'México')))
+            from model.idioma import Idioma
+            from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
+            category.categoria_general_id = scope.ambito_general_id = 1
+            session.add_all((user, scope, category, AmbitoCategoriaRelation(10, 11, 'ACTIVO'),
+                             Idioma(id=1, codigo='es', nombre='Español'),
+                             GeoPais(id=1, nombre='México', iso2='MX'),
+                             GeoCiudad(id=1, nombre='Guadalajara', pais_id=1),
+                             CodigoPostal(id=1, codigoPostal='44100', pais_id=1),
+                             GeoCiudadCodigoPostal(ciudad_id=1, codigo_postal_id=1, pais_id=1)))
         first = publish(json.dumps(body)).json
         second = publish(json.dumps(body)).json
         assert first == second

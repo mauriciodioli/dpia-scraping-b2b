@@ -7,7 +7,7 @@ from flask import current_app
 from model.codigoPostal import CodigoPostal
 from model.usuario import Usuario
 from services.dpia_client import DPIAClient, CatalogError
-from services.locations import postal_ids_for_city
+from services.locations import cities_for_country, city_key
 
 
 class PreparationError(Exception):
@@ -43,9 +43,13 @@ def prepare_context(body, user_id):
     user = Usuario.query.filter_by(id=user_id).one_or_none()
     if user is None or not user.activo:
         raise PreparationError('Iniciá sesión nuevamente.', 401)
-    if body['codigo_postal_id'] not in postal_ids_for_city(body['pais'], body['ciudad']):
+    city = next((item['nombre'] for item in cities_for_country(body['pais'])
+                 if city_key(item['nombre']) == city_key(body['ciudad'])
+                 and body['codigo_postal_id'] in item['codigo_postal_ids']), None)
+    if city is None:
         raise PreparationError('El código postal no pertenece a la ciudad elegida.')
-    postal = CodigoPostal.query.filter_by(id=body['codigo_postal_id']).one()
+    postal = CodigoPostal.query.with_entities(CodigoPostal.id, CodigoPostal.codigoPostal).filter_by(
+        id=body['codigo_postal_id']).one()
     scope = category = {'nombre': ''}
     if not unclassified:
         params = {'idioma': 'in' if body['idioma'] == 'en' else body['idioma'],
@@ -59,7 +63,7 @@ def prepare_context(body, user_id):
         if scope is None or category is None:
             raise PreparationError('El ámbito y la categoría no están disponibles para ese código postal e idioma.')
     context = {'ambito': scope['nombre'], 'categoria': category['nombre'], 'pais': body['pais'],
-               'ciudad': postal.ciudad, 'codigoPostal': postal.codigoPostal, 'idioma': body['idioma'],
+               'ciudad': city, 'codigoPostal': postal.codigoPostal, 'idioma': body['idioma'],
                'usuario': user.id, 'fecha': datetime.now(ZoneInfo('Europe/Rome')).date().isoformat()}
     from services.query_media import validate_attachments
     from services.query_sources import normalize_sources

@@ -1,7 +1,7 @@
 """Read cities and postal IDs from the existing codigo_postal table."""
-from sqlalchemy import func
+from sqlalchemy import text
+from utils.db import db
 import unicodedata
-from model.codigoPostal import CodigoPostal
 
 
 def city_key(value):
@@ -11,11 +11,17 @@ def city_key(value):
 
 
 def cities_for_country(country, *, session=None):
-    query = CodigoPostal.query if session is None else session.query(CodigoPostal)
-    rows = query.filter(
-        func.lower(func.trim(CodigoPostal.pais)) == country.strip().lower(),
-        CodigoPostal.ciudad.isnot(None),
-    ).order_by(CodigoPostal.ciudad, CodigoPostal.id).all()
+    session = db.session if session is None else session
+    rows = session.execute(text("""
+            SELECT DISTINCT cp.id, c.nombre AS ciudad
+            FROM codigo_postal cp
+            JOIN geo_pais p ON p.id = cp.pais_id
+            JOIN geo_ciudad_codigo_postal loc
+              ON loc.codigo_postal_id = cp.id AND loc.pais_id = p.id
+            JOIN geo_ciudad c ON c.id = loc.ciudad_id AND c.pais_id = p.id
+            WHERE LOWER(TRIM(p.nombre)) = :country AND c.nombre IS NOT NULL
+            ORDER BY ciudad, cp.id
+        """), {'country': country.strip().lower()}).all()
     cities = {}
     for row in rows:
         name = row.ciudad.strip()
@@ -24,7 +30,7 @@ def cities_for_country(country, *, session=None):
         item = cities.setdefault(city_key(name), {'nombre': name, 'codigo_postal_ids': []})
         item['codigo_postal_ids'].append(row.id)
     for item in cities.values():
-        item['codigo_postal_ids'].sort()
+        item['codigo_postal_ids'] = sorted(set(item['codigo_postal_ids']))
     return sorted(cities.values(), key=lambda item: item['nombre'].casefold())
 
 

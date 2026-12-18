@@ -15,7 +15,9 @@ from sqlalchemy.exc import IntegrityError
 
 from controllers import publicaciones
 from model.categoriaCodigoPostal import CategoriaCodigoPostal
-from model.codigoPostal import CodigoPostal
+from model.codigoPostal import CodigoPostal, GeoPais, GeoCiudad, GeoCiudadCodigoPostal
+from model.idioma import Idioma
+from model.publicaciones.publicaciones import PublicacionIdioma
 from model.image import Image
 from model.publicaciones.ambito_general import AmbitoGeneral
 from model.publicaciones.ambito_usuario import Ambito_usuario
@@ -43,9 +45,9 @@ from utils.db import db
 from utils.db_session import get_db_session
 
 SECRET = 'test-hmac-key'
-RELATIONS = (Ambito_usuario, AmbitoCategoriaRelation, CategoriaCodigoPostal, CategoriaPublicacion,
+RELATIONS = (PublicacionIdioma, CategoriaCodigoPostal, CategoriaPublicacion,
              Public_imagen_video, PublicacionCodigoPostal, UsuarioPublicacionUbicacion)
-MODELS = (*RELATIONS, Usuario, UsuarioRegion, UsuarioUbicacion, Ambitos, AmbitoCategoria,
+MODELS = (*RELATIONS, Ambito_usuario, AmbitoCategoriaRelation, GeoPais, GeoCiudad, GeoCiudadCodigoPostal, Idioma, Usuario, UsuarioRegion, UsuarioUbicacion, Ambitos, AmbitoCategoria,
           AmbitoGeneral, CategoriaGeneral, CategoriaTraduccion, CodigoPostal, Publicacion, PublicacionIdempotencia, Image)
 TABLES = [model.__table__ for model in MODELS]
 
@@ -79,9 +81,19 @@ def app(monkeypatch, tmp_path):
             scope.id = 7
             category = AmbitoCategoria('Reparación', '', 'blue', idioma='es', valor='reparación')
             category.id = 11
-            postal = CodigoPostal('00100', 'Roma', 'Italia')
-            postal.id = 12
-            session.add_all([user, scope, category, postal])
+            scope.ambito_general_id = category.categoria_general_id = 1
+            scope.idioma_id = category.idioma_id = 1
+            session.add_all([Idioma(id=1, codigo='es', nombre='Español'),
+                             AmbitoGeneral(id=1, slug='servicios'), CategoriaGeneral(id=1, slug='reparacion'),
+                             GeoPais(id=1, nombre='Italia', iso2='IT')])
+            session.flush()
+            session.add_all([user, scope, category, GeoCiudad(id=1, pais_id=1, nombre='Roma'),
+                             CodigoPostal(id=12, codigoPostal='00100', pais_id=1),
+                             CodigoPostal(id=13, codigoPostal='00101', pais_id=1)])
+            session.flush()
+            session.add_all([GeoCiudadCodigoPostal(ciudad_id=1, codigo_postal_id=i, pais_id=1)
+                             for i in (12, 13)])
+            session.add(AmbitoCategoriaRelation(7, 11, 'ACTIVO'))
     yield app
     with app.app_context():
         db.metadata.drop_all(db.engine, tables=TABLES)
@@ -133,6 +145,7 @@ def legacy_row(**changes):
 def seed_profile(app):
     with app.app_context(), get_db_session() as session:
         region = UsuarioRegion(1, 'es', '00100', 'Italia', 'Lazio', 'Roma', 'Roma')
+        region.ciudad_id, region.codigo_postal_id = 1, 12
         session.add(region)
         session.flush()
         location = UsuarioUbicacion(1, region.id, '00100', 41.9, 12.5)
@@ -146,7 +159,7 @@ def test_legacy_batch_preserves_fields_taxonomy_postals_and_media(app):
     with app.app_context(), get_db_session() as session:
         category = session.get(AmbitoCategoria, 11)
         category.nombre = 'Reparación visible'
-        misleading_name = AmbitoCategoria('Reparación', '', 'blue', idioma='es', valor='otro')
+        misleading_name = AmbitoCategoria('Reparación', '', 'blue', idioma='es', valor='otro', categoria_general_id=1)
         misleading_name.id = 9
         session.add(misleading_name)
     first = legacy_row(categoria_id=9, ambito_id=999)
@@ -160,8 +173,9 @@ def test_legacy_batch_preserves_fields_taxonomy_postals_and_media(app):
             assert publication.texto == 'EUR 24.50 DPI Motivo original Árbol de Roma'
             assert publication.descripcion == first['Motivo de tendencia']
             assert (publication.precio, publication.moneda) == (24.5, 'EUR')
-            assert (publication.user_id, publication.categoria_id) == (1, 11)
-            assert (publication.ambito, publication.idioma, publication.codigoPostal) == ('servicios', 'es', '00100')
+            assert publication.user_id == 1
+            assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication.id, categoria_id=11).one()
+            assert session.query(PublicacionIdioma).filter_by(publicacion_id=first_id, idioma_id=1).one()
             assert publication.correo_electronico == 'owner@example.com'
             assert publication.estado == 'ACTIVO' and publication.fecha_creacion == first['fecha']
             assert publication.botonCompra and publication.pagoOnline
@@ -175,9 +189,10 @@ def test_legacy_batch_preserves_fields_taxonomy_postals_and_media(app):
                 'Jardinería', 'jardineria', 'Jardinería', 'es')
             assert session.query(AmbitoCategoria).count() == 3
             assert session.get(Publicacion, second_id).titulo == 'árbol-de-roma-2'
-            assert session.get(Publicacion, second_id).categoria_id == session.get(Publicacion, third_id).categoria_id == created.id
+            assert {link.publicacion_id for link in session.query(CategoriaPublicacion).filter_by(
+                categoria_id=created.id)} == {second_id, third_id}
             postal = session.query(CodigoPostal).filter_by(codigoPostal='00101').one()
-            assert (postal.ciudad, postal.pais) == ('Roma', 'Italia')
+            assert business_publication.publication_postal(session, postal.id).ciudad == 'Roma' and postal.pais_id == 1
             for publication_id, category_id, postal_id, postal_code in (
                 (first_id, 11, 12, '00100'), (second_id, created.id, postal.id, '00101'),
                 (third_id, created.id, postal.id, '00101'),
@@ -186,11 +201,11 @@ def test_legacy_batch_preserves_fields_taxonomy_postals_and_media(app):
                 assert session.query(CategoriaCodigoPostal).filter_by(categoria_id=category_id, codigo_postal_id=postal_id).count() == 1
                 assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication_id, categoria_id=category_id).count() == 1
                 assert session.query(PublicacionCodigoPostal).filter_by(publicacion_id=publication_id, codigoPostal_id=postal_id).count() == 1
-                assert session.query(Ambito_usuario).filter_by(publicacion_id=publication_id, user_id=1, ambito_id=7).count() == 1
+                assert session.query(Ambito_usuario).count() == 0
                 assert session.query(UsuarioPublicacionUbicacion).filter_by(
                     id_publicacion=publication_id, user_id=1, id_region=region_id,
                     id_ubicacion=location_id, codigoPostal=postal_code,
-                ).count() == 1
+                ).count() == int(postal_id == 12)
                 media = session.query(Image.filepath, Image.mimetype).join(
                     Public_imagen_video, Public_imagen_video.imagen_id == Image.id,
                 ).filter(Public_imagen_video.publicacion_id == publication_id).order_by(Public_imagen_video.id).all()
@@ -207,7 +222,7 @@ def test_legacy_invalid_second_owner_rolls_back_first_publication(app):
             ])
         with get_db_session() as session:
             assert session.query(AmbitoCategoria).count() == 1
-            for model in (*RELATIONS, Publicacion, PublicacionIdempotencia, Image, CategoriaGeneral, CategoriaTraduccion):
+            for model in (*RELATIONS, Publicacion, PublicacionIdempotencia, Image, CategoriaTraduccion):
                 assert session.query(model).count() == 0
 
 
@@ -221,6 +236,7 @@ def test_legacy_database_only_contract(app):
 def test_existing_category_all_relations_images_and_single_session(app, monkeypatch):
     with app.app_context(), get_db_session() as session:
         region = UsuarioRegion(1, 'es', '00100', 'Italia', 'Lazio', 'Roma', 'Roma')
+        region.ciudad_id, region.codigo_postal_id = 1, 12
         session.add(region)
         session.flush()
         location = UsuarioUbicacion(1, region.id, '00100', 41.9, 12.5)
@@ -236,13 +252,13 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
     def begin(connection):
         transactions.append(connection)
 
-    original = publicaciones.completar_publicaciones
+    original = business_publication.persist_normalized
 
-    def complete(data, *, session, **kwargs):
+    def complete(session, *args, **kwargs):
         observed.append(session())
-        return original(data, session=session, **kwargs)
+        return original(session, *args, **kwargs)
 
-    monkeypatch.setattr(business_publication, 'completar_publicaciones', complete)
+    monkeypatch.setattr(business_publication, 'persist_normalized', complete)
     body = payload()
     event.listen(engine, 'begin', begin)
     try:
@@ -258,11 +274,10 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
 
     with app.app_context(), get_db_session() as session:
         publication = session.get(Publicacion, publication_id)
-        assert (publication.titulo, publication.descripcion, publication.idioma) == (
-            body['content']['title'], body['content']['description'], 'es')
-        assert (publication.user_id, publication.categoria_id) == (1, 11)
-        assert (publication.ambito, publication.codigoPostal, publication.imagen) == (
-            'servicios', '00100', body['photos'][0])
+        assert (publication.titulo, publication.descripcion, publication.imagen) == (
+            body['content']['title'], body['content']['description'], body['photos'][0])
+        assert publication.user_id == 1
+        assert session.query(PublicacionIdioma).filter_by(publicacion_id=publication_id, idioma_id=1).one()
         key = publication.idempotencias[0]
         assert publication.texto == ''
         assert key.origen == 'B2B'
@@ -277,7 +292,7 @@ def test_existing_category_all_relations_images_and_single_session(app, monkeypa
         assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication_id, categoria_id=11).count() == 1
         assert session.query(PublicacionCodigoPostal).filter_by(
             publicacion_id=publication_id, codigoPostal_id=12).count() == 1
-        assert session.query(Ambito_usuario).filter_by(publicacion_id=publication_id, user_id=1, ambito_id=7).count() == 1
+        assert session.query(Ambito_usuario).count() == 0
         assert session.query(UsuarioPublicacionUbicacion).filter_by(
             id_publicacion=publication_id, user_id=1, codigoPostal='00100',
             id_region=region_id, id_ubicacion=location_id).count() == 1
@@ -313,35 +328,27 @@ def test_recovers_migrated_key_and_preserves_existing_text_and_files(app):
 
 
 @pytest.mark.parametrize('catalogued', [True, False])
-def test_creates_missing_category(app, catalogued):
+def test_missing_category_cannot_bypass_normalized_catalog(app, catalogued):
     body = payload()
     if catalogued:
         body['content'].update(categoria_id=19, language='es-Latn')
     else:
         named_category(body, 'Jardinería')
-    response = send(app, body)
-    assert response.status_code == 200
+    assert send(app, body).status_code == 409
     with app.app_context(), get_db_session() as session:
-        category = session.query(AmbitoCategoria).filter_by(valor='jardinería').one()
-        general = session.get(CategoriaGeneral, category.categoria_general_id)
-        assert general.slug == 'jardineria'
-        assert session.query(CategoriaTraduccion).filter_by(categoria_id=general.id, idioma='es').one().valor == 'Jardinería'
-        publication = session.get(Publicacion, response.json['publication_id'])
-        assert publication.categoria_id == category.id
-        assert publication.idioma == category.idioma == body['content']['language']
-        assert session.query(AmbitoCategoriaRelation).filter_by(ambito_id=7, ambitoCategoria_id=category.id).count() == 1
-        location = session.query(UsuarioPublicacionUbicacion).one()
-        assert (location.codigoPostal, location.id_region, location.id_ubicacion) == ('00100', 0, 0)
+        assert session.query(Publicacion).count() == 0
+        assert session.query(AmbitoCategoria).count() == 1
+        assert session.query(UsuarioPublicacionUbicacion).count() == 0
 
 
 def test_preserves_security_checks(app):
     body = payload()
     assert send(app, body, signed=False).status_code == 401
     body['content']['categoria_id'] = 9999
-    assert send(app, body).status_code == 400
+    assert send(app, body).status_code == 409
     named_category(body, 'Reparación ajena')
     with app.app_context(), get_db_session() as session:
-        session.add(AmbitoCategoria('Reparación ajena', '', 'blue', idioma='es', valor='reparación ajena'))
+        session.add(AmbitoCategoria('Reparación ajena', '', 'blue', idioma='es', valor='reparación ajena', categoria_general_id=1))
     assert send(app, body).status_code == 409
     body['photos'][0] = body['photos'][0].replace('/business/1/', '/business/2/')
     assert send(app, body).status_code == 400
@@ -349,7 +356,6 @@ def test_preserves_security_checks(app):
 
 def test_rolls_back_category_publication_relations_and_images(app, monkeypatch):
     body = payload()
-    body['content']['categoria_id'] = 19
     register = publicaciones.registrar_media_s
 
     def reject_second_image(session, publication_id, image_id, *args):
@@ -363,7 +369,7 @@ def test_rolls_back_category_publication_relations_and_images(app, monkeypatch):
         send(app, body)
     with app.app_context(), get_db_session() as session:
         assert session.query(AmbitoCategoria).count() == 1
-        for model in (*RELATIONS, Publicacion, PublicacionIdempotencia, Image, CategoriaGeneral, CategoriaTraduccion):
+        for model in (*RELATIONS, Publicacion, PublicacionIdempotencia, Image, CategoriaTraduccion):
             assert session.query(model).count() == 0
     monkeypatch.setattr(publicaciones, 'registrar_media_s', register)
     assert send(app, body).status_code == 200
@@ -373,14 +379,14 @@ def test_concurrent_replays_create_one_microsite(app, monkeypatch):
     with app.app_context():
         engine = db.engine
     first_in_creation, second_lock_attempt = Event(), Event()
-    complete = publicaciones.completar_publicaciones
+    complete = business_publication.persist_normalized
     calls = []
 
-    def wait_for_second_request(data, **kwargs):
+    def wait_for_second_request(data, *args, **kwargs):
         calls.append(data)
         first_in_creation.set()
         assert second_lock_attempt.wait(timeout=10)
-        return complete(data, **kwargs)
+        return complete(data, *args, **kwargs)
 
     def lock_attempt(conn, cursor, statement, params, context, executemany):
         if first_in_creation.is_set() and (
@@ -388,9 +394,8 @@ def test_concurrent_replays_create_one_microsite(app, monkeypatch):
         ):
             second_lock_attempt.set()
 
-    monkeypatch.setattr(business_publication, 'completar_publicaciones', wait_for_second_request)
+    monkeypatch.setattr(business_publication, 'persist_normalized', wait_for_second_request)
     body = payload()
-    body['content']['categoria_id'] = 19
     def sqlite_transaction(connection):
         connection.exec_driver_sql('BEGIN IMMEDIATE')
 
@@ -412,7 +417,7 @@ def test_concurrent_replays_create_one_microsite(app, monkeypatch):
     assert len(calls) == 1
     with app.app_context(), get_db_session() as session:
         assert session.query(Publicacion).count() == 1
-        assert session.query(AmbitoCategoria).count() == 2
+        assert session.query(AmbitoCategoria).count() == 1
         assert session.query(Image).count() == 3
         assert session.query(PublicacionIdempotencia).count() == 1
 
@@ -438,19 +443,21 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
                 ))
             body = {'product_index': 0, 'titulo': 'Producto', 'descripcion': 'Descripción',
                     'moneda': 'EUR', 'imagenes': photos}
+            with get_db_session() as session:
+                session.query(AmbitoCategoriaRelation).filter_by(ambito_id=7, ambitoCategoria_id=11).delete()
             with pytest.raises(PreparationError) as stale:
                 publish_product(MySQLScrapingQuota(), operation, 1, body)
             assert stale.value.status == 409
             with get_db_session() as session:
                 session.add(AmbitoCategoriaRelation(7, 11, 'ACTIVO'))
 
-            original = query_publication.completar_publicaciones
+            original = query_publication.persist_normalized
             sessions = []
             transactions = []
 
-            def complete(data, *, session, **kwargs):
+            def complete(session, *args, **kwargs):
                 sessions.append(session())
-                return original(data, session=session, **kwargs)
+                return original(session, *args, **kwargs)
 
             def begin(connection):
                 transactions.append(connection)
@@ -459,7 +466,7 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
                 if statement.startswith('UPDATE pwa_scraping_operaciones'):
                     raise RuntimeError('No se pudo guardar la confirmación')
 
-            monkeypatch.setattr(query_publication, 'completar_publicaciones', complete)
+            monkeypatch.setattr(query_publication, 'persist_normalized', complete)
             engine = db.engine
             event.listen(engine, 'before_cursor_execute', reject_replay_marker)
             try:
@@ -486,9 +493,11 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
             with get_db_session() as session:
                 publication = session.get(Publicacion, result['publicacion_id'])
                 assert (publication.precio, publication.moneda, publication.botonCompra) == (24.5, 'EUR', True)
-                assert (publication.titulo, publication.descripcion, publication.ambito) == ('Producto', 'Descripción', 'servicios')
-                assert (publication.user_id, publication.categoria_id) == (1, 11)
-                assert publication.idioma == 'es' and publication.codigoPostal == '00100'
+                assert (publication.titulo, publication.descripcion) == ('Producto', 'Descripción')
+                assert publication.user_id == 1
+                assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication.id, categoria_id=11).one()
+                assert session.query(PublicacionIdioma).filter_by(publicacion_id=publication.id, idioma_id=1).one()
+                assert session.query(PublicacionCodigoPostal).filter_by(publicacion_id=publication.id, codigoPostal_id=12).one()
                 slug = 'pwa-' + hashlib.sha256(f'1:{operation}:0'.encode()).hexdigest()
                 assert publication.texto == ''
                 assert publication.idempotencias[0].clave_idempotencia == slug
@@ -500,7 +509,7 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
                 assert images == [(photo, f'{slug}-{index}.jpg') for index, photo in enumerate(photos)]
                 assert session.query(Publicacion).count() == 1
                 for model in RELATIONS:
-                    if model is not Public_imagen_video:
+                    if model not in (Public_imagen_video, UsuarioPublicacionUbicacion):
                         assert session.query(model).count() == 1
                 publication.texto = slug
                 session.execute(operaciones.update().where(operaciones.c.operacion_id == operation)
@@ -509,40 +518,12 @@ def test_existing_product_publication_and_replay(app, monkeypatch):
             with get_db_session() as session:
                 publication = session.get(Publicacion, result['publicacion_id'])
                 assert publication.texto == slug
-                session.delete(publication)
+                delete_owned_publication(publication.id, 1, session=session)
             with pytest.raises(PreparationError) as deleted:
                 publish_product(MySQLScrapingQuota(), operation, 1, body)
             assert deleted.value.status == 409
         finally:
             cupos.metadata.drop_all(db.engine)
-
-
-def normalize_test_schema(app):
-    with app.app_context(), get_db_session() as session:
-        conn = session.connection()
-        if conn.dialect.name != 'sqlite':
-            pytest.skip('Uses SQLite DDL to build an isolated normalized schema')
-        for column in ('ambito', 'categoria_id', 'idioma', 'codigoPostal'):
-            conn.execute(text(f'ALTER TABLE publicacion DROP COLUMN {column}'))
-        conn.execute(text('ALTER TABLE codigo_postal ADD COLUMN pais_id INTEGER'))
-        conn.execute(text('UPDATE codigo_postal SET pais_id = 1'))
-        statements = (
-            'CREATE TABLE geo_pais (id INTEGER PRIMARY KEY, nombre TEXT)',
-            'CREATE TABLE geo_ciudad (id INTEGER PRIMARY KEY, pais_id INTEGER, nombre TEXT)',
-            'CREATE TABLE geo_ciudad_codigo_postal (ciudad_id INTEGER, pais_id INTEGER, codigo_postal_id INTEGER)',
-            'CREATE TABLE idiomas (id INTEGER PRIMARY KEY, codigo TEXT)',
-            'CREATE TABLE publicacion_idioma (publicacion_id INTEGER, idioma_id INTEGER, created_at DATETIME)',
-            'ALTER TABLE ambitos ADD COLUMN idioma_id INTEGER',
-            'ALTER TABLE ambitoCategoria ADD COLUMN idioma_id INTEGER',
-            "INSERT INTO geo_pais VALUES (1, 'Italia')",
-            "INSERT INTO geo_ciudad VALUES (1, 1, 'Roma')",
-            'INSERT INTO geo_ciudad_codigo_postal VALUES (1, 1, 12)',
-            "INSERT INTO idiomas VALUES (1, 'es')",
-            "INSERT INTO ambitoCategoriaRelation (ambito_id, ambitoCategoria_id, estado) VALUES (7, 11, 'ACTIVO')",
-        )
-        for statement in statements:
-            conn.execute(text(statement))
-
 
 
 def test_normalized_publication_preflight_persists_relations_and_reuses_result(app):
@@ -551,7 +532,6 @@ def test_normalized_publication_preflight_persists_relations_and_reuses_result(a
                            scope='servicios', category='reparacion')
     lookup = {key: body[key] for key in ('owner_id', 'business_id', 'content')}
     operation = 'business-publication-lookup'
-    normalize_test_schema(app)
 
     assert send(app, lookup, operation=operation, signed=False).status_code == 401
     stale = {**lookup, 'content': {**lookup['content'], 'city': 'Milano'}}
@@ -565,7 +545,7 @@ def test_normalized_publication_preflight_persists_relations_and_reuses_result(a
     publication_id = first.json['publication_id']
     with app.app_context(), get_db_session() as session:
         assert session.query(Publicacion.id).count() == 1
-        assert session.query(Ambito_usuario).filter_by(publicacion_id=publication_id, ambito_id=7).count() == 1
+        assert session.query(Ambito_usuario).count() == 0
         assert session.query(CategoriaPublicacion).filter_by(publicacion_id=publication_id, categoria_id=11).count() == 1
         assert session.query(PublicacionCodigoPostal).filter_by(publicacion_id=publication_id, codigoPostal_id=12).count() == 1
         assert session.execute(text('SELECT idioma_id FROM publicacion_idioma')).scalar_one() == 1
@@ -573,7 +553,6 @@ def test_normalized_publication_preflight_persists_relations_and_reuses_result(a
 
 
 def test_normalized_pwa_publication_reuses_existing_persistence(app, monkeypatch):
-    normalize_test_schema(app)
     operation = str(uuid4())
     photo = 'https://example.com/product.png'
     data = [{'items': [{'titulo': 'Producto original', 'precio': 24.5}]}]
@@ -617,3 +596,17 @@ def test_delete_publication_cascades_idempotency_key(app):
         with get_db_session() as session:
             assert session.query(PublicacionIdempotencia).count() == 0
             assert session.query(Image).count() == 3
+
+
+def test_same_user_can_publish_twice_in_one_scope_without_reassigning_it(app):
+    with app.app_context(), get_db_session() as session:
+        session.add(Ambito_usuario(7, user_id=1, publicacion_id=None, estado='ACTIVO'))
+    first, second = payload(), payload()
+    second['content']['title'] = 'Otro jardín'
+    ids = [send(app, body).json['publication_id'] for body in (first, second)]
+    assert len(set(ids)) == 2
+    with app.app_context(), get_db_session() as session:
+        assert session.query(Ambito_usuario).one().publicacion_id is None
+        for pid in ids:
+            metadata = publicaciones._publication_metadata(session.get(Publicacion, pid))
+            assert (metadata['ambito'], metadata['categoria']) == ('servicios', 'reparación')

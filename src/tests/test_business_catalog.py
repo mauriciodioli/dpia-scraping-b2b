@@ -71,10 +71,10 @@ BUSINESS_ID = str(uuid4())
 
 
 def _publication(owner, publication_id, title='Micrositio de prueba'):
-    return Publicacion(owner, title, '', 'Servicios', None,
-                       'owner@example.com', 'Descripción.', 'black', 'black',
-                       datetime.now(timezone.utc).replace(tzinfo=None), 'ACTIVO',
-                       '00100', False, '')
+    return Publicacion(user_id=owner, titulo=title, texto='', correo_electronico='owner@example.com',
+                       descripcion='Descripción.', color_texto='black', color_titulo='black',
+                       fecha_creacion=datetime.now(timezone.utc).replace(tzinfo=None), estado='ACTIVO',
+                       pagoOnline=False, afiliado_link='')
 
 
 def _idempotency_key(business_id, publication_id, elementos):

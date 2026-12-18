@@ -14,6 +14,8 @@ class UsuarioRegion(db.Model):
     __tablename__ = 'usuarioRegion'
     
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    ciudad_id = db.Column(db.Integer)
+    codigo_postal_id = db.Column(db.Integer)
     user_id = db.Column(db.Integer,  nullable=False)  # Relación con Usuario
     idioma = db.Column(db.String(120), nullable=False)
     codigoPostal = db.Column(db.String(120), nullable=False)

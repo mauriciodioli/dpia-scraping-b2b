@@ -1,11 +1,13 @@
 from flask import Blueprint, render_template, request, current_app, redirect, url_for, flash, jsonify
 from utils.db import db
 from utils.db_session import get_db_session
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, select, text
+from model.idioma import Idioma
+from services.locations import city_key, postal_ids_for_city
 from model.usuario import Usuario
 from sqlalchemy.exc import SQLAlchemyError
 from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
-from model.publicaciones.publicaciones import Publicacion
+from model.publicaciones.publicaciones import Publicacion, PublicacionIdioma
 from model.publicaciones.estado_publi_usu import Estado_publi_usu
 from model.publicaciones.publicacion_imagen_video import Public_imagen_video
 from model.usuarioRegion import UsuarioRegion
@@ -15,7 +17,6 @@ from model.publicaciones.ambitoCategoria import AmbitoCategoria
 from model.publicaciones.categoriaPublicacion import CategoriaPublicacion
 from model.publicaciones.publicacionCodigoPostal import PublicacionCodigoPostal
 from model.publicaciones.ambitos import Ambitos
-from model.publicaciones.ambito_usuario import Ambito_usuario
 from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
 from model.categoriaCodigoPostal import CategoriaCodigoPostal
 from model.publicaciones.categoria_general import CategoriaGeneral, CategoriaTraduccion, normalizar_slug
@@ -33,6 +34,46 @@ from werkzeug.utils import secure_filename
 
 publicaciones = Blueprint('publicaciones', __name__)
 SHEET_ID_DETECTOR_TENDENCIA = os.environ.get('SHEET_ID_DETECTOR_TENDENCIA')
+
+
+def _language_id(session, code):
+    language_id = session.execute(select(Idioma.id).where(
+        Idioma.codigo == ("en" if code == "in" else code))).scalar_one_or_none()
+    if language_id is None:
+        raise PreparationError('Idioma no disponible.', 409)
+    return language_id
+
+
+def _taxonomy(session, model, language):
+    query = session.query(model.id, model.nombre, model.valor, model.idioma)
+    language_id = _language_id(session, language)
+    fk = model.idioma_id
+    return query.filter(or_(fk == language_id, and_(fk.is_(None), model.idioma == language)))
+
+
+def _verified_postal_id(session, row):
+    country = row.get('pais') or row.get('País')
+    city = row.get('ciudad')
+    postal_id = row.get('codigo_postal_id')
+    query = session.query(CodigoPostal.id).filter(CodigoPostal.codigoPostal == row['codigoPostal'],
+                                                   CodigoPostal.pais_id.isnot(None))
+    if postal_id is not None:
+        query = query.filter(CodigoPostal.id == postal_id)
+    if country and city:
+        query = query.filter(CodigoPostal.id.in_(postal_ids_for_city(country, city, session=session)))
+    elif country:
+        query = query.filter(CodigoPostal.id.in_(text("""
+            SELECT cp.id FROM codigo_postal cp JOIN geo_pais p ON p.id=cp.pais_id
+            WHERE LOWER(TRIM(p.nombre))=:country
+        """).bindparams(country=country.strip().lower())))
+    elif postal_id is None or city:
+        raise PreparationError('Ubicación incompleta.', 409)
+    matches = query.limit(2).all()
+    if len(matches) != 1:
+        raise PreparationError('Código postal no disponible o ambiguo.', 409)
+    return matches[0].id
+
+
 # Completar la publicación con datos del sheet y base de datos
 def completar_publicaciones(data, *, solo_base_datos=True, session=None, micrositio_slug=None,
                             producto_preparado_slug=None):
@@ -65,13 +106,13 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             descripcion = row["descripcion"]
             precio = row["precio"] if producto_preparado_slug is not None else None
             moneda = row["moneda"] if producto_preparado_slug is not None else None
-            ambito_class = session.get(Ambitos, row["ambito_id"])
+            ambito_class = _taxonomy(session, Ambitos, idioma).filter(Ambitos.id == row["ambito_id"]).one_or_none()
             codigo_postal_id = row["codigo_postal_id"]
         else:
             slug_base = generar_slug(producto)
             titulo = slug_base
             contador = 1
-            while session.query(Publicacion).filter_by(titulo=titulo).first():
+            while session.query(Publicacion.id).filter_by(titulo=titulo).first():
                 contador += 1
                 titulo = f"{slug_base}-{contador}"
             descripcion = row["Motivo de tendencia"]
@@ -85,12 +126,15 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             if micrositio_slug:
                 raise PreparationError("invalid_business_publication")
             raise ValueError("Ámbito no disponible.")
+        codigo_postal_id = _verified_postal_id(session, row)
         categoria_id = machear_ambitoCategoria_s(
             session, categoria, idioma, ambito_class.id,
             categoria_id=row.get("categoria_id") if clave_publicacion is not None else None,
             exigir_relacion=row.get("categoria_sin_catalogo", False) if micrositio_slug is not None else False,
             buscar_por_nombre=micrositio_slug is not None,
         )
+        if not categoria_id:
+            raise PreparationError('Categoría no disponible.', 409)
         registrar_relacion_categoria_ambito_s(session, categoria_id, ambito_class.id)
 
         usuario_id = machear_usuario_s(session, user_id)
@@ -98,11 +142,10 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
         if not usuario or not usuario.activo:
             raise ValueError("Usuario no disponible.")
 
-        publicacion = Publicacion(
+        values = dict(
             user_id=usuario_id,
             titulo=titulo,
             texto=texto,
-            ambito=(ambito_class.valor or ambito) if clave_publicacion is not None else ambito_class.valor,
             correo_electronico=usuario.correo_electronico,
             descripcion=descripcion,
             color_texto="black",
@@ -111,18 +154,16 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             estado=row["estado"],
             botonCompra=str(row["botonCompra"]).strip().upper() == "TRUE",
             imagen=imagenes_urls[0] if imagenes_urls else None,
-            idioma=idioma,
-            codigoPostal=codigo_postal,
             afiliado_link=row["afiliado_link"],
             pagoOnline=str(row["pagoOnline"]).strip().upper() == "TRUE",
-            categoria_id=categoria_id,
             precio=precio,
             moneda=moneda,
         )
+        publicacion = Publicacion(**values)
         session.add(publicacion)
         session.flush()
-
         publicacion_id = publicacion.id
+        session.add(PublicacionIdioma(publicacion_id=publicacion_id, idioma_id=_language_id(session, idioma)))
         publicaciones_ids.append(publicacion_id)
         if clave_publicacion is not None:
             session.add(PublicacionIdempotencia(
@@ -131,14 +172,9 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
             ))
         registrar_publicacion_ubicacion_s(
             session, publicacion_id, codigo_postal, user_id,
-            postal_id=codigo_postal_id,
+            postal_id=codigo_postal_id, city=row.get('ciudad'),
         )
         registrar_categoria_publicacion_s(session, categoria_id, publicacion_id)
-        if clave_publicacion is None:
-            codigo_postal_id = machear_codigo_postal_id_s(
-                session, codigo_postal, data[0]["pais_scrapeado"], row["País"],
-            )
-        registrar_ambito_usuario_s(session, user_id, ambito_class.id, publicacion_id)
         if codigo_postal_id:
             registrar_codigo_postal_s(session, publicacion_id, codigo_postal_id)
             machear_categoria_codigoPostal_s(session, categoria_id, codigo_postal_id)
@@ -156,29 +192,9 @@ def completar_publicaciones(data, *, solo_base_datos=True, session=None, microsi
 
 
 def registrar_publicacion_ubicacion(publicacion_id, codigo_postal, user_id):
-    try:
-        if db.session.query(UsuarioPublicacionUbicacion).filter_by(id_publicacion=publicacion_id).first():
-            return True
+    return registrar_publicacion_ubicacion_s(db.session, publicacion_id, codigo_postal, user_id)
 
-        region = db.session.query(UsuarioRegion).filter_by(user_id=user_id).first()
-        ubicacion = db.session.query(UsuarioUbicacion).filter_by(user_id=user_id).first()
 
-        new = UsuarioPublicacionUbicacion(
-            user_id=user_id,
-            id_region=region.id if region else None,
-            id_publicacion=publicacion_id,
-            id_ubicacion=ubicacion.id if ubicacion else 0,
-            codigoPostal=codigo_postal
-        )
-        db.session.add(new)
-        return True
-    except Exception as e:
-        print(f"❌ Error registrar_publicacion_ubicacion: {e}")
-        return False
-    
-    
-    
-    
 def registrar_categoria_publicacion(categoria_id, publicacion_id):
     try:
         new = CategoriaPublicacion(
@@ -242,10 +258,9 @@ def machear_ambito_id(ambito_input, idioma='es'):
         return None
 
     ambito = (
-        db.session.query(Ambitos)
+        _taxonomy(db.session, Ambitos, idioma)
         .filter(
             Ambitos.id == ambito_id,
-            Ambitos.idioma == idioma
         )
         .first()
     )
@@ -263,10 +278,9 @@ def machear_ambito(ambito_input, idioma='es'):
     ambito_normalizado = ambito_input.strip().lower()
 
     ambito = (
-        db.session.query(Ambitos)
+        _taxonomy(db.session, Ambitos, idioma)
         .filter(
             func.lower(Ambitos.valor) == ambito_normalizado,
-            Ambitos.idioma == idioma
         )
         .first()
     )
@@ -288,7 +302,7 @@ def machear_ambitoCategoria(categoria, idioma='es', ambito_id=None):
 
     try:
         with db.session.no_autoflush:
-            ambito_categoria = db.session.query(AmbitoCategoria).filter_by(valor=categoria_normalizada,idioma=idioma).first()
+            ambito_categoria = _taxonomy(db.session, AmbitoCategoria, idioma).filter_by(valor=categoria_normalizada).first()
 
         if ambito_categoria:
             categoria_id = ambito_categoria.id
@@ -311,9 +325,8 @@ def machear_ambitoCategoria(categoria, idioma='es', ambito_id=None):
                 color=color_aleatorio,
                 categoria_general_id=categoria_general_id
             )
-            db.session.add(nueva_categoria)
+            categoria_id = _insert_category(db.session, nueva_categoria)
             db.session.commit()
-            categoria_id = nueva_categoria.id
     
         return categoria_id
 
@@ -339,8 +352,8 @@ def machear_ambitoCategoria_id(categoria, idioma='es'):
     try:
         with db.session.no_autoflush:
             ambito_categoria = (
-                db.session.query(AmbitoCategoria)
-                .filter_by(id=cat_id, idioma=idioma)
+                _taxonomy(db.session, AmbitoCategoria, idioma)
+                .filter_by(id=cat_id)
                 .first()
             )
 
@@ -405,7 +418,7 @@ def machear_ubicacion(user_id, codigoPostal):
         return None
 
     try:
-        ubicacion = db.session.query(UsuarioUbicacion).filter_by( user_id=int(user_id),  codigoPostal=codigoPostal ).first()
+        ubicacion = machear_ubicacion_s(db.session, user_id, codigoPostal)
     except Exception as e:
         print(f"❌ Error al machear ubicación: {e}")
         return None
@@ -455,7 +468,7 @@ def machear_publicacion(publicacion):
 
     publicacion_normalizada = publicacion.strip().lower()
 
-    publicacion = db.session.query(Publicacion).filter(
+    publicacion = db.session.query(Publicacion.id).filter(
         (Publicacion.titulo.ilike(f"%{publicacion_normalizada}%")) |
         (Publicacion.descripcion.ilike(f"%{publicacion_normalizada}%"))
     ).first()
@@ -472,8 +485,7 @@ def machear_estado_publicacion(estado):
     estado_normalizado = estado.strip().lower()
 
     estado_publicacion = db.session.query(Estado_publi_usu).filter(
-        (Estado_publi_usu.estado.ilike(f"%{estado_normalizado}%")) |
-        (Estado_publi_usu.descripcion.ilike(f"%{estado_normalizado}%"))
+        Estado_publi_usu.estado.ilike(f"%{estado_normalizado}%")
     ).first()
 
     if estado_publicacion:
@@ -487,10 +499,15 @@ def machear_publicacion_ubicacion(publicacion_ubicacion):
 
     publicacion_ubicacion_normalizada = publicacion_ubicacion.strip().lower()
 
-    publicacion_ubicacion = db.session.query(UsuarioPublicacionUbicacion).filter(
-        (UsuarioPublicacionUbicacion.codigoPostal.ilike(f"%{publicacion_ubicacion_normalizada}%")) |
-        (UsuarioPublicacionUbicacion.pais.ilike(f"%{publicacion_ubicacion_normalizada}%"))
-    ).first()
+    pattern = f"%{publicacion_ubicacion_normalizada}%"
+    match = UsuarioPublicacionUbicacion.codigoPostal.ilike(pattern)
+    countries = text("""
+        SELECT pc.publicacion_id FROM publicacionCodigoPostal pc
+        JOIN codigo_postal cp ON cp.id=pc.codigoPostal_id
+        JOIN geo_pais p ON p.id=cp.pais_id WHERE LOWER(p.nombre) LIKE :pattern
+    """).bindparams(pattern=pattern)
+    match = or_(match, UsuarioPublicacionUbicacion.id_publicacion.in_(countries))
+    publicacion_ubicacion = db.session.query(UsuarioPublicacionUbicacion.id).filter(match).first()
 
     if publicacion_ubicacion:
         return publicacion_ubicacion.id
@@ -544,61 +561,8 @@ def registrar_codigo_postal(publicacion_id, codigo_postal_id):
     
     
     
-def machear_codigo_postal_id(codigo_postal_texto,ciudad,pais, existe=False):
-    try:
-        
-        codigo = db.session.query(CodigoPostal).filter_by(codigoPostal=codigo_postal_texto).first()
-        if codigo:
-            return codigo.id
-        else:
-           if not existe:
-                rel = CodigoPostal(
-                    codigoPostal=codigo_postal_texto,
-                    ciudad=ciudad,
-                    pais=pais
-                   )
-                db.session.add(rel)
-                db.session.flush()
-                return rel.id
-
-    except Exception as e:
-        print(f"❌ Error en machear_codigo_postal_id: {e}")
-        return None
-
-
-def registrar_ambito_usuario(user_id, ambito_id, publicacion_id):
-    try:
-        existe = db.session.query(Ambito_usuario).filter_by(
-            user_id=user_id,
-            ambito_id=ambito_id,
-            publicacion_id=publicacion_id
-        ).first()
-        if not existe:
-            rel = Ambito_usuario(
-                user_id=user_id,
-                ambito_id=ambito_id,
-                publicacion_id=publicacion_id,
-                estado="ACTIVO"
-            )
-            db.session.add(rel)
-    except Exception as e:
-        print(f"❌ Error en registrar_ambito_usuario: {e}")
-
-
-
-
-
-
-
-
-
-
-
-
-        
-
-
-
+def machear_codigo_postal_id(codigo_postal_texto, ciudad, pais, existe=False):
+    return machear_codigo_postal_id_s(db.session, codigo_postal_texto, ciudad, pais, existe)
 
 
 def allowed_file(filename):
@@ -746,14 +710,17 @@ def machear_ambito_s(session, ambito_input, idioma='es'):
     if not ambito_input: return None
     ambito_normalizado = ambito_input.strip().lower()
     return (
-        session.query(Ambitos)
-        .filter(func.lower(Ambitos.valor)==ambito_normalizado, Ambitos.idioma==idioma)
+        _taxonomy(session, Ambitos, idioma)
+        .filter(func.lower(Ambitos.valor)==ambito_normalizado)
         .first()
     )
 
 def machear_ambitoCategoria_s(session, categoria, idioma='es', ambito_id=None, *,
                              categoria_id=None, exigir_relacion=False, buscar_por_nombre=False):
-    ambito_categoria = session.get(AmbitoCategoria, categoria_id) if categoria_id else None
+    ambito_categoria = _taxonomy(session, AmbitoCategoria, idioma).filter_by(
+        id=categoria_id).one_or_none() if categoria_id else None
+    if categoria_id and not ambito_categoria:
+        raise PreparationError('Categoría no disponible para este idioma.', 409)
     if ambito_categoria is None:
         if not categoria:
             return None
@@ -763,8 +730,8 @@ def machear_ambitoCategoria_s(session, categoria, idioma='es', ambito_id=None, *
             criterio = or_(func.lower(AmbitoCategoria.valor) == categoria_normalizada,
                            func.lower(AmbitoCategoria.nombre) == categoria_normalizada)
         with session.no_autoflush:
-            ambito_categoria = session.query(AmbitoCategoria).filter(
-                AmbitoCategoria.idioma == idioma, criterio,
+            ambito_categoria = _taxonomy(session, AmbitoCategoria, idioma).filter(
+                criterio,
             ).first()
     if ambito_categoria:
         if exigir_relacion and not session.query(AmbitoCategoriaRelation).filter(
@@ -787,9 +754,14 @@ def machear_ambitoCategoria_s(session, categoria, idioma='es', ambito_id=None, *
         idioma=idioma, valor=categoria_normalizada, estado="ACTIVO",
         color=color_aleatorio, categoria_general_id=categoria_general_id,
     )
-    session.add(nueva)
+    return _insert_category(session, nueva)
+
+
+def _insert_category(session, category):
+    category.idioma_id = _language_id(session, category.idioma)
+    session.add(category)
     session.flush()
-    return nueva.id
+    return category.id
 
 
 def machear_usuario_s(session, user_id):
@@ -802,46 +774,48 @@ def machear_usuario_s(session, user_id):
 def machear_ubicacion_s(session, user_id, codigoPostal):
     if not codigoPostal: return None
     try:
-        return session.query(UsuarioUbicacion).filter_by(user_id=int(user_id), codigoPostal=codigoPostal).first()
+        matches = session.query(UsuarioUbicacion).filter_by(
+            user_id=int(user_id), codigoPostal=codigoPostal).limit(2).all()
+        return matches[0] if len(matches) == 1 else None
     except Exception as e:
         print(f"❌ Error al machear ubicación: {e}")
         return None
 
 def machear_codigo_postal_id_s(session, codigo_postal_texto, ciudad, pais, existe=False):
-    codigo = session.query(CodigoPostal).filter_by(codigoPostal=codigo_postal_texto).first()
-    if codigo:
-        return codigo.id
-    if not existe:
-        rel = CodigoPostal(codigoPostal=codigo_postal_texto, ciudad=ciudad, pais=pais)
-        session.add(rel); session.flush()
-        return rel.id
+    return _verified_postal_id(session, {'codigoPostal': codigo_postal_texto,
+                                         'ciudad': ciudad, 'pais': pais})
 
 
-
-# --------- registrar_* ----------
-def registrar_publicacion_ubicacion_s(session, publicacion_id, codigo_postal, user_id, *, postal_id=None):
-    if session.query(UsuarioPublicacionUbicacion).filter_by(id_publicacion=publicacion_id).first():
+def registrar_publicacion_ubicacion_s(session, publicacion_id, codigo_postal, user_id, *, postal_id=None, city=None):
+    if session.query(UsuarioPublicacionUbicacion.id).filter_by(id_publicacion=publicacion_id).first():
         return True
-    regiones = session.query(UsuarioRegion).filter_by(user_id=user_id)
-    if postal_id is not None:
-        postal = session.get(CodigoPostal, postal_id)
-        region = regiones.filter_by(codigoPostal=codigo_postal, pais=postal.pais, ciudad=postal.ciudad).first() if postal else None
-        ubicacion = session.query(UsuarioUbicacion).filter_by(
-            user_id=user_id, codigoPostal=codigo_postal, id_region=region.id,
-        ).first() if region else None
-    else:
-        region = regiones.first()
-        ubicacion = session.query(UsuarioUbicacion).filter_by(user_id=user_id).first()
-    new = UsuarioPublicacionUbicacion(
-        user_id=user_id,
-        # A confirmed postal location may have no matching saved user profile.
-        id_region=region.id if region else (0 if postal_id is not None else None),
-        id_publicacion=publicacion_id,
-        id_ubicacion=ubicacion.id if ubicacion else 0,
-        codigoPostal=codigo_postal
-    )
-    session.add(new)
+    # A postal association does not imply a saved profile location.
+    if postal_id is None:
+        return False
+    matches = session.query(UsuarioRegion.id, UsuarioUbicacion.id).join(
+        UsuarioUbicacion, and_(UsuarioUbicacion.id_region == UsuarioRegion.id,
+                               UsuarioUbicacion.user_id == UsuarioRegion.user_id)
+    ).filter(UsuarioRegion.user_id == user_id, UsuarioUbicacion.codigoPostal == codigo_postal)
+    cities = session.execute(text('''
+        SELECT c.id, c.nombre FROM geo_ciudad_codigo_postal loc
+        JOIN geo_ciudad c ON c.id=loc.ciudad_id AND c.pais_id=loc.pais_id
+        JOIN codigo_postal cp ON cp.id=loc.codigo_postal_id AND cp.pais_id=loc.pais_id
+        WHERE cp.id=:postal AND cp.codigoPostal=:code
+    '''), {'postal': postal_id, 'code': codigo_postal}).all()
+    city_ids = {c.id for c in cities if not city or city_key(c.nombre) == city_key(city)}
+    if len(city_ids) != 1:
+        return False
+    matches = matches.filter(UsuarioRegion.codigo_postal_id == postal_id,
+                             UsuarioRegion.ciudad_id.in_(city_ids))
+    pairs = matches.limit(2).all()
+    if len(pairs) != 1:
+        return False
+    region_id, location_id = pairs[0]
+    session.add(UsuarioPublicacionUbicacion(
+        user_id=user_id, id_region=region_id, id_publicacion=publicacion_id,
+        id_ubicacion=location_id, codigoPostal=codigo_postal))
     return True
+
 
 def registrar_categoria_publicacion_s(session, categoria_id, publicacion_id):
     session.add(CategoriaPublicacion(categoria_id=categoria_id, publicacion_id=publicacion_id, estado='activo'))
@@ -874,17 +848,6 @@ def registrar_codigo_postal_s(session, publicacion_id, codigo_postal_id):
         session.add(PublicacionCodigoPostal(
             publicacion_id=publicacion_id, codigoPostal_id=codigo_postal_id, estado="ACTIVO"
         ))
-
-def registrar_ambito_usuario_s(session, user_id, ambito_id, publicacion_id):
-    existe = session.query(Ambito_usuario).filter_by(
-        user_id=user_id, ambito_id=ambito_id, publicacion_id=publicacion_id
-    ).first()
-    if not existe:
-        session.add(Ambito_usuario(
-            user_id=user_id, ambito_id=ambito_id, publicacion_id=publicacion_id, estado="ACTIVO"
-        ))
-
-
 
 # --------- imágenes ----------
 def cargar_imagen_s(session, request, filename, url, id_publicacion, color_texto, titulo, mimetype, userid, index, size=0):
@@ -972,7 +935,10 @@ def my_publications():
         offset = request.args.get('offset', '0')
         if not offset.isdecimal() or len(offset) > 6:
             return jsonify(success=False, error='Página inválida.'), 400
-        rows = Publicacion.query.filter_by(user_id=user.id).order_by(
+        rows = db.session.query(
+            Publicacion.id, Publicacion.titulo, Publicacion.descripcion, Publicacion.imagen,
+            Publicacion.precio, Publicacion.moneda, Publicacion.estado,
+        ).filter_by(user_id=user.id).order_by(
             Publicacion.fecha_creacion.desc(), Publicacion.id.desc()).offset(int(offset)).limit(25).all()
         return jsonify(success=True, has_more=len(rows)>24, publicaciones=[{
             'id': row.id, 'titulo': row.titulo, 'descripcion': row.descripcion,
@@ -985,23 +951,58 @@ def my_publications():
         return jsonify(success=False, error='No se pudieron consultar tus publicaciones.'), 503
 
 
+def _publication_metadata(row):
+    # Keep the existing single-postal contract without joining independent lists.
+    params = {'pid': row.id}
+    postal = db.session.execute(text("""
+        SELECT cp.codigoPostal, p.nombre AS pais,
+               CASE WHEN COUNT(DISTINCT c.id)=1 THEN MIN(c.nombre) END AS ciudad
+        FROM publicacionCodigoPostal pc JOIN codigo_postal cp ON cp.id=pc.codigoPostal_id
+        LEFT JOIN geo_pais p ON p.id=cp.pais_id
+        LEFT JOIN geo_ciudad_codigo_postal loc ON loc.codigo_postal_id=cp.id AND loc.pais_id=p.id
+        LEFT JOIN geo_ciudad c ON c.id=loc.ciudad_id AND c.pais_id=p.id
+        WHERE pc.publicacion_id=:pid
+        GROUP BY cp.id, cp.codigoPostal, p.nombre ORDER BY cp.id LIMIT 1
+    """), params).first()
+    # BOT421 derives the scope through the publication's active category links.
+    taxonomy = db.session.query(
+        AmbitoCategoria.valor, AmbitoCategoria.nombre, Ambitos.valor.label('scope_value'),
+        Ambitos.nombre.label('scope_name'),
+    ).select_from(CategoriaPublicacion).join(
+        AmbitoCategoria, AmbitoCategoria.id == CategoriaPublicacion.categoria_id
+    ).join(AmbitoCategoriaRelation, AmbitoCategoriaRelation.ambitoCategoria_id == AmbitoCategoria.id
+    ).join(Ambitos, Ambitos.id == AmbitoCategoriaRelation.ambito_id).filter(
+        CategoriaPublicacion.publicacion_id == row.id,
+        *(func.upper(func.coalesce(model.estado, 'ACTIVO')) == 'ACTIVO'
+          for model in (CategoriaPublicacion, AmbitoCategoria, AmbitoCategoriaRelation, Ambitos)),
+    ).order_by(AmbitoCategoria.id, Ambitos.id).first()
+    language = db.session.execute(text("""
+        SELECT i.codigo FROM publicacion_idioma pi JOIN idiomas i ON i.id=pi.idioma_id
+        WHERE pi.publicacion_id=:pid ORDER BY pi.indicado_comunicacion DESC, pi.id LIMIT 1
+    """), params).scalar()
+    return dict(ambito=(taxonomy.scope_value or taxonomy.scope_name) if taxonomy else None, idioma=language,
+                categoria=(taxonomy.valor or taxonomy.nombre) if taxonomy else None,
+                codigoPostal=postal.codigoPostal if postal else None,
+                ciudad=postal.ciudad if postal else None, pais=postal.pais if postal else None)
+
+
 @publicaciones.get('/api/publicaciones/<int:publication_id>')
 def publication_detail(publication_id):
     try:
-        row=db.session.get(Publicacion,publication_id)
+        normalized = normalized_geography(db.session)
+        fields = [Publicacion.id, Publicacion.user_id, Publicacion.estado, Publicacion.titulo,
+                  Publicacion.texto, Publicacion.descripcion, Publicacion.precio, Publicacion.moneda,
+                  Publicacion.imagen, Publicacion.fecha_creacion, Publicacion.afiliado_link]
+        row = db.session.query(*fields).filter(Publicacion.id == publication_id).one_or_none()
         user=authenticated_publication_user()
         if not row or (str(row.estado).strip().lower()!='activo' and (not user or row.user_id!=user.id)):
             return jsonify(success=False,error='Publicación no encontrada.'),404
         photos=db.session.query(Image.filepath).join(Public_imagen_video,Public_imagen_video.imagen_id==Image.id).filter(
             Public_imagen_video.publicacion_id==row.id,Public_imagen_video.media_type=='imagen').order_by(Public_imagen_video.id).all()
         images=list(dict.fromkeys([url for url in [row.imagen,*[photo[0] for photo in photos]] if url]))
-        postal=(db.session.query(CodigoPostal).join(PublicacionCodigoPostal, PublicacionCodigoPostal.codigoPostal_id == CodigoPostal.id).filter(PublicacionCodigoPostal.publicacion_id == row.id).order_by(CodigoPostal.id).first())
-        category=db.session.get(AmbitoCategoria,row.categoria_id) if row.categoria_id else None
+        metadata = _publication_metadata(row)
         return jsonify(success=True,publicacion={'id':row.id,'titulo':row.titulo,'texto':row.texto,'descripcion':row.descripcion,
-            'precio':row.precio,'moneda':row.moneda,'imagenes':images,'imagen':row.imagen,'ambito':row.ambito,
-            'categoria':(category.valor or category.nombre) if category else None,
-            'codigoPostal':postal.codigoPostal if postal else row.codigoPostal,'ciudad':postal.ciudad if postal else None,
-            'pais':postal.pais if postal else None,'idioma':row.idioma,
+            'precio':row.precio,'moneda':row.moneda,'imagenes':images,'imagen':row.imagen, **metadata,
             'fecha':row.fecha_creacion.isoformat() if row.fecha_creacion else None,'afiliado_link':row.afiliado_link})
     except SQLAlchemyError:
         db.session.rollback()

@@ -1,7 +1,7 @@
 """Dispatch validated results to existing DPIA endpoints; internal sources stay local."""
 import requests
 import re
-from sqlalchemy import or_, func
+from sqlalchemy import or_
 from model.publicaciones.publicaciones import Publicacion
 from services.dpia_client import DPIAClient
 from services.query_preparation import PreparationError
@@ -12,14 +12,13 @@ COUNTRY_KEYS={'Argentina':'argentina','Italia':'italia','España':'espana','Polo
 
 
 def internal_results(source,prepared):
-    from services.local_publications import publications_for_city
+    from services.local_publications import listing_query, publications_for_city
     ctx=prepared['context'];cat=prepared['ids']['categoria_id'];terms=search_terms(prepared['user_message'])
     if source=='local':
         # Same existing postal scope, with keyword filtering before pagination.
         rows,_=publications_for_city(ctx['pais'],ctx['ciudad'],category_id=cat,terms=terms)
         return rows
-    query=Publicacion.query.filter(func.lower(func.trim(Publicacion.estado))=='activo')
-    if cat is not None:query=query.filter(Publicacion.categoria_id==cat)
+    query = listing_query(cat)
     if terms:query=query.filter(or_(*(or_(Publicacion.titulo.ilike('%'+t+'%'),Publicacion.descripcion.ilike('%'+t+'%')) for t in terms)))
     rows=query.order_by(Publicacion.fecha_creacion.desc(),Publicacion.id.desc()).limit(24).all()
     return [dict(id=row.id,titulo=row.titulo,descripcion=row.descripcion,imagen=row.imagen,precio=row.precio,moneda=row.moneda) for row in rows]

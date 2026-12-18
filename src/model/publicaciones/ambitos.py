@@ -2,6 +2,7 @@ from flask import Blueprint
 from utils.db import db, ma
 from sqlalchemy import inspect, Column, Integer, String, ForeignKey
 from sqlalchemy.orm import relationship
+from model.idioma import Idioma
 
 
 
@@ -19,12 +20,14 @@ class Ambitos(db.Model):
     idioma = db.Column(db.String(500), nullable=True)
     valor = db.Column(db.String(500), nullable=True)
     estado = db.Column(db.String(500), nullable=True)
-    categoria_general_id = db.Column(db.Integer, db.ForeignKey('categoria_general.id'), nullable=True)
-    categoria_general = relationship("CategoriaGeneral", lazy='joined')
-   
-    
+    ambito_general_id = db.Column(db.Integer, db.ForeignKey('ambito_general.id'), nullable=False)
+    ambito_general = relationship('AmbitoGeneral')
+    idioma_id = db.Column(db.Integer, db.ForeignKey(Idioma.id))
+
     # Constructor
-    def __init__(self, nombre, descripcion, idioma=None, valor=None, estado=None):
+    def __init__(self, nombre, descripcion, idioma=None, valor=None, estado=None, ambito_general_id=None, idioma_id=None):
+        self.ambito_general_id = ambito_general_id
+        self.idioma_id = idioma_id
         self.nombre = nombre
         self.descripcion = descripcion
         self.idioma = idioma

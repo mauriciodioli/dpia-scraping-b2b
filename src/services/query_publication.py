@@ -5,7 +5,6 @@ import math
 import re
 from datetime import datetime, timezone
 from sqlalchemy import select, update
-from controllers.publicaciones import completar_publicaciones
 from utils.db_session import get_db_session
 from services.scraping_quota import operaciones, decode
 from services.query_images import raw_product
@@ -15,11 +14,7 @@ from model.publicaciones.publicaciones import Publicacion
 from model.publicaciones.publicacion_idempotencia import PublicacionIdempotencia
 from model.publicaciones.publicacion_imagen_video import Public_imagen_video
 from model.image import Image
-from services.business_publication import normalized_schema, normalized_content_context, persist_normalized
-from model.publicaciones.ambitos import Ambitos
-from model.publicaciones.ambitoCategoria import AmbitoCategoria
-from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
-
+from services.business_publication import normalized_content_context, persist_normalized
 CURRENCIES={'EUR','USD','ARS','GBP','AUD','CAD','BRL','MXN','COP'}
 
 
@@ -87,7 +82,7 @@ def publish_product(quota, operation_id, user_id, body):
             publication_id = existing.id
         elif session.execute(select(Publicacion.id).where(Publicacion.titulo == payload['titulo'])).first():
             raise PreparationError('Ya existe una publicación con ese título. Elegí un título diferente.', 409)
-        elif normalized_schema(session):
+        else:
             content = normalized_content_context(session, {
                 **ids, 'postal_code': context['codigoPostal'], 'language': context['idioma'],
                 'city': context.get('ciudad'), 'country': context.get('pais'),
@@ -95,25 +90,6 @@ def publish_product(quota, operation_id, user_id, body):
             })
             publication_id = persist_normalized(session, user_id, slug, content, photos,
                                                 origen='PWA', price=price, currency=body['moneda'])
-        else:
-            scope = session.get(Ambitos, ids['ambito_id']) if ids['ambito_id'] is not None else None
-            category = session.get(AmbitoCategoria, ids['categoria_id']) if ids['categoria_id'] is not None else None
-            relation = session.execute(select(AmbitoCategoriaRelation.id).where(
-                AmbitoCategoriaRelation.ambito_id == ids['ambito_id'],
-                AmbitoCategoriaRelation.ambitoCategoria_id == ids['categoria_id'])).first()
-            if not scope or not category or not relation:
-                raise PreparationError('La categoría ya no corresponde al ámbito seleccionado.', 409)
-            publication_row = {
-                'usuario': user_id, 'Producto': payload['titulo'], 'descripcion': payload['descripcion'],
-                'ambito': context['ambito'], 'ambito_id': scope.id,
-                'Categoría': category.valor or category.nombre, 'categoria_id': category.id,
-                'codigoPostal': context['codigoPostal'], 'codigo_postal_id': ids['codigo_postal_id'],
-                'idioma': context['idioma'], 'fecha': datetime.now(timezone.utc).replace(tzinfo=None),
-                'estado': 'ACTIVO', 'botonCompra': True, 'pagoOnline': False, 'afiliado_link': '',
-                'precio': price, 'moneda': body['moneda'],
-            }
-            publication_row.update(zip(('imagen', 'imagen2', 'imagen3', 'imagen4', 'imagen5', 'imagen6'), photos))
-            publication_id, = completar_publicaciones([publication_row], session=session, producto_preparado_slug=slug)
         stage['publication']={'id':publication_id,'fingerprint':digest}
         session.execute(update(operaciones).where(operaciones.c.operacion_id==operation_id,
             operaciones.c.usuario_id==user_id).values(resultado_json=json.dumps(outcome,ensure_ascii=False)))

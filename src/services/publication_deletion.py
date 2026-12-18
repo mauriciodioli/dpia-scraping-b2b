@@ -6,6 +6,7 @@ from utils.db_session import get_db_session
 # Only publication-owned junction rows may be removed. Every other reference
 # (orders, popups, chats, scraper jobs, etc.) blocks deletion conservatively.
 ASSOCIATIONS = {
+    'publicacion_idioma': 'publicacion_id',
     'categoriaPublicacion': 'publicacion_id',
     'publicacionCodigoPostal': 'publicacion_id',
     'ambito_usuario': 'publicacion_id',

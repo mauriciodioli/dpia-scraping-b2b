@@ -37,13 +37,16 @@ def bucket_url(value):
 def read_snapshot(connection):
     """Caller owns the read-only transaction. No user details are selected."""
     queries = {
-        'publications': 'SELECT id, categoria_id, imagen, estado, codigoPostal FROM publicacion',
-        'categories': 'SELECT id, nombre, idioma FROM ambitoCategoria',
-        'scopes': 'SELECT id, nombre, idioma FROM ambitos',
+        'publications': 'SELECT id, imagen, estado FROM publicacion',
+        'categories': 'SELECT a.id, a.nombre, COALESCE(i.codigo,a.idioma) AS idioma FROM ambitoCategoria a LEFT JOIN idiomas i ON i.id=a.idioma_id',
+        'scopes': 'SELECT a.id, a.nombre, COALESCE(i.codigo,a.idioma) AS idioma FROM ambitos a LEFT JOIN idiomas i ON i.id=a.idioma_id',
         'category_links': 'SELECT publicacion_id, categoria_id, estado FROM categoriaPublicacion',
         'scope_links': 'SELECT ambito_id, ambitoCategoria_id, estado FROM ambitoCategoriaRelation',
         'media': "SELECT piv.id, piv.publicacion_id, i.filepath FROM publicacion_imagen_video piv JOIN image i ON i.id=piv.imagen_id WHERE piv.media_type='imagen' ORDER BY piv.id",
-        'postals': 'SELECT id, codigoPostal, pais, ciudad FROM codigo_postal',
+        'postals': """SELECT cp.id, p.nombre AS pais, c.nombre AS ciudad
+            FROM codigo_postal cp JOIN geo_pais p ON p.id=cp.pais_id
+            JOIN geo_ciudad_codigo_postal loc ON loc.codigo_postal_id=cp.id AND loc.pais_id=p.id
+            JOIN geo_ciudad c ON c.id=loc.ciudad_id AND c.pais_id=p.id""",
         'postal_links': 'SELECT publicacion_id, codigoPostal_id FROM publicacionCodigoPostal',
     }
     return {name: [dict(row) for row in connection.execute(text(sql)).mappings()]
@@ -68,26 +71,20 @@ def resolve_snapshot(snapshot):
             # Never infer cross-language equivalence from names.
             if language_code(categories[cat]['idioma']) == language_code(scopes[scope]['idioma']):
                 parents[cat].add(scope)
-    postal_locations, text_postals = {}, defaultdict(set)
+    postal_locations = defaultdict(set)
     locations = {}
     for row in snapshot['postals']:
         if row['pais'] and row['ciudad']:
             key = location_key(row['pais'],row['ciudad'])
-            postal_locations[row['id']] = key
-            text_postals[str(row['codigoPostal']).strip()].add(row['id'])
+            postal_locations[row['id']].add(key)
             locations[key] = {'country':row['pais'], 'city':row['ciudad']}
     candidates, excluded = defaultdict(list), []
     for row in sorted(snapshot['publications'], key=lambda r:r['id'], reverse=True):
         if not active(row): continue
-        direct, linked = row['categoria_id'], category_links[row['id']]
-        if direct is not None and any(cat != direct for cat in linked):
-            excluded.append({'publication_id':row['id'], 'reason':'inconsistent_category'}); continue
-        ids = {direct} if direct is not None else linked
+        ids = category_links[row['id']]
         if not ids or any(cat not in categories for cat in ids):
             excluded.append({'publication_id':row['id'], 'reason':'unknown_category'}); continue
-        postal_ids = set(postal_links[row['id']])
-        if not postal_ids: postal_ids = text_postals[str(row.get('codigoPostal') or '').strip()]
-        places = sorted({postal_locations[id] for id in postal_ids if id in postal_locations})
+        places = sorted({place for pid in postal_links[row['id']] for place in postal_locations[pid]})
         sources = [('main', row.get('imagen'), None)]
         sources += [('additional', item['filepath'], item['id']) for item in media[row['id']]]
         for kind, url, media_id in sources:

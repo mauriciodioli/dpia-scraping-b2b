@@ -7,8 +7,7 @@ from sqlalchemy import (MetaData, Table, Column, Integer, String, Boolean, DateT
 from flask import current_app
 from werkzeug.datastructures import MultiDict
 from model.usuario import Usuario
-from model.codigoPostal import CodigoPostal
-from services.locations import postal_ids_for_city
+from services.locations import cities_for_country, city_key
 from services.dpia_client import DPIAClient, catalog_filters
 from services.query_preparation import PreparationError, COUNTRIES
 from utils.db import db
@@ -118,14 +117,14 @@ def validate_config(data):
 
 def verify_catalog(config):
     """Use the existing read-only catalog contract and postal associations, never paid providers."""
-    ids=postal_ids_for_city(config['country'],config['city'])
+    city = next((item for item in cities_for_country(config['country'])
+                 if city_key(item['nombre']) == city_key(config['city'])), None)
+    ids = city['codigo_postal_ids'] if city else []
     if not ids:bad('Elegí ubicación, ámbitos y categorías disponibles.')
     if config.get('query_context', {}).get('postal_id', 0) not in (0, *ids):
         bad('El código postal de la consulta no corresponde a la ubicación.', 422)
-    postal=db.session.get(CodigoPostal,ids[0])
     if config.get('query_context'):
-        if postal is None:bad('Elegí una ubicación disponible.')
-        return {**config,'city':postal.ciudad.strip(),'scopeLabels':[],'categoryLabels':[]}
+        return {**config,'city':city['nombre'],'scopeLabels':[],'categoryLabels':[]}
     params=catalog_filters(MultiDict({'idioma':config['language']}),'ambitos')
     client=DPIAClient(current_app.config.get('SCRAPEADOR_SERVICE_KEY',''),timeout=(3.05,10))
     def fetch(task):
@@ -142,8 +141,7 @@ def verify_catalog(config):
                 else:available_categories[row['categoria_id']]=dict(row)
     if any(v not in available_scopes for v in config['scopes']) or any(v not in available_categories or not set(available_categories[v]['ambito_ids']).intersection(config['scopes']) for v in config['categories']):
         bad('Elegí ubicación, ámbitos y categorías disponibles.')
-    if postal is None:bad('Elegí ubicación, ámbitos y categorías disponibles.')
-    return {**config,'city':postal.ciudad.strip(),'scopeLabels':[{'id':i,'name':available_scopes[i]['nombre']} for i in config['scopes']],
+    return {**config,'city':city['nombre'],'scopeLabels':[{'id':i,'name':available_scopes[i]['nombre']} for i in config['scopes']],
             'categoryLabels':[{'id':i,'name':available_categories[i]['nombre']} for i in config['categories']]}
 
 

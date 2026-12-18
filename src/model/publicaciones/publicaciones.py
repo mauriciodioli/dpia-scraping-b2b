@@ -1,5 +1,6 @@
 from flask import Blueprint
 from utils.db import db, ma
+from model.idioma import Idioma
 from sqlalchemy import inspect
 from sqlalchemy.orm import relationship
 from .publicacion_idempotencia import PublicacionIdempotencia
@@ -17,8 +18,6 @@ class Publicacion(db.Model):
     user_id = Column(Integer, ForeignKey('usuarios.id'))   
     titulo = db.Column(db.String(120), nullable=False)
     texto = db.Column(db.Text, nullable=False)
-    ambito = db.Column(db.String(120), nullable=False)
-    categoria_id = db.Column(db.Integer, nullable=True)
     correo_electronico = db.Column(db.String(120), nullable=False)
     descripcion = db.Column(db.String(1000), nullable=False)
     color_texto = db.Column(db.String(120), nullable=False)
@@ -27,13 +26,11 @@ class Publicacion(db.Model):
     estado = db.Column(db.String(120), nullable=False)
     botonCompra = db.Column(db.Boolean, default=False)
     imagen = db.Column(db.String(2048), nullable=True)
-    idioma = db.Column(db.String(255), nullable=True)
-    codigoPostal = db.Column(db.String(255), nullable=True)
     pagoOnline = db.Column(db.Boolean, default=True)
     afiliado_link = db.Column(db.String(500), nullable=True)
     # NUEVOS CAMPOS
     precio = db.Column(db.Float, nullable=True)
-    moneda = db.Column(db.String(10), nullable=True)
+    moneda = db.Column(db.String(50), nullable=True)
     cal_link = db.Column(db.String(255), nullable=True)
     citas_enabled = db.Column(db.Boolean, nullable=True, default=False)
     
@@ -41,50 +38,25 @@ class Publicacion(db.Model):
     idempotencias = relationship(PublicacionIdempotencia, back_populates='publicacion',
                                  passive_deletes='all')
 
-    def __init__(
-        self, user_id, titulo, texto, ambito, categoria_id, correo_electronico,
-        descripcion, color_texto, color_titulo, fecha_creacion, estado,
-        codigoPostal, pagoOnline,afiliado_link,  botonCompra=False, imagen=None,
-        idioma=None, precio=None, moneda=None
-    ):
-        self.user_id = user_id       
-        self.titulo = titulo
-        self.texto = texto
-        self.ambito = ambito
-        self.categoria_id = categoria_id
-        self.correo_electronico = correo_electronico
-        self.descripcion = descripcion
-        self.color_texto = color_texto
-        self.color_titulo = color_titulo
-        self.fecha_creacion = fecha_creacion
-        self.estado = estado
-        self.botonCompra = botonCompra
-        self.imagen = imagen
-        self.idioma = idioma
-        self.codigoPostal = codigoPostal
-        self.pagoOnline = pagoOnline
-        self.precio = precio
-        self.moneda = moneda
-        self.afiliado_link = afiliado_link
-
     def __repr__(self):
-        return (
-            f"Publicacion(id={self.id}, user_id={self.user_id}, titulo={self.titulo}, "
-            f"texto={self.texto}, ambito={self.ambito}, categoria_id={self.categoria_id}, "
-            f"correo_electronico={self.correo_electronico}, descripcion={self.descripcion}, "
-            f"color_texto={self.color_texto}, color_titulo={self.color_titulo}, "
-            f"fecha_creacion={self.fecha_creacion}, botonCompra={self.botonCompra}, "
-            f"imagen={self.imagen}, idioma={self.idioma}, codigoPostal={self.codigoPostal}, "
-            f"afiliado_link={self.afiliado_link}, estado={self.estado}, "
-            f"pagoOnline={self.pagoOnline}, precio={self.precio}, moneda={self.moneda}"
-        )
-        
+        return f"Publicacion(id={self.id}, user_id={self.user_id}, titulo={self.titulo})"
+
     @classmethod
     def crear_tabla_publicacion(cls):
         insp = inspect(db.engine)
-        if not insp.has_table("publicaciones"):
+        if not insp.has_table(cls.__tablename__):
             db.create_all()
             
+class PublicacionIdioma(db.Model):
+    __tablename__ = 'publicacion_idioma'
+    __table_args__ = (db.UniqueConstraint('publicacion_id', 'idioma_id'),)
+    id = db.Column(db.Integer, primary_key=True)
+    publicacion_id = db.Column(db.Integer, db.ForeignKey('publicacion.id'), nullable=False)
+    idioma_id = db.Column(db.Integer, db.ForeignKey(Idioma.id), nullable=False)
+    indicado_comunicacion = db.Column(db.Boolean, default=True)
+    created_at = db.Column(db.DateTime, default=db.func.now())
+
+
 class MerShema(SQLAlchemyAutoSchema):
     class Meta:
         model = Publicacion  # Indica que este esquema está basado en el modelo Image

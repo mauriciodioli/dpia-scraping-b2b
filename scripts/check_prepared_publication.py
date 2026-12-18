@@ -7,7 +7,10 @@ from flask import Flask
 from sqlalchemy import select
 
 from controllers.publicaciones import completar_publicaciones
-from model.codigoPostal import CodigoPostal
+from model.codigoPostal import CodigoPostal, GeoPais, GeoCiudad, GeoCiudadCodigoPostal
+from model.idioma import Idioma
+from model.publicaciones.publicaciones import PublicacionIdioma
+from model.publicaciones.ambitoCategoriaRelation import AmbitoCategoriaRelation
 from model.image import Image
 from model.publicaciones.ambito_usuario import Ambito_usuario
 from model.publicaciones.ambitoCategoria import AmbitoCategoria
@@ -34,12 +37,17 @@ def prepared():
         with get_db_session() as session:
             user = Usuario('owner@example.test')
             user.id = 42
-            postal = CodigoPostal('44100', 'Guadalajara', 'México')
+            postal = CodigoPostal(codigoPostal='44100', pais_id=1)
+            session.add_all([GeoPais(id=1, iso2='MX', nombre='México'),
+                             GeoCiudad(id=1, pais_id=1, nombre='Guadalajara'),
+                             GeoCiudadCodigoPostal(ciudad_id=1, pais_id=1, codigo_postal_id=5),
+                             Idioma(id=1, codigo='es', nombre='Español'), AmbitoCategoriaRelation(4, 3, 'ACTIVO')])
             postal.id = 5
             scope = Ambitos('Alimentos', '', idioma='es', valor='alimentos')
             scope.id = 4
             category = AmbitoCategoria('Comidas', '', 'blue', idioma='es', valor='comidas')
             category.id = 3
+            scope.ambito_general_id = category.categoria_general_id = 1
             session.add_all((user, postal, scope, category))
         yield {
             'usuario': 42, 'Producto': 'Empanadas', 'descripcion': 'Empanadas hechas a pedido.',
@@ -58,10 +66,12 @@ def test_persists_prepared_data_and_existing_gallery_relations(prepared):
         )
     with get_db_session() as session:
         row = session.get(Publicacion, publication_id)
-        assert (row.user_id, row.idioma, row.codigoPostal) == (42, 'es', '44100')
+        assert row.user_id == 42
+        assert session.query(PublicacionIdioma).filter_by(publicacion_id=row.id, idioma_id=1).one()
+        assert session.query(PublicacionCodigoPostal).filter_by(publicacion_id=row.id, codigoPostal_id=5).one()
         assert (row.precio, row.moneda, row.botonCompra) == (24.5, 'MXN', True)
         assert row.imagen == PHOTOS[0]
-        for model in (Ambito_usuario, CategoriaPublicacion, PublicacionCodigoPostal):
+        for model in (PublicacionIdioma, CategoriaPublicacion, PublicacionCodigoPostal):
             assert session.execute(select(model.publicacion_id)).scalar_one() == publication_id
         images = session.execute(select(Image.filepath).join(
             Public_imagen_video, Public_imagen_video.imagen_id == Image.id
@@ -85,7 +95,8 @@ def test_business_publication_reuses_existing_microsite_without_new_gallery(prep
     content = {'title': prepared['Producto'], 'description': prepared['descripcion']}
     location = {'codigo_postal_id': 5, 'postal_code': '44100', 'ambito_id': 4, 'scope': 'alimentos',
                 'categoria_id': 3, 'category': 'Comidas', 'language': 'es'}
-    with patch.object(business_publication, 'content_context', return_value=location) as resolve, \
+    content.update(location)
+    with patch.object(business_publication, 'normalized_content_context', wraps=business_publication.normalized_content_context) as resolve, \
          patch.object(business_publication, 'verify_site') as verify:
         root = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
         first = business_publication.persist_business(42, root, content, PHOTOS)
