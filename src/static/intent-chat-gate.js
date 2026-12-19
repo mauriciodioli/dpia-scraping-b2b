@@ -233,6 +233,11 @@
    const relationshipLabels=operation===13?{
     pendientes:'Pendientes de identificación o verificación',publication_id:'ID de publicación',
     product_ids:'IDs de productos',resource_ids:'IDs de insumos',idempotency_key:'Clave de idempotencia'
+   }:operation===18?{
+    publication_id:'ID de publicación',idempotency_key:'Clave de idempotencia',operacion_id:'Registro en Business',
+    productos:'Productos presupuestados',moneda:'Moneda',ganancia_mensual_medio:'Ganancia mensual (escenario medio)',
+    escenarios:'Escenarios',nombre:'Escenario',ingresos_mensuales:'Ingresos mensuales',costos_mensuales:'Costos mensuales',
+    ganancia_mensual:'Ganancia mensual',evidencia:'Evidencia',pendientes:'Pendientes'
    }:{};
    const pendingPrefixes=operation===13?[
     'Proveedor sin comercio_id confirmado:', 'Composición pendiente:', 'Unidad incompatible con el recurso existente:',
@@ -470,13 +475,13 @@
       node('small',integrations[operation]||drafts[operation],detail);
      }
      const requestPreview=operation===11&&catalog?.request ? JSON.stringify(catalog.request,null,2)
-       : operation===13&&typeof evidence?.request_preview==='string' ? evidence.request_preview : null;
+       : (operation===13||operation===18)&&typeof evidence?.request_preview==='string' ? evidence.request_preview : null;
      if(requestPreview){
       const preview=node('details','',detail);preview.dataset.businessDetail='request-'+operation;
       preview.open=expanded.has(preview.dataset.businessDetail);
       node('summary','Ver solicitud a Agents',preview);
       const raw=node('pre',requestPreview,preview);
-      if(operation===13)raw.setAttribute('data-i18n-verbatim','');
+      if(operation===13||operation===18)raw.setAttribute('data-i18n-verbatim','');
       raw.style.whiteSpace='pre-wrap';raw.style.overflowWrap='anywhere';
       if(catalog?.missing.length)node('small','Falta para el catálogo: '+catalog.missing.join('; ')+'.',preview);
      }
