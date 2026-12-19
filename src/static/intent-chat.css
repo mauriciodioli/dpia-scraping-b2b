@@ -162,3 +162,10 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 .business-publication-gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .business-publication-gallery img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px}
 .business-publication-dialog .business-operation-spinner{display:inline-block;vertical-align:middle}
+
+.business-payments-link{display:inline-block;margin-top:6px;font-weight:700;overflow-wrap:anywhere}
+.business-payments-dialog{max-width:min(520px,calc(100vw - 32px));border:0;border-radius:16px;padding:20px}
+.business-payments-dialog::backdrop{background:#0007}
+.business-payments-dialog h2{font-weight:700}
+.business-payments-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.business-payments-actions a.primary{background:#ffd449;color:#171717;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:700}
