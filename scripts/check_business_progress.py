@@ -677,3 +677,86 @@ def test_cart_operation_12_points_to_microsite_payments_and_never_collects_keys(
         expect(row.locator('a')).to_have_count(0)
         expect(page.locator('.business-payments-dialog')).to_have_count(0)
         browser.close()
+
+
+def test_budget_operation_18_uses_the_same_continue_retry_and_spinner_controls():
+    from pathlib import Path
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = """
+    <select id="languageSelect"><option value="es">ES</option></select>
+    <div id="agentPage"><div class="page-head"></div></div>
+    <button id="preparePrompt"></button><textarea id="promptText"></textarea>
+    <div id="queryConversation"></div><div id="intentPromptSection"></div>
+    <div id="intentPromptDisplay"></div><div id="intentChatMessages"></div>
+    <div id="intentTaskPreview"></div><textarea id="intentChatInput"></textarea><label id="intentChatInputLabel"></label>
+    """
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    preview = 'Prepará la estimación de ventas mensuales para el presupuesto comercial.\npublicacion_id: 1521'
+    budget = {'state': 'PENDING', 'continuation_supported': True, 'can_continue': True,
+              'waiting_for': [], 'request_preview': preview}
+    plan = {'schedule': {'id': schedule}, 'job': {'state': 'DELIVERED'}, 'operations': {
+        '13': {'state': 'COMPLETED', 'relationships_persisted': {'publication_id': 1521}, 'text': '{"publication_id":1521}'},
+        '18': budget}, 'tasks': []}
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page()
+        page.clock.install()
+        page.route('http://b2b.test/**', lambda route: route.fulfill(content_type='text/html', body=fixture))
+        page.goto('http://b2b.test/?business_schedule=' + schedule)
+        page.evaluate("""() => {
+          window.queryJourney='start';
+          window.queryMode='buscar';
+          window.currentEmail='owner@example.test';
+          window.calls=[];
+          window.fetch=(url,options)=>new Promise(resolve=>calls.push({url,options,resolve}));
+          window.reply=(index,body)=>calls[index].resolve({ok:true,json:async()=>({business:body})});
+        }""")
+        page.add_script_tag(path=root / 'src/static/i18n.js')
+        page.add_script_tag(path=root / 'src/static/intent-chat-gate.js')
+        open_modal = page.get_by_role('button', name='Preparando tu negocio')
+        modal = page.locator('#businessPrototype')
+        row = modal.locator('[data-business-operation="18"]')
+        open_modal.click()
+        page.evaluate('(plan) => reply(0,plan)', plan)
+        expect(row.locator('[data-state=pending]')).to_be_visible()
+        expect(row.get_by_text('Falta un proceso de cotización operativa', exact=False)).to_have_count(0)
+        row.get_by_text('Ver solicitud a Agents', exact=True).click()
+        expect(row.locator('pre')).to_have_text(preview)
+
+        row.get_by_role('button', name='Continuar', exact=True).click()
+        expect(row.locator('.business-operation-spinner')).to_have_count(1)
+        assert page.evaluate('JSON.parse(calls[1].options.body)') == {'schedule_id': schedule, 'operation_id': 18}
+        modal.get_by_role('button', name='Cerrar', exact=True).click()
+        open_modal.click()
+        budget.update(state='RUNNING', can_continue=False)
+        page.evaluate('(plan) => reply(2,plan)', plan)
+        expect(row.locator('[data-state=running]')).to_be_visible()
+        expect(row.locator('.business-operation-spinner')).to_have_count(1)
+
+        budget.update(state='FAILED', can_continue=True, error='business_budget_unverified')
+        page.clock.run_for(6500)
+        page.evaluate('(plan) => reply(3,plan)', plan)
+        expect(row.locator('[data-state=error]')).to_be_visible()
+        row.get_by_role('button', name='Reintentar').click()
+        assert page.evaluate('JSON.parse(calls[4].options.body)') == {'schedule_id': schedule, 'operation_id': 18}
+
+        budget.clear()
+        budget.update(state='COMPLETED', can_continue=False, continuation_supported=True, waiting_for=[],
+                      budget_persisted={'publication_id': 1521},
+                      text=json.dumps({'publication_id': 1521, 'productos': 2, 'moneda': 'MXN',
+                                       'ganancia_mensual_medio': '6750.00', 'idempotency_key': 'agents-op18-x',
+                                       'escenarios': [{'nombre': 'medio', 'ganancia_mensual': '6750.00'}]}))
+        page.evaluate('(plan) => reply(4,plan)', plan)
+        page.clock.run_for(100)
+        page.evaluate('(plan) => reply(5,plan)', plan)
+        expect(row.locator('[data-state=done]')).to_be_visible()
+        expect(row.get_by_role('button', name='Reintentar')).to_have_count(0)
+        expect(row.get_by_role('button', name='Continuar', exact=True)).to_have_count(0)
+        row.get_by_text('Ver resultado', exact=True).click()
+        expect(row.get_by_text('Ganancia mensual (escenario medio)')).to_be_visible()
+        expect(row.get_by_text('6750.00').first).to_be_visible()
+        browser.close()
