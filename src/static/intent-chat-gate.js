@@ -88,7 +88,7 @@
   REVIEWING:'review',APPROVED:'approved',READY_FOR_DELIVERY:'delivery',CORRECTION_REQUIRED:'error'
  };
  const spinning=new Set(['scheduled','queued','running','requesting']);
- const businessErrors={insufficient_quota:'Saldo o cuota del proveedor de IA agotados. Volvé a intentar cuando haya cuota disponible.',business_image_disabled:'La generación de imágenes no está habilitada en Agents.',business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
+ const businessErrors={business_cart_payments_missing:'El micrositio todavía no tiene un medio de pago activo en Bot421.',business_cart_catalog_not_public:'Hay pagos autorizados, pero el catálogo no tiene productos publicados o está oculto.',business_cart_unverified:'No se pudo verificar el carrito en Bot421. Se vuelve a consultar automáticamente.',insufficient_quota:'Saldo o cuota del proveedor de IA agotados. Volvé a intentar cuando haya cuota disponible.',business_image_disabled:'La generación de imágenes no está habilitada en Agents.',business_agent_required:'Necesitás un agente de B2B activo y vinculado en Mis tareas.',
   business_budget_insufficient:'El agente no tiene presupuesto suficiente para preparar el negocio.',
   agent_paused:'El agente está pausado.',session_required:'Iniciá sesión para ver el progreso.',
   business_integration_unavailable:'Agents no confirmó la conexión.',
@@ -426,7 +426,11 @@
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
      const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview,evidence?.catalog,evidence?.catalog_persisted,catalog]);
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview,evidence?.catalog,evidence?.catalog_persisted,catalog,
+       operation===12?[evidence?.payments,evidence?.needs_payment_setup,evidence?.configure_url]:null]);
+     if(operation===12&&evidence?.needs_payment_setup===true&&!paymentNotices.has(scheduleId)){
+      paymentNotices.add(scheduleId);queueMicrotask(()=>paymentsNotice(evidence));
+     }
      const prior=renderedRows.get(operation);
      if(prior?.signature===signature){dialog.append(prior.row);return;}
      const row=node('div','');row.className='business-step';row.dataset.businessOperation=operation;
@@ -512,6 +516,15 @@
       if(operation===36&&businessErrors[reason])node('small',reason,detail);
      }
      if(diagnostic&&diagnostic!==reason&&diagnostic!==businessErrors[reason])node('small',diagnostic,detail);
+     // Operación 12: Agents verifica en Bot421; el tipo de pago se configura en el micrositio.
+     if(operation===12&&evidence?.needs_payment_setup===true){
+      node('small','Configurá el tipo de pago desde tu micrositio. La tarea se completa sola cuando Bot421 confirma el pago activo.',detail);
+      const url=paymentsUrl(evidence.configure_url);
+      if(url){
+       const link=node('a','Abrir medios de pago del micrositio',detail);
+       link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.className='business-payments-link';
+      }
+     }
     });
    });
    bar.value=count;bar.setAttribute('aria-label',count+' de '+businessStepCount+' operaciones completadas');
@@ -570,6 +583,25 @@
   function scheduleRead(delay){
    clearTimeout(timer);
    if(current())timer=setTimeout(()=>{if(current())load();},delay);
+  }
+  const paymentsUrl=url=>typeof url==='string'&&
+   /^https:\/\/dpia\.site\/(p\/[a-z0-9]+(?:-[a-z0-9]+)*\/administrar#micro-payment-editor|publicacion\/[1-9]\d*)$/.test(url)?url:null;
+  const paymentNotices=new Set();
+  function paymentsNotice(evidence){
+   if(dialog.querySelector('.business-payments-dialog'))return;
+   const tr=text=>window.DPIAI18N?.translate(text)||text;
+   const notice=node('dialog','');notice.className='business-payments-dialog';
+   notice.addEventListener('close',()=>notice.remove());
+   const heading=node('h2',tr('Configurá el tipo de pago'),notice);
+   heading.id='business-payments-heading';notice.setAttribute('aria-labelledby',heading.id);
+   node('p',tr('Para habilitar el carrito, configurá el tipo de pago desde tu micrositio. Las claves se cargan ahí, no en B2B.'),notice);
+   node('p',tr('La tarea se completa sola cuando Bot421 confirma el pago activo.'),notice);
+   const actions=node('div','',notice);actions.className='business-payments-actions';
+   const url=paymentsUrl(evidence.configure_url);
+   if(url){const open=node('a',tr('Abrir medios de pago del micrositio'),actions);
+    open.href=url;open.target='_blank';open.rel='noopener noreferrer';open.className='primary';}
+   action(tr('Cerrar'),()=>notice.close(),actions).className='secondary';
+   notice.showModal();
   }
   async function confirmMicrosite(plan){
    if(dialog.querySelector('.business-publication-dialog')||submissions.has(10))return;

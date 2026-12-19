@@ -589,3 +589,91 @@ def test_microsite_worker_persistence_reuses_publication_and_gallery_on_replay()
         assert publish(json.dumps({**body, 'owner_id': 8}))[1] == 400
         assert verify.call_count == 2
 
+
+
+def test_cart_operation_12_points_to_microsite_payments_and_never_collects_keys():
+    from pathlib import Path
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = """
+    <select id="languageSelect"><option value="es">ES</option></select>
+    <div id="agentPage"><div class="page-head"></div></div>
+    <button id="preparePrompt"></button><textarea id="promptText"></textarea>
+    <div id="queryConversation"></div><div id="intentPromptSection"></div>
+    <div id="intentPromptDisplay"></div><div id="intentChatMessages"></div>
+    <div id="intentTaskPreview"></div><textarea id="intentChatInput"></textarea><label id="intentChatInputLabel"></label>
+    """
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    url = 'https://dpia.site/p/empanadas-del-horno-gdl/administrar#micro-payment-editor'
+    cart = {'state': 'PENDING', 'needs_payment_setup': True, 'error': 'business_cart_payments_missing',
+            'can_continue': False, 'continuation_supported': False, 'waiting_for': [], 'configure_url': url,
+            'payments': {'payments_authorized': False, 'checkout_enabled': False, 'cart_enabled': False,
+                         'providers': [{'provider': 'mercado_pago', 'environment': 'production',
+                                        'enabled': True, 'verified': True}]}}
+    plan = {'schedule': {'id': schedule}, 'job': {'state': 'DELIVERED'}, 'operations': {
+        '10': {'state': 'COMPLETED', 'publication': {'publication_id': 1521}},
+        '11': {'state': 'COMPLETED', 'catalog_persisted': {'elementos': []}},
+        '12': cart}, 'tasks': []}
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page()
+        page.clock.install()
+        page.route('http://b2b.test/**', lambda route: route.fulfill(content_type='text/html', body=fixture))
+        page.goto('http://b2b.test/?business_schedule=' + schedule)
+        page.evaluate("""() => {
+          window.queryJourney='start';
+          window.queryMode='buscar';
+          window.currentEmail='owner@example.test';
+          window.calls=[];
+          window.fetch=(url,options)=>new Promise(resolve=>calls.push({url,options,resolve}));
+          window.reply=(index,body)=>calls[index].resolve({ok:true,json:async()=>({business:body})});
+        }""")
+        page.add_script_tag(path=root / 'src/static/i18n.js')
+        page.add_script_tag(path=root / 'src/static/intent-chat-gate.js')
+        modal = page.locator('#businessPrototype')
+        row = modal.locator('[data-business-operation="12"]')
+        page.get_by_role('button', name='Preparando tu negocio').click()
+        page.evaluate('(plan) => reply(0,plan)', plan)
+        expect(row.locator('[data-state=pending]')).to_be_visible()
+        expect(row.get_by_text('El micrositio todavía no tiene un medio de pago activo en Bot421.')).to_be_visible()
+        expect(row.get_by_role('button', name='Continuar', exact=True)).to_have_count(0)
+
+        notice = page.locator('.business-payments-dialog')
+        expect(notice).to_be_visible()  # opens by itself once
+        expect(notice.get_by_role('heading', name='Configurá el tipo de pago')).to_be_visible()
+        link = notice.get_by_role('link', name='Abrir medios de pago del micrositio')
+        assert link.get_attribute('href') == url
+        assert link.get_attribute('target') == '_blank'
+        assert 'noopener' in link.get_attribute('rel')
+        assert notice.locator('input').count() == 0  # no keys in B2B
+        notice.get_by_role('button', name='Cerrar').click()
+        expect(notice).to_have_count(0)
+        expect(row.get_by_text('Configurá el tipo de pago desde tu micrositio.', exact=False)).to_be_visible()
+        assert row.get_by_role('link', name='Abrir medios de pago del micrositio').get_attribute('href') == url
+        page.clock.run_for(6500)
+        page.evaluate('(plan) => reply(1,plan)', plan)
+        expect(page.locator('.business-payments-dialog')).to_have_count(0)  # not reopened on every poll
+
+        # Agents re-checks Bot421 on the regular progress poll; no POST is ever sent.
+        cart.clear()
+        cart.update(state='COMPLETED', completion_basis='BOT421_CHECKOUT_READBACK', waiting_for=[],
+                    text='Carrito y checkout habilitados en Bot421 para la publicación 1521.')
+        page.clock.run_for(6500)
+        page.evaluate('(plan) => reply(2,plan)', plan)
+        expect(row.locator('[data-state=done]')).to_be_visible()
+        expect(row.get_by_role('link', name='Abrir medios de pago del micrositio')).to_have_count(0)
+        assert page.evaluate("calls.filter(call=>call.options?.method==='POST').length") == 0
+
+        # A link outside the microsite admin is never offered.
+        cart.clear()
+        cart.update(state='PENDING', needs_payment_setup=True, configure_url='https://evil.example/pagos',
+                    error='business_cart_payments_missing')
+        page.clock.run_for(6500)
+        page.evaluate('(plan) => reply(3,plan)', plan)
+        expect(row.get_by_text('Configurá el tipo de pago desde tu micrositio.', exact=False)).to_be_visible()
+        expect(row.locator('a')).to_have_count(0)
+        expect(page.locator('.business-payments-dialog')).to_have_count(0)
+        browser.close()
