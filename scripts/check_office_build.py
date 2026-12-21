@@ -296,12 +296,15 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         pc.locator('#pcApps').get_by_role('tab', name='Pizarra').click()
         expect(pc.get_by_text('Del armado: tareas de diseño y micrositio')).to_be_visible()
         page.locator('#pcClose').click()
-        # Precios y presupuestos no tiene sala propia en el día a día: sus tareas
-        # (#16/#18) se ven en Ventas, para que el usuario sepa dónde entrar.
+        # Ventas es la sala comercial del día a día: solo muestra lo que todavía
+        # necesita tu acción para operar (el carrito sin medios de pago), no el
+        # checklist de armado (precios, presupuestos, etc. viven en Business).
         open_board('Ventas')
-        expect(pc.get_by_text('Del armado: tareas de ventas y cobros y precios y presupuestos')).to_be_visible()
-        expect(pc.locator('.pc-day-build [data-operation="18"]')).to_be_visible()
-        expect(pc.locator('.pc-day-build [data-operation="16"]')).to_be_visible()
+        expect(pc.get_by_text('Para operar: pendiente de vos')).to_be_visible()
+        expect(pc.locator('.pc-day-build [data-operation="12"]')).to_be_visible()
+        expect(pc.locator('.pc-day-build [data-operation="12"]').get_by_role('button', name='Configurar pagos')).to_be_visible()
+        expect(pc.locator('.pc-day-build [data-operation="16"]')).to_have_count(0)
+        expect(pc.locator('.pc-day-build [data-operation="18"]')).to_have_count(0)
         page.locator('#pcClose').click()
         # En la operación diaria cada sala también tiene su pizarra y abre su computadora.
         page.screenshot(path='/tmp/office-daily.png')
