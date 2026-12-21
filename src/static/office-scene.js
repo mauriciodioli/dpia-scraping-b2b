@@ -60,6 +60,7 @@ export function createOffice(canvas, paintSign) {
   function wallSign(b) {
     // All parts use room coordinates, with the printed face parallel to the back wall.
     const x = 2.45, y = 1.94;
+    if(b.room.role==='sales-box') hit('seller-name',b,x,y,.245,2.16,.58,.04);
     box(x,y,.19,2.16,.58,.1,'#915531');
     for (const side of [-1,1]) {
       const hook = x+side*.84;

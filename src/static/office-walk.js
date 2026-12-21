@@ -140,6 +140,14 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
     $('walkHall').hidden=!!current;
     $('walkInside').hidden=!current;
     $('walkTitle').textContent=current?.point ? current.point+' · '+current.seller : current?.name || (sellers?'Boxes de vendedores':'Pasillo');
+    if(current && sellers){
+      const name=document.createElement('button');
+      name.type='button';
+      name.textContent=current.point+' · '+current.seller;
+      name.title='Cambiar nombre del vendedor';
+      name.onclick=()=>room3d.sales.rename(current);
+      $('walkTitle').replaceChildren(name);
+    }
     $('salesReturn').hidden=!sellers;
     $('salesDoor').hidden=!isSales();
     $('walkComputer').textContent=sellers?'Auditar actividad':'Computadora';
@@ -161,6 +169,7 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
     sellers=parentRoom=null;
     sync(mainRooms);enter(parent);
   }
+  $('sellerEdit').onclose=()=>{if(sellers)sync(mainRooms);};
   $('salesReturn').onclick=returnToSales;
   $('salesDoor').onclick=()=>room3d.sales.boxes();
   function move(delta){

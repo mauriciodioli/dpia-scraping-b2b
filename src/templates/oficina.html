@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=22">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=23">
 </head>
 <body>
 <header class="of-top">
@@ -145,6 +145,19 @@
   </aside>
 </main>
 
+<dialog id="sellerEdit" aria-labelledby="sellerEditTitle">
+  <form class="of-agent-pop">
+    <strong id="sellerEditTitle">Cambiar nombre del vendedor</strong>
+    <p class="of-agent-hint" id="sellerPoint"></p>
+    <label for="sellerName">Nombre y apellido</label>
+    <input id="sellerName" required maxlength="60" autocomplete="off">
+    <p id="sellerError" role="alert" class="of-status"></p>
+    <div class="of-agent-acts">
+      <button type="button" class="of-ghost" id="sellerCancel">Cancelar</button>
+      <button type="submit">Guardar</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="salesDialog" aria-labelledby="salesHeading">
   <header><div><small id="salesDay"></small><h2 id="salesHeading">Ventas</h2></div>
     <form method="dialog"><button aria-label="Cerrar resumen">×</button></form>
@@ -197,7 +210,7 @@
   });
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
-<script src="{{ url_for('static', filename='office-sales.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=28"></script>
+<script src="{{ url_for('static', filename='office-sales.js') }}?v=3"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=29"></script>
 </body>
 </html>

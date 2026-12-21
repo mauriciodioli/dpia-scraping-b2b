@@ -229,6 +229,15 @@ def test_daily_sales_boxes_and_audit(client):
     assert report['boxes'] == [dict(**data, key=key, sales=1, amount=1200, priced=1, actions=3)]
     audit = client.get(url, query_string={'box':key}).get_json()
     assert [row['kind'] for row in audit['events']] == ['cobro','atencion','venta']
+    rename = dict(key=key, seller='  Luisa   Díaz ')
+    action = {'X-DPIA-Action': 'rename-sales-box'}
+    assert client.patch(url, json=rename).status_code == 403
+    assert client.patch(url, json=dict(key=key, seller=' '), headers=action).status_code == 400
+    assert client.patch(url, json=rename, headers=action).status_code == 200
+    assert client.get(url).get_json()['boxes'][0] == dict(report['boxes'][0], seller='Luisa Díaz')
+    login(client, 9)
+    assert client.patch(url, json=rename, headers=action).status_code == 404
+    login(client)
     assert client.get(url+'?tz=bad-zone').status_code == 400
     login(client, 9)
     assert client.get(url).get_json()['boxes'] == []

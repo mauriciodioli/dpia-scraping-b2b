@@ -373,6 +373,8 @@ def test_walkthrough_and_room_navigation():
         if '/static/' in url:
             return route.fulfill(path=str(STATIC / url.split('/static/')[1].split('?')[0]))
         if '/api/oficina/ventas' in url:
+            if route.request.method == 'PATCH':
+                return route.fulfill(json={'box': route.request.post_data_json})
             totals = dict(sales=1, amount=350, priced=1, unassigned=0)
             box = dict(key='box_centro', seller='Ana', point='Centro', actions=1, **totals)
             event = dict(id=1, kind='venta', summary='Venta presencial', amount=350,
@@ -417,6 +419,12 @@ def test_walkthrough_and_room_navigation():
         page.locator('#salesRetry').click()
         expect(page.locator('#salesReturn')).to_be_visible()
         page.locator('#walkArea').select_option('box_centro')
+        panel.click(position={'x': 680, 'y': 310})
+        expect(page.locator('#sellerName')).to_have_value('Ana')
+        page.locator('#sellerName').fill('María Díaz')
+        page.locator('#sellerEdit button[type=submit]').click()
+        expect(page.locator('#walkTitle')).to_contain_text('María Díaz')
+        expect(page.locator('#walkArea option[value="box_centro"]')).to_contain_text('María Díaz')
         panel.click(position={'x': 1100, 'y': 365})
         expect(page.locator('#pcModal')).to_be_visible()
         expect(page.locator('#pcTitle')).to_have_text('Ventas')

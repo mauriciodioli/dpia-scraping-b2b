@@ -28,6 +28,25 @@ def create_box(session, owner, body):
     return dict(key=key, **values)
 
 
+def rename_box(session, owner, body):
+    key, name = body.get('key'), body.get('seller')
+    if not isinstance(key, str) or not isinstance(name, str):
+        raise OfficeError('Revisá el box y el nombre.')
+    name = ' '.join(name.split())
+    if not 1 <= len(name) <= 60 or chr(0) in name:
+        raise OfficeError('Ingresá un nombre de hasta 60 caracteres.')
+    box = session.scalar(select(SalesBox).where(SalesBox.owner_id == owner, SalesBox.key == key))
+    if box is None:
+        raise OfficeError('Box no encontrado.', 404)
+    box.seller = name
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409)
+    return dict(key=key, seller=name)
+
+
 def daily_sales(session, owner, zone, key=None, before=None):
     try:
         tz = ZoneInfo(zone)

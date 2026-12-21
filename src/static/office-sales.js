@@ -159,7 +159,50 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
     c.fillStyle='#a8b7d4';c.fillText(data.seller||report.day,28,215,w-56);
     return true;
   }
-  return {open,boxes,paint,show(next){
+  const editor=$('sellerEdit'), input=$('sellerName');
+  $('sellerCancel').onclick=()=>editor.close();
+  function rename(target){
+    const demo=isDemo();
+    input.value=target.seller;
+    $('sellerPoint').textContent=target.point+(demo?' · Demo. El cambio dura hasta recargar la página.':'');
+    $('sellerError').textContent='';
+    editor.showModal();
+    input.select();
+    editor.querySelector('form').onsubmit=async e=>{
+      e.preventDefault();
+      let seller=input.value.trim().replace(/\s+/g,' ');
+      if(!seller){$('sellerError').textContent='Ingresá un nombre.';return;}
+      const save=e.target.querySelector('[type=submit]');
+      save.disabled=$('sellerCancel').disabled=true;
+      editor.oncancel=event=>event.preventDefault();
+      try {
+        if(demo){
+          example.boxes.find(b=>b.key===target.key).seller=seller;
+        }else{
+          const response=await fetch('/api/oficina/ventas',{method:'PATCH',
+            headers:{'Content-Type':'application/json','X-DPIA-Action':'rename-sales-box'},
+            body:JSON.stringify({key:target.key,seller}),signal:AbortSignal.timeout(10000)});
+          if(!response.ok){
+            $('sellerError').textContent=(await response.json()).error||'No se pudo guardar el nombre.';
+            return;
+          }
+          seller=(await response.json()).box.seller;
+        }
+        version++;
+        target.name=target.seller=seller;
+        const row=lookup(target.key);
+        if(row)row.seller=seller;
+        paintBadge();
+        editor.close();
+      }catch{
+        $('sellerError').textContent='No se pudo guardar. Volvé a intentarlo.';
+      }finally{
+        save.disabled=$('sellerCancel').disabled=false;
+        editor.oncancel=null;
+      }
+    };
+  }
+  return {open,boxes,paint,rename,show(next){
     room=next;
     clearInterval(timer);version++;
     report=null;paintBadge();

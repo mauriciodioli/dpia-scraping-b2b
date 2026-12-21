@@ -504,9 +504,9 @@
     angle = Math.PI/4;
     adjustView(0,1/zoom);
   }
-  import('./office-scene.js?v=6').then(({createOffice}) => {
+  import('./office-scene.js?v=7').then(({createOffice}) => {
     scene = createOffice(canvas, paintSign);
-    import('./office-walk.js?v=4').then(({createWalk}) => {
+    import('./office-walk.js?v=5').then(({createWalk}) => {
       walk = createWalk(scene.renderer,roleOf,select,openPc,reduceMotion,{
         hits: () => scene.hits,
         sales,
@@ -514,6 +514,7 @@
         overChat: overWalkChat,
         onTap: (e, room) => { if (!overWalkChat(e)) return false; closeAgentPop(); openPc(room.key, 'live'); return true; },
         onHit: (kind, room) => {
+          if (kind==='seller-name') return sales.rename(room);
           if (room.role==='sales-box') return sales.open(room.key);
           if (kind==='sales-door') return $('salesDoor').click();
           if (kind === 'person') openAgentPop(room.key);
