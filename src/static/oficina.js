@@ -1253,7 +1253,11 @@
       $('boardLanes').scrollLeft = 0;
       for (const {list} of columns.values()) list.scrollTop = 0;
     };
-    $('showBoard').onclick = () => showBoard('', $('showBoard'));
+    $('showBoard').onclick = () => {
+      build.userChose = true;
+      setMode('armado');
+      showBoard('', $('showBoard'));
+    };
     $('roomBoard').onclick = () => showBoard(state.selected, $('roomBoard'));
     $('backToMap').onclick = () => hideBoard(true);
     $('taskBoard').onkeydown = event => {
@@ -1264,7 +1268,7 @@
   function showBoard(key, trigger) {
     boardTrigger = trigger;
     $('boardRoom').value = key;
-    $('boardNotice').textContent = 'Agents actualiza las tarjetas automáticamente. Tocá una para ver sus detalles.';
+    $('boardNotice').textContent = build.preview ? 'Demostración con datos de ejemplo. No se envían acciones a Agents.' : 'Agents actualiza las tarjetas automáticamente. Tocá una para ver sus detalles.';
     $('showBoard').hidden = $('roomBoard').hidden = true;
     canvas.inert = true;
     $('officeHint').hidden = true;
@@ -1280,7 +1284,8 @@
     $('taskBoard').hidden = true;
     canvas.inert = false;
     $('officeHint').hidden = false;
-    $('showBoard').hidden = $('roomBoard').hidden = state.mode !== 'armado';
+    $('showBoard').hidden = false;
+    $('roomBoard').hidden = state.mode !== 'armado';
     if (refocus) (boardTrigger?.offsetWidth ? boardTrigger : canvas).focus();
   }
 
@@ -1384,14 +1389,39 @@
     }
   }
 
+  // Vista de ejemplo aislada. Solo se crea al abrir el armado sin un plan real.
+  function previewPlan() {
+    build.preview = true;
+    const operations = {
+      1: {state:'COMPLETED', text:'Ejemplo de objetivo comercial definido.'},
+      2: {state:'RUNNING'}, 3: {state:'WAITING_DEPENDENCY'},
+      7: {state:'COMPLETED'}, 8: {state:'RUNNING'},
+      13: {state:'COMPLETED'}, 18: {state:'FAILED', error:'Ejemplo de presupuesto pendiente de revisión.'},
+    };
+    buildApply({operations});
+  }
+
+  function previewTick() {
+    if (!build.preview || state.mode !== 'armado') return;
+    const steps = ['PENDING','RUNNING','WAITING_DEPENDENCY','RUNNING','COMPLETED'];
+    const operations = build.plan.operations;
+    const id = 2 + Math.floor(build.tick / steps.length) % 5;
+    const step = (build.tick + 2) % steps.length;
+    operations[id] = {state:steps[step]};
+    build.tick++;
+    buildApply({operations});
+    build.timer = setTimeout(previewTick, 4500);
+  }
+
   async function buildPoll() {
+    if (build.preview) return;
     clearTimeout(build.timer);
     if (build.polling) return;
     build.polling = true;
     try {
       if (!document.hidden || !build.loaded) {
         const query = build.schedule ? '?schedule_id=' + encodeURIComponent(build.schedule) : '';
-        const response = await fetch('/api/consultas/negocio/progreso' + query, { credentials: 'same-origin', cache: 'no-store' });
+        const response = await fetch('/api/consultas/negocio/progreso' + query, { signal: AbortSignal.timeout(8000), credentials: 'same-origin', cache: 'no-store' });
         const data = await response.json().catch(() => ({}));
         if (response.ok && data.business) buildApply(data.business);
       }
@@ -1402,7 +1432,7 @@
   }
 
   async function buildContinue(op) {
-    if (!build.schedule || build.submissions.has(op.id)) return;
+    if (build.preview || !build.schedule || build.submissions.has(op.id)) return;
     build.submissions.add(op.id); build.errors.delete(op.id);
     buildPcRender(pcRoom());
     try {
@@ -1488,6 +1518,8 @@
       const sending = el('span', 'pc-task-sending', 'Enviando a Agents…');
       sending.setAttribute('role', 'status');
       actions.append(sending);
+    } else if (build.preview) {
+      actions.append(el('span','pc-note','Ejemplo · solo lectura'));
     } else if (MODAL_ONLY.has(op.id)) {
       if (op.group !== 'done' || may) {
         const link = el('a', 'pc-task-link', 'Abrir en «Preparando tu negocio»');
@@ -1548,12 +1580,19 @@
 
   function buildRenderSwitch() {
     const box = $('modeSwitch');
-    box.hidden = !build.available;
+    box.hidden = false;
+    const example = !build.available || build.preview;
+    box.querySelector('[data-mode="armado"]').textContent = example ? 'Armado del negocio · demo' : 'Armado del negocio';
+    $('showBoard').textContent = example ? 'Ver pizarra de tareas · demo' : 'Ver pizarra de tareas';
     box.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode)));
   }
 
   function setMode(mode) {
-    if ((mode === 'armado' && !build.available) || state.mode === mode) return;
+    if (state.mode === mode) return;
+    if (mode === 'armado' && !build.available) {
+      build.tick = 0;
+      previewPlan();
+    }
     closePc();
     closeAgentPop();
     state.mode = mode;
@@ -1565,11 +1604,13 @@
     if (!build.metricLabels) build.metricLabels = Array.from(spans, span => span.textContent);
     if (mode === 'armado') {
       state.realOffice = state.office;
+      build.previousDemo = state.demo;
       state.office = buildOffice();
       clearInterval(state.demoTimer);
       state.demo = false;
       state.events = []; state.active = {}; state.unread = {}; state.ops = {};
-      $('modeBadge').textContent = 'En vivo'; $('modeBadge').classList.add('live');
+      $('modeBadge').textContent = build.preview ? 'Demostración' : 'En vivo';
+      $('modeBadge').classList.toggle('live', !build.preview);
       spans.forEach((span, i) => { span.textContent = BUILD_METRICS[i]; });
       document.querySelector('.of-board h2').firstChild.textContent = 'Avance del armado ';
       document.querySelector('.of-board h2 small').hidden = true;
@@ -1592,10 +1633,14 @@
     if (mode === 'armado') {
       renderEvents($('feed'), []);
       if (build.loaded) { buildDistribute(); buildLog(null, buildSummary()); buildMetrics(); }
-      buildPoll();
+      if (build.preview) build.timer = setTimeout(previewTick, 4500);
+      else buildPoll();
     } else {
       clearTimeout(build.timer);
-      setDemo(!state.authed || !state.office.saved);
+      if (build.preview) {
+        Object.assign(build, {preview:false,loaded:false,available:false,ops:{},plan:null,flash:{}});
+      }
+      setDemo(build.previousDemo || !state.authed);
     }
   }
 
@@ -1607,7 +1652,16 @@
       setMode(button.dataset.mode);
     }));
     // Si el usuario ya tiene un negocio en armado, la oficina arranca mostrándolo.
-    buildPoll().then(() => { if (build.available && !build.userChose) setMode('armado'); });
+    const button = $('showBoard');
+    button.hidden = false;
+    button.disabled = true;
+    button.textContent = 'Cargando pizarra…';
+    const initial = state.authed ? buildPoll() : Promise.resolve();
+    initial.then(() => {
+      button.disabled = false;
+      buildRenderSwitch();
+      if (build.available && !build.userChose) setMode('armado');
+    });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.mode === 'armado') buildPoll(); });
   }
 
@@ -1627,7 +1681,7 @@
     setDemo(!state.authed || !state.office.saved);
     if (state.authed) state.pollTimer = setInterval(poll, 5000);
     requestAnimationFrame(loop);
-    if (state.authed) buildStart();
+    buildStart();
   }
   start().catch(() => { $('officeHint').textContent = 'No se pudo cargar la oficina. Recargá la página.'; });
 })();
