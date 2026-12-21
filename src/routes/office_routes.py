@@ -121,3 +121,44 @@ def office_internal_event():
         current_app.logger.warning('Office event unavailable')
         return jsonify(success=False, error='storage_unavailable'), 503
     return jsonify(success=True, id=event_id), 201
+
+
+@office_bp.get('/api/oficina/micrositio')
+def office_microsite():
+    """Datos para la sala de Diseño: el micrositio del dueño en Bot 421.
+
+    Devuelve la vista embebible (sin sesión, la que Bot 421 permite mostrar en
+    un iframe), el editor y el sitio público. Solo para publicaciones del usuario.
+    """
+    import re
+    from sqlalchemy import inspect, text
+    from model.publicaciones.publicaciones import Publicacion
+    from utils.db import db
+
+    user_id = _user_id()
+    if user_id is None:
+        return jsonify(success=False, error='session_required'), 401
+    raw = request.args.get('publicacion_id', '')
+    if not raw.isdigit() or not 0 < int(raw) < 2 ** 31:
+        return jsonify(success=False, error='invalid_publication'), 400
+    publication_id = int(raw)
+    base = current_app.config.get('BOT421_PUBLIC_URL', 'https://dpia.site').rstrip('/')
+    try:
+        publication = db.session.get(Publicacion, publication_id)
+        if publication is None or publication.user_id != user_id:
+            return jsonify(success=False, error='publication_not_found'), 404
+        slug = None
+        if inspect(db.session.connection()).has_table('micrositio_perfil'):
+            slug = db.session.execute(text('SELECT slug FROM micrositio_perfil WHERE publicacion_id = :pid'),
+                                      {'pid': publication_id}).scalar()
+    except SQLAlchemyError:
+        current_app.logger.exception('office microsite lookup failed')
+        return jsonify(success=False, error='microsite_unavailable'), 503
+    if isinstance(slug, str) and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug):
+        return jsonify(success=True, publication_id=publication_id, slug=slug,
+                       embed_url=f'{base}/p/{slug}?embed=1', editor_url=f'{base}/p/{slug}/administrar',
+                       public_url=f'{base}/p/{slug}')
+    # Sin slug todavía: no hay vista embebible, pero sí la publicación.
+    return jsonify(success=True, publication_id=publication_id, slug=None, embed_url=None,
+                   editor_url=None, public_url=f'{base}/publicacion/{publication_id}')
+

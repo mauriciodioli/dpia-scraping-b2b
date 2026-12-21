@@ -37,6 +37,14 @@ def test_office_plan_matches_the_business_modal():
         assert [tuple(op) for op in stage['operations']] == expected
     ids = [op[0] for stage in stages for op in stage['operations']]
     assert sorted(ids) == list(range(1, 37))
+    # Cada tarea está en una sola área (sala), con la etiqueta del plan.
+    script = (STATIC / 'business-plan.js').read_text()
+    areas = json.loads(subprocess.run(['node', '-e', 'const window={};' + script + ';console.log(JSON.stringify(window.DPIABusinessPlan.areas))'],
+                                      capture_output=True, text=True, check=True).stdout)
+    labels = {op[0]: op[1] for stage in stages for op in stage['operations']}
+    in_areas = [tuple(op) for area in areas for op in area['operations']]
+    assert sorted(op[0] for op in in_areas) == list(range(1, 37))
+    assert all(labels[i] == label for i, label in in_areas)
 
 
 def office_html():
@@ -62,7 +70,8 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         '2': {'state': 'RUNNING'},
         '13': {'state': 'COMPLETED', 'text': '{"publication_id":1521}'},
         '18': {'state': 'FAILED', 'error': 'business_budget_unverified', 'can_continue': True, 'continuation_supported': True},
-        '10': {'state': 'PENDING', 'can_continue': True},
+        '10': {'state': 'PENDING', 'can_continue': True,
+               'publication': {'publication_id': 1521, 'url': 'https://dpia.site/publicacion/1521'}},
     }}
     posts = []
 
@@ -78,6 +87,15 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
             return route.fulfill(content_type='application/json', body=catalog)
         if '/api/oficina/configuracion' in url:
             return route.fulfill(content_type='application/json', body=json.dumps(office))
+        if '/api/oficina/micrositio' in url:
+            assert 'publicacion_id=1521' in url
+            return route.fulfill(content_type='application/json', body=json.dumps({
+                'success': True, 'publication_id': 1521, 'slug': 'empanadas-del-horno',
+                'embed_url': 'http://b2b.test/embed/empanadas-del-horno',
+                'editor_url': 'https://dpia.site/p/empanadas-del-horno/administrar',
+                'public_url': 'https://dpia.site/p/empanadas-del-horno'}))
+        if '/embed/' in url:
+            return route.fulfill(content_type='text/html', body='<h1>Empanadas del Horno</h1>')
         if '/api/oficina/actividad' in url:
             return route.fulfill(content_type='application/json', body=json.dumps({'events': [], 'totals_24h': {}}))
         if '/api/consultas/negocio/progreso' in url:
@@ -101,10 +119,12 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(page.locator('#modeBadge')).to_have_text('En vivo')
         expect(page.locator('#demoToggle')).to_be_hidden()
         expect(page.locator('#tabSetup')).to_be_hidden()
-        # Pizarra: 2 listas, 1 en curso, 1 con error; las otras 32 esperan en Recepción.
+        # Pizarra: 2 listas, 1 en curso, 1 con error y 2 esperan una acción del usuario
+        # (reintentar la 18 y confirmar el micrositio, la 10).
         expect(page.locator('#mContacts')).to_have_text('2')
         expect(page.locator('#mSales')).to_have_text('1')
         expect(page.locator('#mPayments')).to_have_text('1')
+        expect(page.locator('#mAlerts')).to_have_text('2')
         expect(page.locator('#feed')).to_contain_text('2 de 36 tareas listas')
         page.locator('#showBoard').click()
         board = page.locator('#taskBoard')
@@ -112,8 +132,8 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(board.locator('[data-group="pending"] .kan-card')).to_have_count(32)
         expect(board.locator('[data-group="error"] [data-id="18"]')).to_be_visible()
         page.screenshot(path='/tmp/office-kanban.png')
-        page.locator('#boardRoom').select_option(index=4)
-        expect(board.locator('.kan-card')).to_have_count(7)
+        page.locator('#boardRoom').select_option('presupuestos')
+        expect(board.locator('.kan-card')).to_have_count(2)
         board.locator('[data-id="18"]').click()
         expect(page.locator('#pcView [data-operation="18"]')).to_be_focused()
         page.locator('#pcClose').click()
@@ -122,36 +142,33 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         page.wait_for_timeout(500)
         page.screenshot(path='/tmp/office-build.png')
 
-        # Las fichas llegan a sus salas: al final, Recepción solo tiene las pendientes.
-        expect(page.locator('#mAlerts')).to_have_text('32', timeout=15000)
-
-        page.evaluate("() => document.getElementById('officeCanvas').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}))")
-        # Abrir la computadora de la etapa 3 (índice 3 en la distribución: Recepción, Etapa 1, Etapa 2, Etapa 3…).
-        page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
-          for (let i = 0; i < 2; i++) c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
-          c.dispatchEvent(new KeyboardEvent('keydown', {key: 'c'})); }""")
         pc = page.locator('#pcModal')
-        expect(pc).to_be_visible()
-        if 'Inteligencia comercial' not in pc.locator('#pcTitle').inner_text():
-            page.locator('#pcClose').click()
-            page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
-              for (let i = 0; i < 7; i++) { c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
+
+        def open_pc(title):
+            page.evaluate("""(title) => { const c = document.getElementById('officeCanvas'); c.focus();
+              for (let i = 0; i < 9; i++) { c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
                 c.dispatchEvent(new KeyboardEvent('keydown', {key: 'c'}));
-                if (document.getElementById('pcTitle').textContent.includes('Inteligencia comercial')) return;
-                document.getElementById('pcClose').click(); } }""")
-        expect(pc.locator('#pcTitle')).to_contain_text('Etapa 3 — Inteligencia comercial')
-        # Se abre en la pizarra de la sala: columnas por estado, tareas en el orden del plan.
-        expect(pc.locator('.pc-lane[data-group="done"] [data-operation="13"]')).to_be_visible()
+                if (document.getElementById('pcTitle').textContent.startsWith(title)) return;
+                document.getElementById('pcClose').click(); } }""", title)
+            expect(pc.locator('#pcTitle')).to_contain_text(title)
+
+        # Recepción: solo lo que necesita al usuario, con su botón; la cola aparte.
+        open_pc('Recepción')
+        expect(pc.locator('#pcTitle')).to_have_text('Recepción — lo que necesita de vos')
+        expect(pc.locator('.pc-task')).to_have_count(2)
+        assert pc.locator('.pc-task').evaluate_all('n => n.map(x => x.dataset.operation)') == ['10', '18']
+        expect(pc.locator('.pc-task[data-operation="18"]').get_by_role('button', name='Reintentar')).to_be_visible()
+        expect(pc.locator('.pc-queue summary')).to_contain_text('tareas esperan turno')
+        page.locator('#pcClose').click()
+
+        # Sala de Presupuestos: pizarra por estado, en el orden del plan.
+        open_pc('Precios y presupuestos')
         expect(pc.locator('.pc-lane[data-group="error"] [data-operation="18"]')).to_contain_text('business_budget_unverified')
         expect(pc.locator('.pc-lane[data-group="error"] [data-operation="18"]').get_by_role('button', name='Reintentar')).to_be_visible()
-        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['14', '15', '16', '17', '19']
+        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['16']
         page.screenshot(path='/tmp/office-stage-board.png')
         pc.locator('#pcApps').get_by_role('tab', name='Operaciones').click()
-        expect(pc.locator('.pc-task')).to_have_count(7)
-        done = pc.locator('[data-operation="13"]')
-        expect(done).to_have_attribute('data-group', 'done')
-        done.get_by_text('Ver resultado').click()
-        expect(done.locator('pre')).to_have_text('{"publication_id":1521}')
+        expect(pc.locator('.pc-task')).to_have_count(2)
         budget = pc.locator('[data-operation="18"]')
         expect(budget).to_contain_text('business_budget_unverified')
         budget.get_by_role('button', name='Reintentar').click()
@@ -159,6 +176,16 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         assert posts == [('continue-operation', {'schedule_id': SCHEDULE, 'operation_id': 18})]
         expect(page.locator('#feed')).to_contain_text('#18 Preparar presupuestos comerciales y ganancias estimadas')
         page.screenshot(path='/tmp/office-build-pc.png')
+        page.locator('#pcClose').click()
+
+        # Compras: lo de proveedores e insumos, con el resultado de la 13.
+        open_pc('Productos y compras')
+        expect(pc.locator('.pc-lane[data-group="done"] [data-operation="13"]')).to_be_visible()
+        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['7', '8', '15', '26', '27', '28']
+        pc.locator('#pcApps').get_by_role('tab', name='Operaciones').click()
+        done = pc.locator('[data-operation="13"]')
+        done.get_by_text('Ver resultado').click()
+        expect(done.locator('pre')).to_have_text('{"publication_id":1521}')
         page.locator('#pcClose').click()
 
         page.locator('#showBoard').click()
@@ -173,17 +200,24 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         page.locator('#backToMap').click()
         page.set_viewport_size({'width': 1280, 'height': 860})
 
+        # Diseño: el micrositio en la compu (vista embebida) y los botones a Bot 421.
+        open_pc('Diseño y micrositio')
+        expect(pc.locator('#pcApps [aria-selected="true"]')).to_have_text('Micrositio')
+        frame = pc.locator('iframe.pc-site-frame')
+        expect(frame).to_have_attribute('src', 'http://b2b.test/embed/empanadas-del-horno')
+        expect(frame).to_have_attribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox')
+        expect(page.frame_locator('iframe.pc-site-frame').get_by_text('Empanadas del Horno')).to_be_visible()
+        editor = pc.get_by_role('link', name='Abrir el editor')
+        expect(editor).to_have_attribute('href', 'https://dpia.site/p/empanadas-del-horno/administrar')
+        expect(editor).to_have_attribute('target', '_blank')
+        page.screenshot(path='/tmp/office-design-site.png')
         # El micrositio (10) no se continúa desde la oficina: se abre el modal.
-        page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
-          for (let i = 0; i < 7; i++) { c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
-            c.dispatchEvent(new KeyboardEvent('keydown', {key: 'c'}));
-            if (document.getElementById('pcTitle').textContent.includes('Creación')) return;
-            document.getElementById('pcClose').click(); } }""")
+        pc.locator('#pcApps').get_by_role('tab', name='Pizarra').click()
         site = pc.locator('[data-operation="10"]')
         expect(site.get_by_role('link', name='Abrir en «Preparando tu negocio»')).to_have_attribute('href', f'/?office_plan=1&business_schedule={SCHEDULE}#agentPage')
         expect(site.get_by_role('button', name='Continuar')).to_have_count(0)
-        # En Creación el orden es el del plan (34 y 35 antes que 10), no el numérico.
-        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['7', '8', '9', '34', '35', '10', '36', '11', '12']
+        # El orden es el del plan (34 y 35 antes que 10), no el numérico.
+        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['9', '34', '35', '10', '36', '11']
         page.locator('#pcClose').click()
 
         # La pizarra de la pared de cada sala abre su computadora en la vista Pizarra,
@@ -213,9 +247,9 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
             if view == '2D' and tools.is_visible() and tools.inner_text() == 'Ver 2D':
                 tools.click()
             open_board('Marketing')
-            expect(pc.locator('#pcTitle')).to_contain_text('Etapa 4 — Marketing y lanzamiento')
+            expect(pc.locator('#pcTitle')).to_have_text('Marketing')
             expect(pc.locator('#pcApps [aria-selected="true"]')).to_have_text('Pizarra')
-            expect(pc.locator('.pc-lane[data-group="pending"] .pc-mini')).to_have_count(6)
+            expect(pc.locator('.pc-lane[data-group="pending"] .pc-mini')).to_have_count(7)
             page.screenshot(path='/tmp/office-room-board.png')
             page.locator('#pcClose').click()
             page.screenshot(path=f'/tmp/office-walls-{view}.png')

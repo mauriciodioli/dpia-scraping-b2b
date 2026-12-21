@@ -25,6 +25,7 @@ ROLES = {
     'pedidos': {'label': 'Pedidos', 'color': '#2fb67c', 'desc': 'Toma pedidos y confirma entregas.'},
     'soporte': {'label': 'Soporte', 'color': '#8a7cf2', 'desc': 'Responde dudas y problemas de clientes.'},
     'agenda': {'label': 'Agenda', 'color': '#f08a3c', 'desc': 'Coordina turnos y citas.'},
+    'diseno': {'label': 'Diseño', 'color': '#e5527a', 'desc': 'Cuida el micrositio: lo muestra y abre el editor.'},
     'gerencia': {'label': 'Gerencia', 'color': '#17132e', 'desc': 'Pizarra con los números del día.'},
 }
 
@@ -38,6 +39,7 @@ SKILLS = {
     'tomar_pedidos': {'label': 'Tomar pedidos', 'roles': ['pedidos', 'ventas']},
     'agendar': {'label': 'Agendar turnos', 'roles': ['agenda', 'ventas', 'soporte']},
     'revisar_llamadas': {'label': 'Revisar llamadas contra el guion', 'roles': ['auditoria']},
+    'editar_micrositio': {'label': 'Ver y editar el micrositio', 'roles': ['diseno']},
     'reporte_diario': {'label': 'Reporte diario', 'roles': ['gerencia', 'auditoria']},
 }
 
@@ -53,6 +55,7 @@ PRESETS = {
         {'key': 'recepcion', 'name': 'Atención', 'role': 'recepcion', 'skills': ['atender_whatsapp', 'responder_faq']},
         {'key': 'pedidos', 'name': 'Pedidos', 'role': 'pedidos', 'skills': ['tomar_pedidos', 'link_pago']},
         {'key': 'soporte', 'name': 'Postventa', 'role': 'soporte', 'skills': ['responder_faq', 'derivar_humano']},
+        {'key': 'diseno', 'name': 'Diseño', 'role': 'diseno', 'skills': ['editar_micrositio']},
         {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': ['reporte_diario']},
     ],
     'servicios': [
