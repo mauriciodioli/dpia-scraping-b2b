@@ -6,13 +6,17 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=3">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=4">
 </head>
 <body>
 <header class="of-top">
   <a class="of-brand" href="/"><img src="/static/branding/logo-dark.png" alt="DPIA"></a>
   <div class="of-title"><h1>Oficina IA</h1><p>Tu operación de ventas con agentes, funcionando a la vista.</p></div>
   <div class="of-mode">
+    <div id="modeSwitch" class="of-switch" role="group" aria-label="Qué mostrar en la oficina" hidden>
+      <button type="button" data-mode="armado" aria-pressed="false">Armado del negocio</button>
+      <button type="button" data-mode="operacion" aria-pressed="true">Operación diaria</button>
+    </div>
     <span id="modeBadge" class="of-badge">Demostración</span>
     <button id="demoToggle" type="button" class="of-ghost" aria-pressed="true">Pausar demo</button>
   </div>
@@ -107,6 +111,7 @@
     button.onclick = () => location.assign('/#' + button.dataset.page);
   });
 </script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='business-plan.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=3"></script>
 </body>
 </html>

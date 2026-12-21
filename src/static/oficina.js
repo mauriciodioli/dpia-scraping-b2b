@@ -34,6 +34,8 @@
     catalog: null, office: null, authed: false, demo: true, events: [], totals: {}, lastId: 0,
     selected: null, focusIndex: 0, active: {}, layout: [], view: { scale: 1, ox: 0, oy: 0 },
     demoTimer: null, pollTimer: null, hoverChat: null, unread: {}, ops: {},
+    // Modo «armado»: una sala por etapa del plan de creación del negocio.
+    mode: 'operacion', realOffice: null,
   };
 
   // --- Utilidades -----------------------------------------------------------
@@ -44,7 +46,7 @@
     else { r *= 1 + f; g *= 1 + f; b *= 1 + f; }
     return `rgb(${r | 0},${g | 0},${b | 0})`;
   }
-  const roleOf = room => (state.catalog && state.catalog.roles[room.role]) || { label: room.role, color: '#888888', desc: '' };
+  const roleOf = room => room.color ? { label: room.label, color: room.color, desc: room.desc } : (state.catalog && state.catalog.roles[room.role]) || { label: room.role, color: '#888888', desc: '' };
   const timeLabel = iso8601 => {
     const date = iso8601 ? new Date(iso8601) : new Date();
     return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -174,7 +176,8 @@
     b.chatAnchor = iso(b.x0 + 3.45, b.y0 + 1.84, 34);
     b.busy = busy;
     const head = person(b.x0 + 3.45, b.y0 + 3.6, color, t, busy);
-    b.bubble = busy ? { x: head.x, y: head.y, text: active.text, color } : null;
+    b.bubble = busy ? { x: head.x, y: head.y, text: active.text, color: active.color || color } : null;
+    if (state.mode === 'armado') buildDrawRoom(b, t);
   }
 
   // Mini chat sobre cada monitor: renglones ilegibles que van apareciendo. Al tocarlo se abre la computadora.
@@ -243,7 +246,7 @@
     const focused = state.layout[state.focusIndex] === b;
     const front = iso(b.x1, b.y1);
     ctx.font = '800 13px Inter, "Segoe UI", Arial, sans-serif';
-    const label = b.room.name, w = ctx.measureText(label).width + 22;
+    const label = b.room.name + (state.mode === 'armado' ? buildCounter(b.room) : ''), w = ctx.measureText(label).width + 22;
     roundRect(front.x - w / 2, front.y + 8, w, 24, 12);
     ctx.fillStyle = selected ? color : '#17132e'; ctx.fill();
     if (focused && document.activeElement === canvas) { ctx.strokeStyle = '#ffbb29'; ctx.lineWidth = 3; ctx.stroke(); }
@@ -262,6 +265,7 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(state.view.scale, 0, 0, state.view.scale, state.view.ox, state.view.oy);
     for (const b of state.layout) drawRoom(b, t);
+    if (state.mode === 'armado') buildDrawCouriers(t);
     for (const b of state.layout) drawLabel(b, t);
   }
 
@@ -320,6 +324,7 @@
     $('roomDetail').hidden = !room;
     if (!room) return;
     showTab('live');
+    if (state.mode === 'armado') { buildSelect(room); return; }
     const role = roleOf(room);
     $('roomName').textContent = room.name;
     $('roomDot').style.background = role.color;
@@ -406,6 +411,7 @@
   }
 
   async function poll() {
+    if (state.mode === 'armado') return;
     try {
       const response = await fetch('/api/oficina/actividad?after=' + state.lastId, { credentials: 'same-origin' });
       if (!response.ok) return;
@@ -582,6 +588,7 @@
   function openPc(key, view) {
     const room = state.office.rooms.find(r => r.key === key);
     if (!room) return;
+    if (state.mode === 'armado') { buildOpenPc(room, view); return; }
     const changed = pc.key !== key;
     pc.key = key;
     state.unread[key] = 0;
@@ -616,6 +623,7 @@
   function pcRender() {
     const room = pcRoom();
     if (!room) { closePc(); return; }
+    if (state.mode === 'armado') { buildPcRender(room); return; }
     pcRenderHead();
     $('pcApps').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === pc.view)));
     const view = $('pcView');
@@ -839,6 +847,7 @@
     if (!pc.dialog.open) return;
     $('pcClock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     $('pcMode').textContent = state.demo ? 'Demostración' : 'En vivo';
+    if (state.mode === 'armado') return;
     pcRenderHead();
     if (pc.view === 'live') pcRenderOps();
   }
@@ -854,6 +863,405 @@
     if (pc.view === 'live') { pcRenderOps(); const log = $('pcLog'); if (log) pcFillLog(log, room); }
     else if (pc.view === 'results') pcRender();
     else if (pc.view === 'chat' && !state.demo) pcPaintChat();
+  }
+
+  // --- Armado del negocio ---------------------------------------------------
+  // Una sala por etapa de «Preparando tu negocio», con el plan real que devuelve
+  // /api/consultas/negocio/progreso. Las tareas que Agents todavía no tomó esperan
+  // en Recepción; cuando arrancan (o ya terminaron), un mensajero lleva la ficha
+  // a la sala de su etapa. La computadora de cada sala lista sus operaciones con
+  // los mismos «Continuar», «Reintentar» y «Generar de nuevo» del modal.
+  const PLAN = window.DPIABusinessPlan;
+  const GROUP_COLOR = { done: '#2fb67c', active: '#40b7d8', error: '#e5527a', waiting: '#ffbb29', pending: '#b9b2d6' };
+  const GROUP_FLASH = { done: '¡Lista!', active: 'Trabajando…', error: '¡Falló!', waiting: 'Esperando datos', pending: 'En espera' };
+  // El micrositio (10), el catálogo (11) y el video (36) piden datos o autorizaciones
+  // que solo pide el modal: desde la oficina se los abre allí.
+  const MODAL_ONLY = new Set([10, 11, 36]);
+  const BUILD_METRICS = ['Tareas listas', 'En curso', 'Con error', 'En recepción'];
+  const build = {
+    plan: null, schedule: null, ops: {}, couriers: [], loaded: false, available: false, timer: null, polling: false,
+    submissions: new Set(), errors: new Map(), flash: {}, seq: 0, metricLabels: null, userChose: false,
+  };
+  const stageOf = {};
+  if (PLAN) PLAN.stages.forEach((stage, i) => stage.operations.forEach(([id]) => { stageOf[id] = { stage, index: i }; }));
+  const orderedOps = () => PLAN.stages.flatMap(stage => stage.operations.map(([id]) => build.ops[id])).filter(Boolean);
+  const boxOf = key => state.layout.find(b => b.room.key === key);
+  const shortLabel = text => (text.length > 26 ? text.slice(0, 25) + '…' : text);
+
+  function buildOffice() {
+    return { business_type: 'armado', saved: true, rooms: [
+      { key: 'recepcion', name: 'Recepción', label: 'Recepción', role: 'recepcion', color: '#8a7fb8', skills: [],
+        desc: 'Recibe las tareas del plan y las reparte a cada sala cuando Agents las toma.' },
+      ...PLAN.stages.map((stage, i) => ({ key: stage.key, name: stage.short, label: 'Etapa ' + (i + 1), role: 'etapa', color: stage.color,
+        skills: [], stage: i, title: 'Etapa ' + (i + 1) + ' — ' + stage.name,
+        desc: 'Etapa ' + (i + 1) + ' — ' + stage.name + ' · ' + stage.operations.length + ' tareas.' })),
+    ] };
+  }
+
+  function roomOps(room) {
+    if (room.stage == null) return orderedOps().filter(op => !op.delivered);
+    return PLAN.stages[room.stage].operations.map(([id]) => build.ops[id]).filter(Boolean);
+  }
+
+  function buildCounter(room) {
+    if (!build.loaded) return '';
+    if (room.stage == null) { const n = roomOps(room).length; return n ? ' · ' + n + ' en espera' : ''; }
+    const ops = roomOps(room);
+    return ' · ' + ops.filter(op => op.group === 'done').length + '/' + ops.length;
+  }
+
+  function buildDrawRoom(b, t) {
+    if (b.room.stage == null) {
+      // Mesa de entrada con las fichas que esperan turno.
+      box(b.x0 + 4.2, b.y0 + 0.4, 1.3, 0.9, 12, '#8a6a4f');
+      const waiting = roomOps(b.room).length;
+      for (let i = 0; i < Math.min(waiting, 10); i++) box(b.x0 + 4.3 + (i % 2) * 0.6, b.y0 + 0.55, 0.45, 0.6, 2, i % 2 ? '#f5f3fc' : '#ffffff', 12 + Math.floor(i / 2) * 2.4);
+      return;
+    }
+    // Una baldosa por tarea de la etapa: gris si todavía no llegó, color según su estado.
+    roomOps(b.room).forEach((op, i) => {
+      const gx = b.x0 + 1.4 + i * 0.5, gy = b.y1 - 0.6;
+      let color = op.delivered ? GROUP_COLOR[op.group] : 'rgba(255,255,255,.35)';
+      if (op.delivered && op.group === 'active' && !reduceMotion.matches && Math.floor(t / 420) % 2) color = '#2b8fb0';
+      poly([iso(gx, gy, 1), iso(gx + 0.38, gy, 1), iso(gx + 0.38, gy + 0.38, 1), iso(gx, gy + 0.38, 1)], color, op.delivered ? '#ffffff' : null);
+    });
+  }
+
+  function along(path, p) {
+    const lengths = path.slice(1).map((pt, i) => Math.hypot(pt[0] - path[i][0], pt[1] - path[i][1]));
+    let rest = p * lengths.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < lengths.length; i++) {
+      if (rest <= lengths[i] || i === lengths.length - 1) {
+        const f = lengths[i] ? Math.min(1, rest / lengths[i]) : 1;
+        return [path[i][0] + (path[i + 1][0] - path[i][0]) * f, path[i][1] + (path[i + 1][1] - path[i][1]) * f];
+      }
+      rest -= lengths[i];
+    }
+    return path[path.length - 1];
+  }
+
+  function buildSpawn(op, delay) {
+    const from = boxOf('recepcion'), to = boxOf(op.stage.key);
+    if (!from || !to || reduceMotion.matches) { op.delivered = true; return; }
+    // Sale de Recepción, recorre los pasillos y entra por el frente de la sala.
+    const path = [[from.x0 + 3, from.y0 + 4.2], [from.x0 + 3, from.y1 + 0.5], [to.x1 + 0.5, from.y1 + 0.5],
+      [to.x1 + 0.5, to.y1 + 0.5], [to.x0 + 3.1, to.y1 + 0.5], [to.x0 + 3.1, to.y0 + 4.4]];
+    const length = path.slice(1).reduce((sum, pt, i) => sum + Math.hypot(pt[0] - path[i][0], pt[1] - path[i][1]), 0);
+    build.couriers.push({ op, path, start: performance.now() + delay, dur: Math.max(1800, length * 230), color: op.stage.color });
+  }
+
+  function buildArrive(op) {
+    op.delivered = true;
+    build.flash[op.stage.key] = { text: GROUP_FLASH[op.group], color: GROUP_COLOR[op.group], until: performance.now() + 2600 };
+    buildMetrics();
+  }
+
+  function buildActive(now) {
+    state.active = {};
+    if (build.couriers.some(c => c.start <= now)) state.active.recepcion = { text: 'Repartiendo tareas', until: Infinity };
+    for (const stage of PLAN.stages) {
+      const flash = build.flash[stage.key];
+      const running = roomOps({ stage: PLAN.stages.indexOf(stage) }).find(op => op.delivered && op.group === 'active');
+      if (flash && flash.until > now) state.active[stage.key] = flash;
+      else if (running) state.active[stage.key] = { text: shortLabel(running.label), until: Infinity };
+    }
+  }
+
+  function buildDrawCouriers(t) {
+    const now = performance.now();
+    build.couriers = build.couriers.filter(c => {
+      const p = (now - c.start) / c.dur;
+      if (p >= 1) { buildArrive(c.op); return false; }
+      if (p < 0) return true;
+      const [gx, gy] = along(c.path, p);
+      const head = person(gx, gy, c.color, t, true);
+      // La ficha que lleva, con el número de operación.
+      roundRect(head.x - 11, head.y - 18, 22, 14, 3);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = c.color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#17132e'; ctx.font = '800 9px Inter, "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(c.op.id), head.x, head.y - 10.5);
+      return true;
+    });
+    buildActive(now);
+  }
+
+  // Reparte de nuevo todas las fichas que Agents ya tomó: es la animación de entrada.
+  function buildDistribute() {
+    build.couriers = [];
+    let delay = 400;
+    for (const op of orderedOps()) {
+      op.delivered = false;
+      if (op.group !== 'pending') { buildSpawn(op, delay); delay += 320; }
+    }
+  }
+
+  function buildLog(roomKey, text) {
+    state.events.push({ id: 'armado-' + (++build.seq), room_key: roomKey || 'recepcion', summary: text, created_at: new Date().toISOString() });
+    state.events = state.events.slice(-80);
+    if (state.mode !== 'armado') return;
+    renderEvents($('feed'), state.events.slice(-20));
+    if (state.selected) renderEvents($('roomEvents'), state.events.filter(e => e.room_key === state.selected).slice(-8));
+  }
+
+  function buildSummary() {
+    const ops = orderedOps(), count = g => ops.filter(op => op.group === g).length;
+    return count('done') + ' de ' + ops.length + ' tareas listas · ' + count('active') + ' en curso · ' + count('error') + ' con error';
+  }
+
+  function buildMetrics() {
+    if (state.mode !== 'armado') return;
+    const ops = orderedOps(), count = g => ops.filter(op => op.group === g).length;
+    $('mContacts').textContent = count('done'); $('mSales').textContent = count('active');
+    $('mPayments').textContent = count('error'); $('mAlerts').textContent = ops.filter(op => !op.delivered).length;
+  }
+
+  function buildApply(plan) {
+    const first = !build.loaded;
+    build.plan = plan;
+    build.schedule = (plan.schedule && plan.schedule.id) || build.schedule;
+    build.loaded = build.available = true;
+    const changes = [];
+    for (const stage of PLAN.stages) for (const [id, label] of stage.operations) {
+      const info = PLAN.statusOf(plan, id), prev = build.ops[id];
+      const op = Object.assign(prev || { id, label, stage, delivered: false }, info, { group: PLAN.group(info.status) });
+      build.ops[id] = op;
+      if (!first && prev && prev.lastStatus !== op.status) changes.push(op);
+      op.lastStatus = op.status;
+      const carried = build.couriers.some(c => c.op === op);
+      if (op.group !== 'pending' && !op.delivered && !carried) {
+        if (state.mode === 'armado' && !first) buildSpawn(op, 0); else if (state.mode !== 'armado') op.delivered = true;
+      } else if (op.delivered && !carried && changes.includes(op)) {
+        build.flash[op.stage.key] = { text: GROUP_FLASH[op.group], color: GROUP_COLOR[op.group], until: performance.now() + 2600 };
+      }
+    }
+    for (const op of changes) buildLog(op.stage.key, '#' + op.id + ' ' + op.label + ' → ' + (PLAN.labels[op.status] || op.status));
+    if (first && state.mode === 'armado') { buildDistribute(); buildLog(null, buildSummary()); }
+    buildMetrics();
+    if (state.mode === 'armado') {
+      if (state.selected) select(state.selected);
+      if (pc.dialog.open) buildPcRender(pcRoom());
+    }
+  }
+
+  async function buildPoll() {
+    clearTimeout(build.timer);
+    if (build.polling) return;
+    build.polling = true;
+    try {
+      if (!document.hidden || !build.loaded) {
+        const query = build.schedule ? '?schedule_id=' + encodeURIComponent(build.schedule) : '';
+        const response = await fetch('/api/consultas/negocio/progreso' + query, { credentials: 'same-origin', cache: 'no-store' });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok && data.business) buildApply(data.business);
+      }
+    } catch (_) { /* se reintenta en el próximo ciclo */ }
+    build.polling = false;
+    buildRenderSwitch();
+    if (state.mode === 'armado') build.timer = setTimeout(buildPoll, 6000);
+  }
+
+  async function buildContinue(op) {
+    if (!build.schedule || build.submissions.has(op.id)) return;
+    build.submissions.add(op.id); build.errors.delete(op.id);
+    buildPcRender(pcRoom());
+    try {
+      const response = await fetch('/api/consultas/negocio/progreso', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', 'X-DPIA-Action': 'continue-operation' },
+        body: JSON.stringify({ schedule_id: build.schedule, operation_id: op.id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) build.errors.set(op.id, data.message || data.error || 'Agents no aceptó la solicitud.');
+      else buildLog(op.stage.key, '#' + op.id + ' ' + op.label + ' → enviada a Agents');
+    } catch (_) {
+      build.errors.set(op.id, 'No se confirmó la solicitud. Consultá el estado.');
+    }
+    build.submissions.delete(op.id);
+    if (pc.dialog.open) buildPcRender(pcRoom());
+    buildPoll();
+  }
+
+  function buildSelect(room) {
+    $('roomName').textContent = room.name;
+    $('roomDot').style.background = room.color;
+    $('roomRole').textContent = room.desc;
+    const ops = roomOps(room), chips = [];
+    if (room.stage == null) chips.push(ops.length + ' tareas en espera');
+    else for (const [group, text] of [['done', 'listas'], ['active', 'en curso'], ['error', 'con error'], ['waiting', 'esperando datos'], ['pending', 'pendientes']]) {
+      const n = ops.filter(op => op.group === group).length;
+      if (n) chips.push(n + ' ' + text);
+    }
+    $('roomSkills').replaceChildren(...chips.map(text => el('span', null, text)));
+    $('openPc').textContent = '🖥 Ver las operaciones de esta sala';
+    renderEvents($('roomEvents'), state.events.filter(e => e.room_key === room.key).slice(-8));
+  }
+
+  const BUILD_APPS = [['ops', 'Operaciones', 'live'], ['log', 'Registro', 'results']];
+  function buildOpenPc(room, view) {
+    const changed = pc.key !== room.key;
+    pc.key = room.key;
+    pc.view = view && BUILD_APPS.some(a => a[0] === view) ? view : (changed || !BUILD_APPS.some(a => a[0] === pc.view) ? 'ops' : pc.view);
+    $('pcApps').replaceChildren(...BUILD_APPS.map(([id, label, icon]) => {
+      const button = el('button');
+      button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.view = id;
+      button.innerHTML = '<svg class="pc-ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[icon] + '</svg>';
+      button.append(el('span', null, label));
+      button.addEventListener('click', () => { pc.view = id; buildPcRender(pcRoom()); });
+      return button;
+    }));
+    if (!pc.dialog.open) pc.dialog.showModal();
+    buildPcRender(room);
+    clearInterval(pc.timer); clearInterval(pc.chatTimer);
+    pc.timer = setInterval(pcTick, 1000);
+  }
+
+  function waitingText(items) {
+    return items.map(item => {
+      if (typeof item === 'number' && build.ops[item]) return '#' + item + ' ' + build.ops[item].label;
+      if (typeof item === 'string') return /^\d+$/.test(item) && build.ops[item] ? '#' + item + ' ' + build.ops[item].label : item;
+      return item && (item.label || item.name || item.operation) ? String(item.label || item.name || item.operation) : JSON.stringify(item);
+    }).join(', ');
+  }
+
+  function buildDetails(summary, text) {
+    const details = el('details', 'pc-task-more');
+    details.append(el('summary', null, summary), el('pre', null, text.length > 2400 ? text.slice(0, 2400) + '\n…' : text));
+    return details;
+  }
+
+  function buildOpCard(op) {
+    const card = el('article', 'pc-task');
+    card.dataset.group = op.group; card.dataset.operation = String(op.id);
+    const head = el('div', 'pc-task-head');
+    head.append(el('span', 'pc-task-id', '#' + op.id), el('strong', null, op.label), el('span', 'pc-task-state', PLAN.labels[op.status] || op.status));
+    card.append(head);
+    const evidence = op.evidence || {};
+    const error = build.errors.get(op.id) || op.error;
+    if (error) card.append(el('p', 'pc-task-error', 'Motivo: ' + error));
+    else if (Array.isArray(evidence.waiting_for) && evidence.waiting_for.length) card.append(el('p', 'pc-note', 'Espera: ' + waitingText(evidence.waiting_for)));
+    if (typeof evidence.text === 'string' && evidence.text.trim()) card.append(buildDetails('Ver resultado', evidence.text));
+    if (typeof evidence.request_preview === 'string' && evidence.request_preview.trim()) card.append(buildDetails('Ver solicitud a Agents', evidence.request_preview));
+    const may = (evidence.can_continue ?? (op.content && op.content.can_continue) ?? (op.task && op.task.can_continue)) === true;
+    const actions = el('div', 'pc-task-actions');
+    if (build.submissions.has(op.id)) {
+      const sending = el('span', 'pc-task-sending', 'Enviando a Agents…');
+      sending.setAttribute('role', 'status');
+      actions.append(sending);
+    } else if (MODAL_ONLY.has(op.id)) {
+      if (op.group !== 'done' || may) {
+        const link = el('a', 'pc-task-link', 'Abrir en «Preparando tu negocio»');
+        link.href = '/#agentPage';
+        actions.append(link);
+      }
+    } else if (may) {
+      const button = el('button', 'pc-task-button', evidence.can_regenerate === true ? 'Generar de nuevo' : op.status === 'error' ? 'Reintentar' : 'Continuar');
+      button.type = 'button';
+      button.addEventListener('click', () => buildContinue(op));
+      actions.append(button);
+    }
+    if (actions.childNodes.length) card.append(actions);
+    return card;
+  }
+
+  function buildPcRender(room) {
+    if (!room) { closePc(); return; }
+    pc.dialog.style.setProperty('--room', room.color);
+    const ops = roomOps(room);
+    $('pcTitle').textContent = room.title || room.name;
+    $('pcSubtitle').textContent = room.stage == null ? 'Tareas que todavía no tomó Agents' : 'Armado del negocio' + buildCounter(room) + ' listas';
+    const busy = ops.some(op => op.delivered && op.group === 'active') || (room.stage == null && build.couriers.length > 0);
+    $('pcStatus').textContent = busy ? 'Trabajando' : 'Esperando';
+    $('pcStatus').dataset.busy = String(busy);
+    $('pcApps').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === pc.view)));
+    const view = $('pcView');
+    view.dataset.view = pc.view;
+    const open = new Set(Array.from(view.querySelectorAll('[data-operation]'))
+      .filter(card => card.querySelector('details[open]')).map(card => card.dataset.operation));
+    if (pc.view === 'log') {
+      const events = (room.stage == null ? state.events : state.events.filter(e => e.room_key === room.key)).slice(-30);
+      const log = el('ol', 'pc-log');
+      log.replaceChildren(...(events.length ? events.map(event => {
+        const li = el('li');
+        li.append(el('time', null, '[' + timeLabel(event.created_at) + '] '), document.createTextNode(event.summary));
+        return li;
+      }) : [el('li', 'idle', '> todavía no hubo cambios en esta sala_')]));
+      view.replaceChildren(el('p', 'pc-desc', 'Cambios de estado desde que abriste la oficina.'), log);
+      return;
+    }
+    const intro = el('p', 'pc-desc', room.stage == null
+      ? 'Estas tareas esperan turno. Cuando Agents las toma, un mensajero las lleva a la sala de su etapa.'
+      : room.desc);
+    const list = el('div', 'pc-tasks');
+    if (!build.loaded) list.append(el('p', 'pc-note', 'Cargando el plan de tu negocio…'));
+    else if (!ops.length) list.append(el('p', 'pc-note', room.stage == null ? 'No hay tareas en espera.' : 'Esta etapa todavía no tiene tareas.'));
+    else list.append(...ops.map(op => {
+      const card = buildOpCard(op);
+      if (room.stage == null) card.querySelector('.pc-task-id').textContent = '#' + op.id + ' · ' + op.stage.short;
+      if (open.has(String(op.id))) card.querySelector('details') && (card.querySelector('details').open = true);
+      return card;
+    }));
+    view.replaceChildren(intro, list);
+  }
+
+  function buildRenderSwitch() {
+    const box = $('modeSwitch');
+    box.hidden = !build.available;
+    box.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode)));
+  }
+
+  function setMode(mode) {
+    if ((mode === 'armado' && !build.available) || state.mode === mode) return;
+    closePc();
+    state.mode = mode;
+    const spans = document.querySelectorAll('.of-metrics span');
+    if (!build.metricLabels) build.metricLabels = Array.from(spans, span => span.textContent);
+    if (mode === 'armado') {
+      state.realOffice = state.office;
+      state.office = buildOffice();
+      clearInterval(state.demoTimer);
+      state.demo = false;
+      state.events = []; state.active = {}; state.unread = {}; state.ops = {};
+      $('modeBadge').textContent = 'En vivo'; $('modeBadge').classList.add('live');
+      spans.forEach((span, i) => { span.textContent = BUILD_METRICS[i]; });
+      document.querySelector('.of-board h2').firstChild.textContent = 'Avance del armado ';
+      document.querySelector('.of-board h2 small').hidden = true;
+      $('officeHint').textContent = 'Cada sala es una etapa. Tocá su computadora para ver y continuar sus operaciones.';
+    } else {
+      state.office = state.realOffice;
+      build.couriers = [];
+      spans.forEach((span, i) => { span.textContent = build.metricLabels[i]; });
+      document.querySelector('.of-board h2').firstChild.textContent = 'Pizarra de gerencia ';
+      document.querySelector('.of-board h2 small').hidden = false;
+      $('openPc').textContent = '🖥 Abrir la computadora del agente';
+      $('officeHint').textContent = 'Tocá una sala para ver qué hace su agente, o su chat para abrir la computadora.';
+    }
+    $('demoToggle').hidden = mode === 'armado';
+    $('tabSetup').hidden = mode === 'armado';
+    showTab('live');
+    computeLayout();
+    select(null);
+    buildRenderSwitch();
+    if (mode === 'armado') {
+      renderEvents($('feed'), []);
+      if (build.loaded) { buildDistribute(); buildLog(null, buildSummary()); buildMetrics(); }
+      buildPoll();
+    } else {
+      clearTimeout(build.timer);
+      setDemo(!state.authed || !state.office.saved);
+    }
+  }
+
+  function buildStart() {
+    if (!PLAN) return;
+    $('modeSwitch').querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
+      build.userChose = true;
+      setMode(button.dataset.mode);
+    }));
+    // Si el usuario ya tiene un negocio en armado, la oficina arranca mostrándolo.
+    buildPoll().then(() => { if (build.available && !build.userChose) setMode('armado'); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && state.mode === 'armado') buildPoll(); });
   }
 
   // --- Arranque -------------------------------------------------------------
@@ -872,6 +1280,7 @@
     setDemo(!state.authed || !state.office.saved);
     if (state.authed) state.pollTimer = setInterval(poll, 5000);
     requestAnimationFrame(loop);
+    if (state.authed) buildStart();
   }
   start().catch(() => { $('officeHint').textContent = 'No se pudo cargar la oficina. Recargá la página.'; });
 })();

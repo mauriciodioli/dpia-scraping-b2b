@@ -187,3 +187,32 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   .pc-tiles{grid-template-columns:1fr 1fr}.pc-row{grid-template-columns:110px minmax(0,1fr) 28px}
   .pc-grid,.pc-switches{grid-template-columns:1fr}
 }
+
+/* Modo «Armado del negocio»: selector y operaciones de cada etapa */
+.of-switch{display:inline-flex;background:rgba(255,255,255,.08);border-radius:22px;padding:3px}
+.of-switch[hidden]{display:none}
+.of-switch button{background:transparent;border:0;color:#cfc8ee;border-radius:19px;padding:7px 14px;min-height:36px;font-weight:700;font-size:13px;cursor:pointer}
+.of-switch button[aria-pressed=true]{background:#fff;color:var(--ink)}
+.of-switch button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.pc-tasks{display:flex;flex-direction:column;gap:10px}
+.pc-task{background:#fff;border:1px solid var(--line);border-left:4px solid #b9b2d6;border-radius:12px;padding:12px}
+.pc-task[data-group=done]{border-left-color:#2fb67c}
+.pc-task[data-group=active]{border-left-color:#40b7d8}
+.pc-task[data-group=error]{border-left-color:#e5527a}
+.pc-task[data-group=waiting]{border-left-color:#ffbb29}
+.pc-task-head{display:flex;gap:10px;align-items:baseline;font-size:13px}
+.pc-task-head strong{flex:1}
+.pc-task-id{color:var(--muted);font-weight:700;font-size:12px;white-space:nowrap}
+.pc-task-state{font-weight:700;font-size:12px;white-space:nowrap;color:var(--violet)}
+.pc-task[data-group=done] .pc-task-state{color:#0b6b3a}
+.pc-task[data-group=error] .pc-task-state{color:#b3264f}
+.pc-task-error{color:#b3264f;font-size:12px;margin:6px 0 0;overflow-wrap:anywhere}
+.pc-task-more{margin-top:8px;font-size:12px}
+.pc-task-more summary{cursor:pointer;color:var(--violet);font-weight:700}
+.pc-task-more pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--mist);border-radius:8px;padding:8px;max-height:220px;overflow-y:auto;font:11px/1.5 ui-monospace,Consolas,monospace}
+.pc-task-actions{display:flex;justify-content:flex-end;margin-top:10px}
+.pc-task-button{background:var(--violet);color:#fff;border:0;border-radius:20px;padding:8px 16px;min-height:36px;font-weight:700;cursor:pointer}
+.pc-task-link{color:var(--violet);font-weight:700;font-size:13px}
+.pc-task-sending{color:var(--muted);font-size:12px;display:inline-flex;align-items:center;gap:8px}
+.pc-task-sending::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--violet);animation:pc-spin .8s linear infinite}
+@keyframes pc-spin{to{transform:rotate(360deg)}}
