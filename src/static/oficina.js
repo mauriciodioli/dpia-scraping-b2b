@@ -808,21 +808,68 @@
     } catch (_) { /* se reintenta en el próximo ciclo */ }
   }
 
+  // La demostración usa su propia oficina de ejemplo: nunca se dibuja sobre las salas reales del usuario
+  // ni se mezcla con su actividad. La oficina real queda guardada aparte en state.ownOffice.
+  let demoOffice = null;
+  function sampleOffice() {
+    if (!demoOffice) demoOffice = { business_type: 'call_center', demo: true, saved: true, revision: 0,
+      rooms: state.catalog.presets.call_center.map(r => ({ ...r, skills: [...r.skills] })) };
+    return demoOffice;
+  }
+  function isDemoView() {
+    return state.mode === 'armado' ? Boolean(build.preview) : state.office === demoOffice;
+  }
+  function syncDemoView() {
+    const demo = isDemoView();
+    $('demoBanner').hidden = !demo;
+    document.body.classList.toggle('is-demo', demo);
+    if (state.mode !== 'armado') $('tabSetup').hidden = state.office === demoOffice;
+  }
+
   function setDemo(on) {
     if (walking && walk.inSales()) setWalk(false);
     state.demo = on;
+    state.demoMode = on;
+    if (state.mode !== 'armado') {
+      const next = on ? sampleOffice() : (state.ownOffice || state.office);
+      if (state.office !== next) {
+        closePc(); closeAgentPop(); select(null);
+        state.office = next;
+        computeLayout();
+        if (!on) renderEditor();
+        if (on) showTab('live');
+      }
+    }
+    syncDemoView();
     clearInterval(state.demoTimer);
     $('modeBadge').textContent = on ? 'Demostración' : 'En vivo';
     $('modeBadge').classList.toggle('live', !on);
-    $('demoToggle').textContent = on ? (state.authed ? 'Ver mi actividad real' : 'Pausar demo') : 'Ver demostración';
-    $('demoToggle').setAttribute('aria-pressed', String(on));
+    demoButton();
     state.events = []; state.totals = {}; state.active = {}; state.unread = {}; state.ops = {};
     if (pc.dialog.open) pcRender();
     renderEvents($('feed'), []); renderMetrics();
     if (on) { state.demoTimer = setInterval(demoTick, reduceMotion.matches ? 4000 : 2200); demoTick(); }
     else if (state.authed) { state.lastId = 0; poll(); }
   }
+  // Botón de demostración para mostrarle la oficina a un cliente. Vale para los dos modos y nunca
+  // mezcla datos de ejemplo con los reales: al salir se vuelve exactamente a lo real.
+  function demoButton() {
+    const on = state.demoMode;
+    $('demoToggle').textContent = state.authed ? (on ? 'Salir de la demo' : 'Mostrar demo a un cliente') : (state.demo || state.mode === 'armado' ? 'Pausar demo' : 'Reanudar demo');
+    $('demoToggle').setAttribute('aria-pressed', String(on));
+  }
   $('demoToggle').addEventListener('click', () => {
+    if (state.authed && state.mode === 'armado') {
+      state.demoMode = !state.demoMode;
+      if (state.demoMode) enterPreview();
+      else {
+        exitPreview();
+        if (!build.available) { setMode('operacion'); return; }
+      }
+      showArmado();
+      return;
+    }
+    if (!state.authed && state.mode === 'armado') return;
     if (!state.authed && state.demo) { clearInterval(state.demoTimer); state.demo = false; $('demoToggle').textContent = 'Reanudar demo'; $('modeBadge').textContent = 'Demo en pausa'; return; }
     setDemo(!state.demo);
   });
@@ -922,7 +969,7 @@
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.success) throw new Error(data.error || 'No se pudo guardar.');
-      state.office = data.office; computeLayout(); renderEditor();
+      state.office = state.ownOffice = data.office; computeLayout(); renderEditor();
       report('Oficina guardada.', 'ok');
       return true;
     } catch (error) { report(error.message, 'error'); return false; }
@@ -2193,22 +2240,74 @@
   function buildRenderSwitch() {
     const box = $('modeSwitch');
     box.hidden = false;
-    const example = !build.available || build.preview;
-    box.querySelector('[data-mode="armado"]').textContent = example ? 'Armado del negocio · demo' : 'Armado del negocio';
+    const example = state.mode === 'armado' ? Boolean(build.preview) : Boolean(state.demoMode);
+    const armado = box.querySelector('[data-mode="armado"]');
+    const missing = !state.demoMode && !build.available;
+    armado.querySelector('small').textContent = state.demoMode ? 'Agents · demo' : missing ? 'Agents · sin armado' : 'Agents';
+    armado.disabled = missing && state.mode !== 'armado';
+    armado.title = missing ? 'Todavía no hay un negocio en armado con Agents. Crealo desde la pantalla Agente.' : '';
     $('showBoard').textContent = example ? 'Ver pizarra de tareas · demo' : 'Ver pizarra de tareas';
     box.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode)));
+    syncDemoView();
+  }
+
+  // El armado del negocio lo ejecuta DPIA Agents (las operaciones del plan); la operación diaria,
+  // con el negocio ya creado, es DPIA Business. Se muestran por separado y no se mezclan.
+  const PRODUCTS = {
+    armado: ['DPIA Agents', 'Armado del negocio: DPIA Agents ejecuta las operaciones del plan para crear tu negocio.'],
+    operacion: ['DPIA Business', 'Operación diaria: ventas, cobros y presupuestos del negocio ya creado, en DPIA Business.'],
+  };
+  function showProduct(mode) {
+    const [name, title] = PRODUCTS[mode] || PRODUCTS.operacion;
+    const tag = $('productTag');
+    tag.textContent = name; tag.title = title;
+    tag.classList.toggle('business', mode !== 'armado');
+    $('pcProduct').textContent = name;
+  }
+
+  // Datos de ejemplo del armado aparte del plan real: al salir de la demo se restaura el plan real tal cual.
+  function enterPreview() {
+    if (build.preview) return;
+    clearTimeout(build.timer);
+    build.real = { plan: build.plan, schedule: build.schedule, ops: build.ops, loaded: build.loaded, available: build.available, flash: build.flash };
+    Object.assign(build, { plan: null, ops: {}, loaded: false, flash: {}, couriers: [], tick: 0 });
+    previewPlan();
+  }
+  function exitPreview() {
+    if (!build.preview) return;
+    clearTimeout(build.timer);
+    const real = build.real || { plan: null, schedule: null, ops: {}, loaded: false, available: false, flash: {} };
+    Object.assign(build, real, { preview: false, real: null, couriers: [] });
+  }
+  // Dibuja el modo Armado con lo que haya en build (real o demo) y arranca su ciclo.
+  function showArmado() {
+    clearTimeout(build.timer);
+    state.office = buildOffice();
+    state.events = []; state.active = {}; state.unread = {}; state.ops = {};
+    $('modeBadge').textContent = build.preview ? 'Demostración' : 'En vivo';
+    $('modeBadge').classList.toggle('live', !build.preview);
+    computeLayout();
+    select(null);
+    renderEvents($('feed'), []);
+    buildRenderSwitch();
+    demoButton();
+    if (build.loaded) { buildDistribute(); buildLog(null, buildSummary()); buildMetrics(); }
+    if (build.preview) build.timer = setTimeout(previewTick, 4500);
+    else buildPoll();
   }
 
   function setMode(mode) {
     if (state.mode === mode) return;
-    if (mode === 'armado' && !build.available) {
-      build.tick = 0;
-      previewPlan();
+    if (mode === 'armado') {
+      // Lo real primero: solo se muestra la demo si se eligió mostrarle una demo a un cliente.
+      if (state.demoMode) enterPreview();
+      else if (!build.available) { buildRenderSwitch(); return; }
     }
     closePc();
     closeAgentPop();
     if (walking) setWalk(false);
     state.mode = mode;
+    showProduct(mode);
     hideBoard();
     document.querySelector('.of-agent-line').hidden = mode === 'armado';
     document.querySelector('.of-board').setAttribute('aria-label',mode === 'armado' ? 'Avance del armado' : 'Números de las últimas 24 horas');
@@ -2216,14 +2315,9 @@
     const spans = document.querySelectorAll('.of-metrics span');
     if (!build.metricLabels) build.metricLabels = Array.from(spans, span => span.textContent);
     if (mode === 'armado') {
-      state.realOffice = state.office;
-      build.previousDemo = state.demo;
-      state.office = buildOffice();
+      state.realOffice = state.office === demoOffice ? (state.ownOffice || state.office) : state.office;
       clearInterval(state.demoTimer);
       state.demo = false;
-      state.events = []; state.active = {}; state.unread = {}; state.ops = {};
-      $('modeBadge').textContent = build.preview ? 'Demostración' : 'En vivo';
-      $('modeBadge').classList.toggle('live', !build.preview);
       spans.forEach((span, i) => { span.textContent = BUILD_METRICS[i]; });
       document.querySelector('.of-board h2').firstChild.textContent = 'Avance del armado ';
       document.querySelector('.of-board h2 small').hidden = true;
@@ -2237,24 +2331,16 @@
       $('openPc').textContent = '🖥 Abrir la computadora del agente';
       $('officeHint').textContent = 'Tocá una sala para ver qué hace su agente, o su chat para abrir la computadora.';
     }
-    $('demoToggle').hidden = mode === 'armado';
+    $('demoToggle').hidden = mode === 'armado' && !state.authed;
     $('tabSetup').hidden = mode === 'armado';
     showTab('live');
+    if (mode === 'armado') { showArmado(); return; }
     computeLayout();
     select(null);
+    clearTimeout(build.timer);
+    exitPreview();
     buildRenderSwitch();
-    if (mode === 'armado') {
-      renderEvents($('feed'), []);
-      if (build.loaded) { buildDistribute(); buildLog(null, buildSummary()); buildMetrics(); }
-      if (build.preview) build.timer = setTimeout(previewTick, 4500);
-      else buildPoll();
-    } else {
-      clearTimeout(build.timer);
-      if (build.preview) {
-        Object.assign(build, {preview:false,loaded:false,available:false,ops:{},plan:null,flash:{}});
-      }
-      setDemo(build.previousDemo || !state.authed);
-    }
+    setDemo(Boolean(state.demoMode));
   }
 
   // Diseño forma parte de la oficina diaria incluso sin plan de armado.
@@ -2282,7 +2368,7 @@
     initial.then(() => {
       button.disabled = false;
       buildRenderSwitch();
-      if (build.available && !build.userChose) setMode('armado');
+      if (build.available && !build.userChose && !state.demoMode) setMode('armado');
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.mode === 'armado') buildPoll(); });
   }
@@ -2298,10 +2384,11 @@
     } catch (_) { /* sin sesión: modo demostración */ }
     if (!state.office) state.office = { business_type: 'call_center', rooms: state.catalog.presets.call_center.map(r => ({ ...r, skills: [...r.skills] })), revision: 0, saved: false };
     ensureDesignRoom();
+    state.ownOffice = state.office;
     $('businessType').value = state.office.business_type;
     $('authNotice').hidden = state.authed;
     computeLayout(); renderEditor();
-    setDemo(!state.authed || !state.office.saved);
+    setDemo(!state.authed);
     if (state.authed) state.pollTimer = setInterval(poll, 5000);
     requestAnimationFrame(loop);
     buildStart();
