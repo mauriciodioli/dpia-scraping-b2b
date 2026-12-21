@@ -91,7 +91,7 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         browser = playwright.chromium.launch(executable_path=which('chromium'))
         page = browser.new_page(viewport={'width': 1280, 'height': 860})
         errors = []
-        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('pageerror', lambda error: errors.append(str(error) + ' ' + str(error.stack)[:400]))
         page.route('http://b2b.test/**', api)
         page.goto('http://b2b.test/oficina')
 
@@ -186,31 +186,51 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['7', '8', '9', '34', '35', '10', '36', '11', '12']
         page.locator('#pcClose').click()
 
-        # La pizarra de la pared de cada sala abre su computadora en la vista Pizarra.
-        box = page.locator('#officeCanvas').bounding_box()
-        target = None
-        for y in range(int(box['y']) + 10, int(box['y'] + box['height']) - 10, 12):
-            for x in range(int(box['x']) + 10, int(box['x'] + box['width']) - 10, 12):
-                page.mouse.move(x, y)
-                if page.evaluate("document.getElementById('officeCanvas').title") == 'Abrir la pizarra de Marketing':
-                    target = (x, y)
+        # La pizarra de la pared de cada sala abre su computadora en la vista Pizarra,
+        # tanto en 3D (si el navegador tiene WebGL) como en 2D.
+        def board_point(name):
+            return page.evaluate("""(name) => {
+              const c = document.getElementById('officeCanvas'), r = c.getBoundingClientRect();
+              for (let y = r.top + 6; y < r.bottom - 6; y += 6) for (let x = r.left + 6; x < r.right - 6; x += 6) {
+                c.dispatchEvent(new MouseEvent('mousemove', {clientX: x, clientY: y, bubbles: true}));
+                if (c.title === 'Abrir la pizarra de ' + name) return [x, y];
+              }
+              return null; }""", name)
+
+        def open_board(name):
+            target = None
+            for _ in range(6):
+                target = board_point(name)
+                if target:
                     break
-            if target:
-                break
-        assert target, 'No se encontró la pizarra de Marketing en el plano'
-        page.mouse.click(*target)
-        expect(pc.locator('#pcTitle')).to_contain_text('Etapa 4 — Marketing y lanzamiento')
-        expect(pc.locator('#pcApps [aria-selected="true"]')).to_have_text('Pizarra')
-        expect(pc.locator('.pc-lane[data-group="pending"] .pc-mini')).to_have_count(6)
-        page.screenshot(path='/tmp/office-room-board.png')
-        page.locator('#pcClose').click()
-        page.screenshot(path='/tmp/office-walls.png', clip=box)
+                page.wait_for_timeout(300)
+            assert target, 'No se encontró la pizarra de ' + name
+            page.mouse.click(*target)
+
+        tools = page.locator('#sceneMode')
+        views = ['3D', '2D'] if tools.is_visible() and tools.inner_text() == 'Ver 2D' else ['2D']
+        for view in views:
+            if view == '2D' and tools.is_visible() and tools.inner_text() == 'Ver 2D':
+                tools.click()
+            open_board('Marketing')
+            expect(pc.locator('#pcTitle')).to_contain_text('Etapa 4 — Marketing y lanzamiento')
+            expect(pc.locator('#pcApps [aria-selected="true"]')).to_have_text('Pizarra')
+            expect(pc.locator('.pc-lane[data-group="pending"] .pc-mini')).to_have_count(6)
+            page.screenshot(path='/tmp/office-room-board.png')
+            page.locator('#pcClose').click()
+            page.screenshot(path=f'/tmp/office-walls-{view}.png')
 
         # Vuelta a la operación diaria: la oficina guardada del usuario.
         switch.get_by_role('button', name='Operación diaria').click()
         expect(switch.get_by_role('button', name='Operación diaria')).to_have_attribute('aria-pressed', 'true')
         expect(page.locator('#demoToggle')).to_be_visible()
         expect(page.locator('#tabSetup')).to_be_visible()
+        # En la operación diaria cada sala también tiene su pizarra y abre su computadora.
+        page.screenshot(path='/tmp/office-daily.png')
+        open_board('Recepción')
+        expect(pc.locator('#pcTitle')).to_have_text('Recepción')
+        expect(pc.locator('#pcApps [aria-selected="true"]')).to_have_text('En vivo')
+        page.locator('#pcClose').click()
         assert errors == []
         browser.close()
 
@@ -237,7 +257,7 @@ def test_without_a_business_the_office_stays_as_before():
         browser = playwright.chromium.launch(executable_path=which('chromium'))
         page = browser.new_page()
         errors = []
-        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('pageerror', lambda error: errors.append(str(error) + ' ' + str(error.stack)[:400]))
         page.route('http://b2b.test/**', api)
         page.goto('http://b2b.test/oficina')
         expect(page.locator('#modeBadge')).to_have_text('Demostración')

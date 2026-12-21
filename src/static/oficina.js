@@ -191,7 +191,7 @@
 
     const active = state.active[b.room.key];
     const busy = active && active.until > t;
-    if (b.room.role === 'gerencia') drawBoard(b, color);
+    wallBoard2D(b, t);
     // Planta
     box(b.x0 + 0.4, b.y1 - 1.1, 0.7, 0.7, 10, '#b5835a');
     ctx.fillStyle = '#2fb67c';
@@ -311,7 +311,17 @@
     if (b.bubble) bubble(b.bubble.x, b.bubble.y, b.bubble.text, b.bubble.color);
     const selected = state.selected === b.room.key;
     const focused = state.layout[state.focusIndex] === b;
-    const front = use3D ? iso(b.x1 - 1.25, b.y1 - .85, 10) : iso(b.x1, b.y1);
+    // El contorno de la sala elegida va debajo del rótulo.
+    if (selected) {
+      ctx.strokeStyle = color; ctx.lineWidth = 3;
+      ctx.beginPath();
+      [iso(b.x0, b.y0), iso(b.x1, b.y0), iso(b.x1, b.y1), iso(b.x0, b.y1)].forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath(); ctx.stroke();
+    }
+    // En 2D el nombre va sobre el piso de su propia sala, en un punto que ninguna
+    // sala de adelante tapa (en la esquina de adelante quedaba encima de la vecina).
+    const spot = iso(b.x0 + 0.5, b.y0 + 2.8);
+    const front = use3D ? iso(b.x1 - 1.25, b.y1 - .85, 10) : { x: spot.x, y: spot.y - 21 };
     ctx.font = '800 13px Inter, "Segoe UI", Arial, sans-serif';
     const label = b.room.name + (state.mode === 'armado' ? buildCounter(b.room) : ''), w = ctx.measureText(label).width + 22;
     roundRect(front.x - w / 2, front.y + 8, w, 24, 12);
@@ -319,12 +329,6 @@
     if (focused && document.activeElement === canvas) { ctx.strokeStyle = '#ffbb29'; ctx.lineWidth = 3; ctx.stroke(); }
     ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(label, front.x, front.y + 20);
-    if (selected) {
-      ctx.strokeStyle = color; ctx.lineWidth = 3;
-      ctx.beginPath();
-      [iso(b.x0, b.y0), iso(b.x1, b.y0), iso(b.x1, b.y1), iso(b.x0, b.y1)].forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-      ctx.closePath(); ctx.stroke();
-    }
   }
 
   function draw(t) {
@@ -332,7 +336,7 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(state.view.scale, 0, 0, state.view.scale, state.view.ox, state.view.oy);
     if (use3D) {
-      scene.render(state, canvas, angle, roleOf, t, reduceMotion.matches);
+      scene.render(state, canvas, angle, roleOf, t, reduceMotion.matches, paintWallBoard);
       for (const b of state.layout) {
         const active = state.active[b.room.key];
         b.busy = active?.until > t;
@@ -341,7 +345,8 @@
         b.personBase = iso(b.x0 + 3, b.y0 + 2.35);
         const {x,y} = b.personBase;
         b.personRect = {x:x-19, y:y-94, w:38, h:96};
-        b.bubble = b.busy ? {x, y:y-100, text:active.text, color:roleOf(b.room).color} : null;
+        b.bubble = b.busy ? {x, y:y-100, text:active.text, color:active.color || roleOf(b.room).color} : null;
+        wallBoard3D(b);
       }
     } else for (const b of state.layout) drawRoom(b, t);
     if (state.mode === 'armado') buildDrawCouriers(t);
@@ -357,8 +362,8 @@
   }
   function toggleScene(enabled) {
     prefer3D = enabled;
-    use3D = enabled && state.mode === 'operacion';
-    $('sceneTools').hidden = state.mode === 'armado';
+    use3D = enabled;
+    $('sceneTools').hidden = false;
     enabled = use3D;
     scene.layer.hidden = !enabled;
     $('sceneMode').textContent = enabled ? 'Ver 2D' : 'Ver 3D';
@@ -366,7 +371,7 @@
     angle = Math.PI/4;
     adjustView(0,1/zoom);
   }
-  import('./office-scene.js?v=1').then(({createOffice}) => {
+  import('./office-scene.js?v=2').then(({createOffice}) => {
     scene = createOffice(canvas);
     $('sceneTools').hidden = false;
     $('turnLeft').onclick = () => adjustView(-.15,1);
@@ -422,14 +427,13 @@
     return state.layout.find(b => gx >= b.x0 && gx <= b.x1 && gy >= b.y0 && gy <= b.y1);
   }
   function boardAt(clientX, clientY) {
-    if (state.mode !== 'armado' || use3D) return null;
     const p = toWorld(clientX, clientY);
     return state.layout.find(b => inside(b.wallBoard, p)) || null;
   }
   canvas.tabIndex = 0;
   canvas.addEventListener('click', e => {
     const board = boardAt(e.clientX, e.clientY);
-    if (board) { select(board.room.key); openPc(board.room.key, 'board'); return; }
+    if (board) { closeAgentPop(); select(board.room.key); openPc(board.room.key, state.mode === 'armado' ? 'board' : 'live'); return; }
     const chat = chatAt(e.clientX, e.clientY);
     if (chat) { closeAgentPop(); select(chat.room.key); openPc(chat.room.key); return; }
     const agent = agentAt(e.clientX, e.clientY);
@@ -455,7 +459,7 @@
     else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) state.focusIndex = (state.focusIndex - 1 + state.layout.length) % state.layout.length;
     else if (e.key === 'Enter' || e.key === ' ') select(state.layout[state.focusIndex].room.key);
     else if (e.key === 'c' || e.key === 'C') openPc(state.layout[state.focusIndex].room.key);
-    else if ((e.key === 'p' || e.key === 'P') && state.mode === 'armado') openPc(state.layout[state.focusIndex].room.key, 'board');
+    else if (e.key === 'p' || e.key === 'P') openPc(state.layout[state.focusIndex].room.key, state.mode === 'armado' ? 'board' : 'live');
     else if (e.key === 'n' || e.key === 'N') openAgentPop(state.layout[state.focusIndex].room.key);
     else if (e.key === 'Escape') select(null);
     else return;
@@ -1147,7 +1151,6 @@
       for (let i = 0; i < Math.min(waiting, 10); i++) box(b.x0 + 4.3 + (i % 2) * 0.6, b.y0 + 0.55, 0.45, 0.6, 2, i % 2 ? '#f5f3fc' : '#ffffff', 12 + Math.floor(i / 2) * 2.4);
       return;
     }
-    buildWallBoard(b, t);
     // Una baldosa por tarea de la etapa: gris si todavía no llegó, color según su estado.
     roomOps(b.room).forEach((op, i) => {
       const gx = b.x0 + 1.4 + i * 0.5, gy = b.y1 - 0.6;
@@ -1160,10 +1163,10 @@
   // Pizarra en la pared izquierda: un tablero en miniatura de la sala, ilegible a
   // propósito. Cada tarea es un bloque que se desliza a su columna cuando cambia.
   const WALL_LANES = { pending: 0, active: 1, waiting: 1, error: 2, done: 3 };
-  function buildWallBoard(b, t) {
+  function wallBoard2D(b, t) {
     const gx = b.x0, gy0 = b.y0 + 0.9, gy1 = b.y0 + 4.6, z0 = 9, z1 = WALL - 3;
     const hover = state.hoverBoard === b.room.key;
-    poly([iso(gx, gy0, z0), iso(gx, gy1, z0), iso(gx, gy1, z1), iso(gx, gy0, z1)], '#ffffff', hover ? '#ffbb29' : shade(b.room.color, -0.1));
+    poly([iso(gx, gy0, z0), iso(gx, gy1, z0), iso(gx, gy1, z1), iso(gx, gy0, z1)], '#ffffff', hover ? '#ffbb29' : shade(roleOf(b.room).color, -0.1));
     if (hover) { ctx.lineWidth = 2.5; ctx.strokeStyle = '#ffbb29'; ctx.stroke(); }
     const laneW = (gy1 - gy0 - 0.2) / 4;
     // Encabezados y separadores de columna.
@@ -1173,24 +1176,80 @@
       poly([iso(gx, a + 0.05, z1 - 4.5), iso(gx, a + laneW - 0.05, z1 - 4.5), iso(gx, a + laneW - 0.05, z1 - 2.5), iso(gx, a + 0.05, z1 - 2.5)], color);
       if (lane < 3) poly([iso(gx, a - 0.01, z0 + 2), iso(gx, a + 0.01, z0 + 2), iso(gx, a + 0.01, z1 - 5.5), iso(gx, a - 0.01, z1 - 5.5)], '#ddd8ee');
     });
-    const slots = [0, 0, 0, 0];
-    const step = reduceMotion.matches ? 1 : 0.14;
-    for (const op of roomOps(b.room)) {
-      const lane = WALL_LANES[op.group] ?? 0, slot = slots[lane]++;
-      const target = { lane, slot };
-      op.wall = op.wall ? { lane: op.wall.lane + (target.lane - op.wall.lane) * step, slot: op.wall.slot + (target.slot - op.wall.slot) * step } : target;
+    for (const { op, id, color } of wallItems(b.room, t)) {
       const a = gy0 + 0.1 + (3 - op.wall.lane) * laneW + 0.07, w = laneW - 0.14;
       const top = z1 - 6.5 - op.wall.slot * 3.1, bottom = top - 2.4;
       if (bottom < z0 + 1) continue;
-      let color = GROUP_COLOR[op.group];
-      const recent = op.changedAt && performance.now() - op.changedAt < 2500;
-      if ((op.group === 'active' || recent) && !reduceMotion.matches && Math.floor(t / 380) % 2) color = shade(color, 0.35);
       poly([iso(gx, a, bottom), iso(gx, a + w, bottom), iso(gx, a + w, top), iso(gx, a, top)], color);
       // Garabato ilegible: el «texto» de la tarjeta.
-      const scribble = 0.25 + seeded(op.id) * 0.55;
+      const scribble = 0.25 + seeded(id) * 0.55;
       poly([iso(gx, a + 0.06, top - 1.3), iso(gx, a + 0.06 + w * scribble, top - 1.3), iso(gx, a + 0.06 + w * scribble, top - 0.8), iso(gx, a + 0.06, top - 0.8)], 'rgba(23,19,46,.45)');
     }
     const corners = [iso(gx, gy0, z0), iso(gx, gy1, z0), iso(gx, gy1, z1), iso(gx, gy0, z1)];
+    const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
+    b.wallBoard = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+
+  // Posición animada de cada tarea en la pizarra (columna y fila) y su color.
+  const WALL_HEAD = ['#b9b2d6', '#40b7d8', '#e5527a', '#2fb67c'];
+  // Qué muestra la pizarra de cada sala:
+  // - Armado: las tareas de la etapa (pendiente, en curso, error, lista).
+  // - Operación diaria: lo que el agente está haciendo (entra, en proceso, alerta,
+  //   resuelto). Gerencia junta lo de todas las salas.
+  function boardEntries(room) {
+    const now = performance.now();
+    if (state.mode === 'armado') return roomOps(room).map(op => ({
+      obj: op, id: op.id, lane: WALL_LANES[op.group] ?? 0,
+      hot: op.group === 'active' || (op.changedAt && now - op.changedAt < 2500),
+    }));
+    const ops = room.role === 'gerencia'
+      ? Object.values(state.ops).flat().sort((a, b) => b.start - a.start).slice(0, 9)
+      : (state.ops[room.key] || []);
+    return ops.slice().reverse().map(op => {
+      const p = op.dur ? (now - op.start) / op.dur : 1;
+      const lane = p >= 1 ? (op.kind === 'alerta' ? 2 : 3) : p < 0.3 ? 0 : 1;
+      return { obj: op, id: op.start, lane, hot: lane === 1 || now - op.start < 2500 };
+    });
+  }
+
+  function wallItems(room, t) {
+    const slots = [0, 0, 0, 0];
+    const step = reduceMotion.matches ? 1 : 0.14;
+    return boardEntries(room).map(({ obj, id, lane, hot }) => {
+      const slot = slots[lane]++;
+      obj.wall = obj.wall ? { lane: obj.wall.lane + (lane - obj.wall.lane) * step, slot: obj.wall.slot + (slot - obj.wall.slot) * step } : { lane, slot };
+      let color = WALL_HEAD[lane];
+      if (hot && !reduceMotion.matches && Math.floor(t / 380) % 2) color = shade(color, 0.35);
+      return { op: obj, id, color };
+    });
+  }
+
+  // La misma pizarra para la vista 3D: se pinta en la textura de la pantalla de pared.
+  function paintWallBoard(room, c, w, h, t) {
+    const hover = state.hoverBoard === room.key;
+    c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h);
+    const pad = 14, laneW = (w - pad * 2) / 4;
+    WALL_HEAD.forEach((color, lane) => {
+      const x = pad + lane * laneW;
+      c.fillStyle = color; c.fillRect(x + 4, pad, laneW - 8, 10);
+      if (lane) { c.fillStyle = '#ddd8ee'; c.fillRect(x - 1, pad + 16, 2, h - pad * 2 - 16); }
+    });
+    for (const { op, id, color } of wallItems(room, t)) {
+      const x = pad + op.wall.lane * laneW + 8, y = pad + 20 + op.wall.slot * 22, bw = laneW - 16;
+      if (y + 17 > h - 6) continue;
+      c.fillStyle = color; c.fillRect(x, y, bw, 17);
+      c.fillStyle = 'rgba(23,19,46,.45)';
+      c.fillRect(x + 5, y + 6, (bw - 10) * (0.3 + seeded(id) * 0.6), 3);
+      c.fillRect(x + 5, y + 12, (bw - 10) * (0.2 + seeded(id + 7) * 0.4), 2);
+    }
+    c.lineWidth = hover ? 10 : 4; c.strokeStyle = hover ? '#ffbb29' : roleOf(room).color;
+    c.strokeRect(0, 0, w, h);
+  }
+
+  // Zona tocable de la pantalla de pared en 3D (x=0.255, z 0.845–3.155, alto 1.11–2.21).
+  function wallBoard3D(b) {
+    const px = 0.866 * 32 * Math.SQRT2;
+    const corners = [[0.845, 1.11], [3.155, 1.11], [3.155, 2.21], [0.845, 2.21]].map(([gy, y]) => iso(b.x0 + 0.255, b.y0 + gy, y * px));
     const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
     b.wallBoard = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   }
