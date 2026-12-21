@@ -1270,8 +1270,10 @@
   // Lo que hace el agente de la sala (entra → en proceso → alerta / resuelto) y,
   // debajo, las tareas del armado de su área, para que la sala no arranque vacía.
   const DAY_LANES = [['Entra', '#b9b2d6'], ['En proceso', '#40b7d8'], ['Alerta', '#e5527a'], ['Resuelto', '#2fb67c']];
-  const DAY_AREA = { ventas: 'ventas', cobranzas: 'ventas', pedidos: 'ventas', gerencia: 'gerencia', diseno: 'diseno',
-    compras: 'compras', presupuestos: 'presupuestos', marketing: 'marketing' };
+  // Precios y presupuestos no tiene sala propia en la operación diaria: sus
+  // tareas (#16/#18) se ven en Ventas, porque ahí es donde se usan día a día.
+  const DAY_AREA = { ventas: ['ventas', 'presupuestos'], cobranzas: ['ventas'], pedidos: ['ventas'],
+    gerencia: ['gerencia'], diseno: ['diseno'], compras: ['compras'], marketing: ['marketing'] };
   let daySignature = '';
   function dayLanes() {
     const box = $('pcDayLanes'), room = pcRoom();
@@ -1315,10 +1317,11 @@
     }
     // Tareas del armado de esta área (Recepción: lo que necesita de vos).
     if (build.loaded && !build.preview) {
-      const area = room.role === 'recepcion' ? null : ROOMS.find(a => a.key === DAY_AREA[room.role]);
-      const ops = room.role === 'recepcion' ? needsYou() : area ? area.operations.map(([id]) => build.ops[id]).filter(Boolean) : [];
-      if (room.role === 'recepcion' || area) {
-        parts.push(el('h3', null, room.role === 'recepcion' ? 'Del armado: lo que necesita de vos' : 'Del armado: tareas de ' + area.name.toLowerCase()));
+      const areas = room.role === 'recepcion' ? [] : (DAY_AREA[room.role] || []).map(k => ROOMS.find(a => a.key === k)).filter(Boolean);
+      const ops = room.role === 'recepcion' ? needsYou() : areas.flatMap(area => area.operations.map(([id]) => build.ops[id])).filter(Boolean);
+      if (room.role === 'recepcion' || areas.length) {
+        const label = areas.map(a => a.name.toLowerCase()).join(' y ');
+        parts.push(el('h3', null, room.role === 'recepcion' ? 'Del armado: lo que necesita de vos' : 'Del armado: tareas de ' + label));
         const list = el('div', 'pc-tasks pc-day-build');
         if (!ops.length) list.append(el('p', 'pc-note', room.role === 'recepcion' ? 'Nada pendiente de tu parte.' : 'Sin tareas.'));
         for (const op of ops) {
