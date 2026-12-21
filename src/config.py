@@ -101,6 +101,11 @@ DPIA_BUSINESS_MEDIA_ENABLED = os.getenv('DPIA_BUSINESS_MEDIA_ENABLED', '')
 PWA_ACTIVATION_SECRET = os.environ.get('PWA_ACTIVATION_SECRET', '')
 AGENTS_INTERNAL_URL = os.environ.get('AGENTS_INTERNAL_URL', '')
 
+# Contrato interno de DPIA Business (solo lectura). Mismo secreto que Business
+# (DPIA_BUSINESS_HMAC_SECRET, mínimo 32 bytes); nunca se envía al navegador.
+BUSINESS_INTERNAL_URL = os.environ.get('BUSINESS_INTERNAL_URL', '')
+DPIA_BUSINESS_HMAC_SECRET = os.environ.get('DPIA_BUSINESS_HMAC_SECRET', '')
+
 # Existing Redis connection used by email login when no dedicated URL is supplied.
 REDIS_HOST = os.environ.get('REDIS_HOST', '').strip()
 REDIS_PORT = int(os.environ.get('REDIS_PORT', '6379'))

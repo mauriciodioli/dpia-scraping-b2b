@@ -104,6 +104,20 @@
     </div>
 
     <section id="paneLive" role="tabpanel" aria-labelledby="tabLive">
+      <section id="businessPanel" class="of-business" aria-label="Negocio de DPIA Business" hidden>
+        <label for="businessSelect">Negocio</label>
+        <select id="businessSelect" disabled></select>
+        <button id="businessRetry" type="button" class="of-ghost" hidden>Reintentar</button>
+        <p id="businessStatus" class="of-muted" role="status"></p>
+        <div id="businessData" hidden>
+          <h4>Capacidades</h4>
+          <ul id="bizCaps" class="of-feed"></ul>
+          <h4>Alertas abiertas</h4>
+          <ul id="bizAlerts" class="of-feed"></ul>
+          <h4>Operaciones recientes</h4>
+          <ul id="bizOps" class="of-feed"></ul>
+        </div>
+      </section>
       <div id="roomDetail" class="of-room" hidden>
         <div class="of-room-head"><span id="roomDot" class="of-dot"></span><h3 id="roomName"></h3><button id="closeRoom" type="button" class="of-ghost" aria-label="Cerrar detalle">×</button></div>
         <p class="of-agent-line">Agente: <b id="roomAgent"></b></p>
@@ -222,6 +236,6 @@
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='office-sales.js') }}?v=5"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=32"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=33"></script>
 </body>
 </html>
