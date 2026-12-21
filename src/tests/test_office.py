@@ -202,3 +202,34 @@ def test_recent_visits_for_the_sales_room_count_only_real_recent_visitors(client
     assert client.get('/api/oficina/visitas?publicacion_id=1600').status_code == 404
     data = client.get('/api/oficina/visitas?publicacion_id=1521').get_json()
     assert data == {'success': True, 'publicacion_id': 1521, 'visitas_recientes': 2, 'ventana_minutos': 5}
+
+
+def test_daily_sales_boxes_and_audit(client):
+    from datetime import datetime, timedelta, timezone
+    from model.office import OfficeEvent
+    url = '/api/oficina/ventas'
+    assert client.get(url).status_code == 401
+    login(client)
+    data = dict(point='Sucursal Centro', seller='Ana Pérez')
+    headers = {'X-DPIA-Action': 'create-sales-box'}
+    assert client.post(url, json=data).status_code == 403
+    response = client.post(url, json=data, headers=headers)
+    assert response.status_code == 201
+    key = response.get_json()['box']['key']
+    assert client.post(url, json=data, headers=headers).status_code == 409
+    for target, kind, value in [(key,'venta',1200), (key,'atencion',None),
+                                ('ventas','venta',None), (key,'cobro',1200)]:
+        assert signed(client, dict(owner_id=7, room_key=target, kind=kind,
+                                   summary='Actividad de prueba', amount=value)).status_code == 201
+    db.session.add(OfficeEvent(owner_id=7, room_key=key, kind='venta', summary='Ayer',
+                               amount=400, created_at=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(days=1)))
+    db.session.commit()
+    report = client.get(url).get_json()
+    assert report['totals'] == dict(sales=2, amount=1200, priced=1, unassigned=1)
+    assert report['boxes'] == [dict(**data, key=key, sales=1, amount=1200, priced=1, actions=3)]
+    audit = client.get(url, query_string={'box':key}).get_json()
+    assert [row['kind'] for row in audit['events']] == ['cobro','atencion','venta']
+    assert client.get(url+'?tz=bad-zone').status_code == 400
+    login(client, 9)
+    assert client.get(url).get_json()['boxes'] == []
+    assert client.get(url+'?box='+key).status_code == 404

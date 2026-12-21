@@ -230,3 +230,32 @@ def office_visitas():
         return jsonify(success=True, publicacion_id=publication_id, visitas_recientes=0,
                        ventana_minutos=window_minutes)
 
+
+
+@office_bp.route('/api/oficina/ventas', methods=['GET', 'POST'])
+def office_sales():
+    from services.office_sales import create_box, daily_sales
+    from utils.db import db
+
+    owner = _user_id()
+    if owner is None:
+        return jsonify(success=False, error='Iniciá sesión.'), 401
+    if request.method == 'POST' and not _same_origin_action('create-sales-box'):
+        return jsonify(success=False, error='Solicitud no autorizada.'), 403
+    try:
+        store = _store()
+        if request.method == 'POST':
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                raise OfficeError('Revisá los datos del box.')
+            return jsonify(success=True, box=create_box(store.session, owner, body)), 201
+        before = request.args.get('before', '')
+        if before and (not before.isascii() or not before.isdecimal() or len(before)>18):
+            raise OfficeError('Cursor inválido.')
+        return jsonify(success=True, **daily_sales(store.session, owner, request.args.get('tz', 'UTC'),
+                                                    request.args.get('box'), int(before) if before else None))
+    except OfficeError as exc:
+        return jsonify(success=False, error=str(exc)), exc.status
+    except SQLAlchemyError:
+        db.session.rollback()
+        return jsonify(success=False, error='No se pudieron consultar los puntos de venta.'), 503

@@ -134,7 +134,22 @@ export function createOffice(canvas, paintSign) {
     box(3.43,.046,3.08,3.68,.035,3.08,'#ece2d4');
     box(3.43,.07,3.08,3.52,.022,2.91,executive?'#495166':'#9daeb4');
     for(let j=0;j<7;j++) box(3.43,.085,1.75+j*.061,3.5,.008,.017,white);
-    if(reception || executive){
+    if(inside?.salesDoor){
+      // Acceso en la pared derecha, hacia el pasillo de puntos de venta.
+      box(5.9,1.21,2.52,.13,2.42,1.72,ink);
+      box(5.82,1.15,2.52,.06,2.3,1.57,wood);
+      for(const z of [1.84,3.2])box(5.775,1.15,z,.026,2.3,.022,brass);
+      box(5.76,1.04,3.05,.05,.35,.1,ink);
+      box(5.69,1.08,2.96,.14,.04,.28,brass);
+      const map=new T.CanvasTexture(paintSign('Vendedores'));
+      map.colorSpace=T.SRGBColorSpace;
+      map.anisotropy=8;
+      const plaque=new T.Mesh(face,new T.MeshBasicMaterial({map}));
+      plaque.scale.setScalar(.68);plaque.rotation.y=-Math.PI/2;
+      plaque.position.set(5.76,2.09,2.52);
+      scene.add(plaque);signs.push(plaque);
+      hit('sales-door',b,5.75,1.2,2.52,.16,2.42,1.72);
+    } else if(reception || executive){
       box(5.48,.37,4.48,.88,.53,2.22,ink);
       box(5.86,.8,4.48,.22,.93,2.22,'#476273');
       for(const z of [3.97,4.99]) {
@@ -257,8 +272,8 @@ export function createOffice(canvas, paintSign) {
   return {layer,renderer,get hits(){return hits;},get chatWorld(){return chatWorld;},render(state,canvas,angle,roleOf,t,reduced,paintBoard,inside){
     if(!state.layout.length)return;
     withBoards=Boolean(paintBoard);
-    const layout=inside ? [{room:inside.room,index:state.layout.findIndex(b=>b.room.key===inside.room.key),x0:0,y0:0,x1:6,y1:6}] : state.layout;
-    const key=JSON.stringify([withBoards,!!inside,layout.map(b=>[b.room.key,b.room.role,b.room.name,b.room.stage,b.x0,b.y0])]);
+    const layout=inside ? [{room:inside.room,index:inside.room.index ?? state.layout.findIndex(b=>b.room.key===inside.room.key),x0:0,y0:0,x1:6,y1:6}] : state.layout;
+    const key=JSON.stringify([withBoards,!!inside,inside?.salesDoor,layout.map(b=>[b.room.key,b.room.role,b.room.name,b.room.stage,b.x0,b.y0])]);
     const changed=key!==signature;
     if(changed){rebuild(layout,roleOf,inside);signature=key;}
     const {scale,ox,oy}=state.view, unit=scale*32*Math.SQRT2;

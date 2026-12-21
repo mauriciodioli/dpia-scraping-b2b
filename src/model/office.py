@@ -33,6 +33,16 @@ class OfficeEvent(db.Model):
     created_at = db.Column(DateTime(), nullable=False, default=_now, index=True)
 
 
+class SalesBox(db.Model):
+    """El punto conserva una clave estable para recibir eventos de su vendedor."""
+    __tablename__ = 'oficina_boxes_ventas'
+    __table_args__ = (db.UniqueConstraint('owner_id', 'point', 'seller'),)
+    key = db.Column(String(40), primary_key=True)
+    owner_id = db.Column(Integer, nullable=False, index=True)
+    point = db.Column(String(60), nullable=False)
+    seller = db.Column(String(60), nullable=False)
+
+
 _READY = set()
 
 
@@ -44,4 +54,5 @@ def ensure_tables(engine=None):
         return
     OfficeLayout.__table__.create(bind=bind, checkfirst=True)
     OfficeEvent.__table__.create(bind=bind, checkfirst=True)
+    SalesBox.__table__.create(bind=bind, checkfirst=True)
     _READY.add(marker)

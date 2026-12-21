@@ -421,6 +421,17 @@
     const sx = (e.clientX - rect.left) * dpr / walkChat.k, sy = (e.clientY - rect.top) * dpr / walkChat.k, r = walkChat.chatRect;
     return sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h;
   }
+  const sales = window.createOfficeSales({
+    isDemo: () => !state.authed || state.demo,
+    canWalk: () => !!walk,
+    visit: (boxes,key) => {
+      const room = state.office.rooms.find(r=>r.key===state.selected && r.role==='ventas')
+        || state.office.rooms.find(r=>r.role==='ventas');
+      if(!room || !walk)return;
+      if(!walking)setWalk(true);
+      walk.visitBoxes(room,boxes,key);
+    },
+  });
   function setWalk(on) {
     closeAgentPop();
     walking = on;
@@ -450,7 +461,8 @@
       const inside = walk.render(canvas,t);
       if (inside) {
         scene.render(state,canvas,angle,roleOf,t,reduceMotion.matches,paintWallBoard,inside);
-        insideChat(inside, t);
+        if (inside.room.role==='sales-box') walkChat=null;
+        else insideChat(inside, t);
       } else walkChat = null;
       return;
     }
@@ -492,14 +504,18 @@
     angle = Math.PI/4;
     adjustView(0,1/zoom);
   }
-  import('./office-scene.js?v=5').then(({createOffice}) => {
+  import('./office-scene.js?v=6').then(({createOffice}) => {
     scene = createOffice(canvas, paintSign);
-    import('./office-walk.js?v=2').then(({createWalk}) => {
+    import('./office-walk.js?v=4').then(({createWalk}) => {
       walk = createWalk(scene.renderer,roleOf,select,openPc,reduceMotion,{
         hits: () => scene.hits,
+        sales,
+        salesEnabled: () => state.mode === 'operacion',
         overChat: overWalkChat,
         onTap: (e, room) => { if (!overWalkChat(e)) return false; closeAgentPop(); openPc(room.key, 'live'); return true; },
         onHit: (kind, room) => {
+          if (room.role==='sales-box') return sales.open(room.key);
+          if (kind==='sales-door') return $('salesDoor').click();
           if (kind === 'person') openAgentPop(room.key);
           else { closeAgentPop(); openPc(room.key, kind === 'board' ? 'board' : undefined); }
         },
@@ -679,6 +695,7 @@
     if (index >= 0) state.focusIndex = index;
     const room = state.office.rooms.find(r => r.key === key);
     $('roomDetail').hidden = !room;
+    $('salesOverview').hidden = state.mode!=='operacion' || room?.role!=='ventas';
     if (!room) return;
     showTab('live');
     if (state.mode === 'armado') { buildSelect(room); return; }
@@ -790,6 +807,7 @@
   }
 
   function setDemo(on) {
+    if (walking && walk.inSales()) setWalk(false);
     state.demo = on;
     clearInterval(state.demoTimer);
     $('modeBadge').textContent = on ? 'Demostración' : 'En vivo';
@@ -1477,6 +1495,7 @@
 
   // La misma pizarra para la vista 3D: se pinta en la textura de la pantalla de pared.
   function paintWallBoard(room, c, w, h, t) {
+    if (sales.paint(room,c,w,h)) return;
     const hover = state.hoverBoard === room.key;
     c.fillStyle = '#ffffff'; c.fillRect(0, 0, w, h);
     const pad = 14, laneW = (w - pad * 2) / 4;

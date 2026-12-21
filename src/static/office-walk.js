@@ -99,7 +99,7 @@ function corridor(rooms,roleOf) {
         c.fillStyle='#252932';c.fillRect(0,0,w,h);
         c.strokeStyle='#e6c692';c.lineWidth=7;c.strokeRect(10,10,w-20,h-20);
         c.fillStyle=accent;c.fillRect(38,42,18,236);
-        c.fillStyle='#f4d5a5';c.font='bold 59px Arial';c.fillText('DPIA    /    '+String(index+1).padStart(2,'0'),95,102);
+        c.fillStyle='#f4d5a5';c.font='bold 59px Arial';c.fillText((room.point||'DPIA')+'   /   '+String(index+1).padStart(2,'0'),95,102,880);
         c.fillStyle='white';c.font='bold 114px Arial';c.fillText(room.name||'Sala',90,244,884);
       });
       // Projecting wayfinding sign faces approaching visitors; matching plaque on door.
@@ -132,32 +132,57 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
   const camera=new T.PerspectiveCamera(64,1,.04,150);
   const ray=new T.Raycaster(), panel=$('walkPanel'), area=$('walkArea');
   let hall, signature, current=null, row=0, position=0, yaw=0, start, dirty=true, lastTime=0, lastWidth=0;
+  let sellers=null, parentRoom=null, mainRooms=[];
+  const isSales=()=>current?.role==='ventas' && room3d.salesEnabled();
   const maxRow=()=>Math.ceil(hall.doors.length/2)-1;
   function refresh(){
     dirty=true;
     $('walkHall').hidden=!!current;
     $('walkInside').hidden=!current;
-    $('walkTitle').textContent=current?.name || 'Pasillo';
+    $('walkTitle').textContent=current?.point ? current.point+' · '+current.seller : current?.name || (sellers?'Boxes de vendedores':'Pasillo');
+    $('salesReturn').hidden=!sellers;
+    $('salesDoor').hidden=!isSales();
+    $('walkComputer').textContent=sellers?'Auditar actividad':'Computadora';
+    $('walkExit').textContent=sellers?'Volver a boxes':'Volver al pasillo';
+    $('walkBoard').hidden=!!sellers;
     $('walkPrev').disabled=row===0;
     $('walkNext').disabled=row>=maxRow();
     $('walkLevel').textContent=(row+1)+' / '+(maxRow()+1);
     area.value=current?.key||'';
     $('walkHint').textContent=current?'Tocá al agente para cambiarle el nombre, o la pizarra, la computadora o su chat. Arrastrá para mirar.':'Tocá una puerta o elegí un área';
   }
+  function visitBoxes(parent,boxes,key){
+    parentRoom=parent;sellers=boxes;row=position=0;
+    sync(mainRooms);
+    enter(boxes.find(b=>b.key===key)||null);
+  }
+  function returnToSales(){
+    const parent=parentRoom;
+    sellers=parentRoom=null;
+    sync(mainRooms);enter(parent);
+  }
+  $('salesReturn').onclick=returnToSales;
+  $('salesDoor').onclick=()=>room3d.sales.boxes();
   function move(delta){
     row=clamp(row+delta,0,maxRow());refresh();
   }
   function enter(room){
     current=room; yaw=0;
     if(room)row=Math.floor(hall.doors.indexOf(room)/2);
-    position=row;select(room?.key||null);refresh();
+    position=row;
+    select(sellers?parentRoom.key:room?.key||null);
+    room3d.sales.show(isSales()||room?.role==='sales-box'?room:null);
+    refresh();
+    if(sellers)$('walkHint').textContent=room?'Tocá el monitor para abrir la computadora de Ventas o al vendedor para auditar su actividad.':'Elegí un punto de venta para ver su actividad.';
     panel.focus({preventScroll:true});
   }
   function sync(rooms){
+    mainRooms=rooms;
+    if(sellers)rooms=sellers;
     const key=JSON.stringify(rooms.map(r=>[r.key,r.name,r.role,r.color]));
     if(signature===key)return;
     signature=key;hall?.dispose();hall=corridor(rooms,roleOf);
-    area.replaceChildren(new Option('Ir a un área…',''),...rooms.map(r=>new Option(r.name,r.key)));
+    area.replaceChildren(new Option(sellers?'Elegir vendedor…':'Ir a un área…',''),...rooms.map(r=>new Option(r.point?r.point+' · '+r.seller:r.name,r.key)));
     row=Math.min(row,maxRow());position=row;
     current=rooms.find(r=>r.key===current?.key)||null;
     refresh();
@@ -181,11 +206,11 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
   $('walkNext').onclick=()=>move(1);
   $('walkExit').onclick=()=>enter(null);
   $('walkBoard').onclick=()=>openPc(current.key,'board');
-  $('walkComputer').onclick=()=>openPc(current.key);
+  $('walkComputer').onclick=()=>sellers?room3d.sales.open(current.key):openPc(current.key);
   area.onchange=()=>enter(hall.doors.find(r=>r.key===area.value)||null);
   panel.onkeydown=e=>{
     if(e.target!==panel)return;
-    if(e.key==='Escape'){current?enter(null):$('walkMap').click();return;}
+    if(e.key==='Escape'){current?enter(null):sellers?returnToSales():$('walkMap').click();return;}
     if(current&&['c','C','p','P','n','N'].includes(e.key)){
       const kind={c:'pc',p:'board',n:'person'}[e.key.toLowerCase()];
       room3d.onHit?.(kind,current);e.preventDefault();return;
@@ -221,15 +246,15 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
       if(Math.hypot(dx,dy)>12)return;
       if(room3d.onTap?.(e,current))return;
       const target=hitInside(e);
-      if(target)room3d.onHit?.(target.kind,current);
+      if(target)room3d.onHit?.(target.kind,target.kind==='pc' && sellers ? parentRoom : current);
       return;
     }
     if(Math.abs(dy)>36)move(dy<0?1:-1);
     else if(Math.abs(dx)<12){const room=hit(e);if(room)enter(room);}
   };
   return {
-    sync,
-    reset(){current=null;row=position=yaw=0;dirty=true;signature=null;},
+    sync,visitBoxes,inSales:()=>!!sellers||isSales(),
+    reset(){room3d.sales.show(null);sellers=parentRoom=current=null;row=position=yaw=0;dirty=true;signature=null;},
     render(canvas,t){
       const ratio=canvas.width/canvas.height;
       if(camera.aspect!==ratio || canvas.width!==lastWidth)dirty=true;
@@ -240,7 +265,7 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
       if(current){
         camera.position.set(1.42,1.64,5.9);
         camera.rotation.set(-.08,-.36+yaw,0,'YXZ');
-        return {room:current,camera};
+        return {room:current,camera,salesDoor:isSales()};
       }
       const dt=clamp(t-lastTime,0,65);lastTime=t;
       const moving=position!==row;

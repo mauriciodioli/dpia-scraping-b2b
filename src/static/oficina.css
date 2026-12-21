@@ -359,3 +359,28 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   #walkInside button{padding:7px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .of-agent-pop{width:min(280px,calc(100% - 16px))}
 }
+
+/* Ventas y auditoría de boxes */
+#salesBadge:not([hidden]){position:absolute;top:14px;right:14px;background:#17132ef5;color:#fff4c4;padding:12px 16px;box-shadow:0 3px 14px #0002;max-width:48%}
+#salesDialog{width:min(640px,95vw);max-height:90dvh;border:0;border-radius:22px;background:#f6f5fb;color:var(--ink);padding:0}
+#salesDialog[open]{display:flex;flex-direction:column}
+#salesDialog::backdrop{background:#100d29a6}
+#salesDialog header,#salesDialog footer{display:flex;align-items:center;justify-content:space-between;padding:15px 20px;gap:8px;background:#1f193c;color:white}
+#salesDialog h2,#salesDialog h3{margin:4px 0;font-size:19px}
+#salesDialog h3{font-size:15px;margin-top:18px}
+#salesDialog button{border:0;border-radius:10px;padding:10px 14px;color:#382381;background:#ebe6ff;font-size:14px;font-weight:600}
+#salesDialog #salesVisit,#walkPanel #salesDoor{background:#ffbb29;color:#201831}
+.sales-content{padding:0 20px 16px;overflow:auto;overflow-wrap:anywhere}
+#salesStatus{font-size:13px;color:#625b7d}
+#salesStats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#salesStats div{background:#e8e4fa;padding:12px;border-radius:12px}
+#salesStats strong{display:block;color:#4824b2;font-size:clamp(16px,3vw,23px)}
+#salesRoster button,#salesEvents li{display:grid;grid-template-columns:1fr auto;width:100%;margin:6px 0;background:white;gap:3px;text-align:left;border-radius:10px;padding:10px;font-size:13px}
+#salesRoster button span,#salesEvents small{grid-column:1;color:#666079}
+#salesRoster button b{grid-column:2;grid-row:1/3;align-self:center}
+#salesCreate:not([hidden]){display:flex;align-items:end;gap:8px;flex-wrap:wrap;font-size:13px;margin:12px 0}
+#salesCreate label{flex:1;min-width:120px}
+#salesCreate input{display:block;width:100%;border:1px solid #ccc6e0;padding:8px;border-radius:8px}
+#salesEvents{padding:0;margin:0}
+#salesEvents time{grid-column:2;grid-row:1}
+@media(max-width:720px){#salesBadge:not([hidden]){top:68px;right:10px;max-width:94%}#walkInside #salesDoor{grid-column:1/-1}}

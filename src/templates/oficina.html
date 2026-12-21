@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=20">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=21">
 </head>
 <body>
 <header class="of-top">
@@ -48,7 +48,9 @@
         <button id="walkMap" type="button">Ver plano</button>
         <select id="walkArea" aria-label="Ir a un área"></select>
       </div>
+      <button id="salesBadge" hidden type="button"></button>
       <div class="walk-dock">
+        <button id="salesReturn" type="button" hidden>Volver a Ventas</button>
         <strong id="walkTitle" aria-live="polite"></strong>
         <div id="walkHall">
           <button id="walkPrev" type="button">Retroceder</button>
@@ -58,6 +60,7 @@
         <div id="walkInside" hidden>
           <button id="walkExit" type="button">Volver al pasillo</button>
           <button id="walkComputer" type="button">Computadora</button>
+          <button id="salesDoor" type="button" hidden>Boxes de vendedores →</button>
           <button id="walkBoard" type="button">Pizarra</button>
         </div>
         <small id="walkHint"></small>
@@ -98,6 +101,7 @@
         <p class="of-agent-line">Agente: <b id="roomAgent"></b></p>
         <p id="roomRole" class="of-muted"></p>
         <div id="roomSkills" class="of-chips"></div>
+        <button id="salesOverview" class="of-open-pc" type="button" hidden>Resumen de ventas de hoy</button>
         <button id="openPc" type="button" class="of-open-pc">🖥 Abrir la computadora del agente</button>
         <button id="roomBoard" type="button" hidden>Ver pizarra de esta sala</button>
         <h4>Actividad reciente</h4>
@@ -137,6 +141,32 @@
   </aside>
 </main>
 
+<dialog id="salesDialog" aria-labelledby="salesHeading">
+  <header><div><small id="salesDay"></small><h2 id="salesHeading">Ventas</h2></div>
+    <form method="dialog"><button aria-label="Cerrar resumen">×</button></form>
+  </header>
+  <div class="sales-content">
+    <p id="salesStatus" role="status"></p>
+    <button id="salesRetry" type="button" hidden>Reintentar</button>
+    <div id="salesStats"></div>
+    <section id="salesDirectory">
+      <h3>Puntos de venta</h3>
+      <div id="salesRoster"></div>
+      <form id="salesCreate" hidden>
+        <label>Punto de venta<input name="point" required maxlength="60" placeholder="Ej. Local Centro"></label>
+        <label>Vendedor<input name="seller" required maxlength="60" placeholder="Nombre y apellido"></label>
+        <button>Agregar box</button>
+      </form>
+    </section>
+    <h3 id="salesActivity">Ventas registradas</h3>
+    <ol id="salesEvents"></ol>
+    <button id="salesMore" type="button" hidden>Ver anteriores</button>
+  </div>
+  <footer>
+    <button id="salesAll" type="button">Resumen general</button>
+    <button id="salesVisit" type="button">Recorrer boxes →</button>
+  </footer>
+</dialog>
 <dialog id="pcModal" class="pc" aria-labelledby="pcTitle">
   <div class="pc-monitor">
     <div class="pc-screen">
@@ -162,6 +192,7 @@
   });
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=24"></script>
+<script src="{{ url_for('static', filename='office-sales.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=27"></script>
 </body>
 </html>
