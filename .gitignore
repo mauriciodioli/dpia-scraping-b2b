@@ -42,3 +42,5 @@ htmlcov/
 # Documentación Markdown y verificación local
 *.md
 /scripts/check_task_names_agents.py
+!/src/tests/
+!/src/tests/test_business_b2b.py

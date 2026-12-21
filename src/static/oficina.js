@@ -794,8 +794,160 @@
     renderMetrics();
   }
 
+  // --- Negocios de DPIA Business (Operación diaria) ------------------------
+  // Cada negocio se ve solo con sus datos. Mientras no exista la persistencia por negocio,
+  // la oficina de un negocio nunca se guarda ni se reutiliza en otro, y la actividad compartida
+  // de B2B (que no distingue negocio) no se muestra junto a un negocio elegido.
+  const biz = { list: null, error: null, selected: null, seq: 0, timer: null, office: null, officeKey: null };
+  const CAP_LABELS = {
+    catalogo: 'Productos del catálogo', categorias: 'Categorías', recursos: 'Recursos comerciales',
+    proveedores: 'Proveedores', composiciones: 'Composiciones de productos', costos: 'Productos con historial de costos',
+    alertas_abiertas: 'Alertas abiertas', presupuestos: 'Presupuestos guardados', operaciones: 'Operaciones registradas',
+  };
+  const OP_LABELS = { presupuesto: 'Presupuesto', venta: 'Venta' };
+  const businessHasBusinesses = () => biz.error !== null || Boolean(biz.list && biz.list.length);
+  const businessMode = () => state.mode !== 'armado' && businessHasBusinesses();
+
+  function businessOffice() {
+    const negocio = biz.selected;
+    const key = negocio ? 'negocio-' + negocio.publicacion_id : 'sin-negocio';
+    if (biz.officeKey !== key) {
+      biz.officeKey = key;
+      const rooms = negocio && negocio.tiene_micrositio
+        ? [{ key: 'diseno', name: 'Diseño', role: 'diseno', skills: ['editar_micrositio'] }] : [];
+      biz.office = { business_type: 'negocio', business: negocio ? negocio.publicacion_id : null,
+        readonly: true, saved: true, revision: 0, rooms };
+    }
+    return biz.office;
+  }
+  // Oficina que corresponde al modo diario real: la del negocio elegido, la del usuario sin negocios
+  // (comportamiento de siempre) o una vacía. Nunca la plantilla de call center para un negocio real.
+  function realOperationOffice() {
+    return businessHasBusinesses() ? businessOffice() : (state.ownOffice || state.office);
+  }
+
+  async function loadBusinesses() {
+    try {
+      const response = await fetch('/api/oficina/negocios', { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) { biz.list = null; biz.error = null; }
+      else if (response.ok && data.success) { biz.list = data.negocios || []; biz.error = null; }
+      else { biz.list = null; biz.error = data.error || 'business_unavailable'; }
+    } catch (_) { biz.list = null; biz.error = 'business_unavailable'; }
+    if (biz.list && biz.list.length === 1 && !biz.selected) biz.selected = biz.list[0];
+    if (biz.selected && biz.list && !biz.list.some(n => n.publicacion_id === biz.selected.publicacion_id)) biz.selected = null;
+    populateBusinessSelect();
+    if (state.mode !== 'armado') applyBusinessContext();
+  }
+
+  function populateBusinessSelect() {
+    const select = $('businessSelect');
+    const list = biz.list || [];
+    select.replaceChildren(
+      new Option(list.length > 1 ? 'Elegí un negocio…' : 'Sin negocio elegido', ''),
+      ...list.map(n => new Option(n.titulo || ('Negocio ' + n.publicacion_id), String(n.publicacion_id))));
+    select.value = biz.selected ? String(biz.selected.publicacion_id) : '';
+    select.disabled = list.length === 0;
+  }
+
+  function selectBusiness(pid) {
+    biz.selected = (biz.list || []).find(n => n.publicacion_id === pid) || null;
+    biz.seq++;
+    if (state.mode === 'armado') setMode('operacion');
+    if (state.demo) setDemo(false);
+    populateBusinessSelect();
+    applyBusinessContext();
+  }
+
+  function applyBusinessContext() {
+    const office = realOperationOffice();
+    state.realOffice = office;
+    if (state.mode !== 'armado' && !state.demo && state.office !== office) {
+      closePc(); closeAgentPop(); select(null);
+      state.office = office;
+      computeLayout(); renderEditor();
+    }
+    refreshBusinessUI();
+  }
+
+  function refreshBusinessUI() {
+    const show = businessMode();
+    const hideLegacy = show && !state.demo;
+    const negocio = biz.selected;
+    $('businessPanel').hidden = !show;
+    document.querySelector('.of-metrics').hidden = hideLegacy;
+    $('feed').hidden = hideLegacy;
+    document.querySelector('.of-feed-title').hidden = hideLegacy;
+    $('tabSetup').hidden = state.mode === 'armado' || state.office === demoOffice || show;
+    const retry = biz.error !== null;
+    $('businessRetry').hidden = !retry;
+    const status = retry ? 'No pudimos consultar tus negocios en DPIA Business. Reintentá en unos minutos.'
+      : show && !negocio ? 'Elegí un negocio para ver sus datos, su micrositio y sus operaciones.'
+      : show ? 'Viendo los datos de ' + (negocio.titulo || 'tu negocio') + '.' : '';
+    $('businessStatus').textContent = status;
+    const viewing = show && negocio && !state.demo;
+    $('businessData').hidden = !viewing;
+    clearInterval(biz.timer); biz.timer = null;
+    if (viewing) { loadBusinessData(); biz.timer = setInterval(loadBusinessData, 30000); }
+  }
+
+  function bizItem(text, extra) {
+    const li = el('li', null, text);
+    if (extra) li.append(el('small', 'of-muted', ' ' + extra));
+    return li;
+  }
+  function fechaCorta(iso) {
+    if (!iso) return '';
+    const date = new Date(iso);
+    return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'short' });
+  }
+
+  async function loadBusinessData() {
+    const negocio = biz.selected;
+    if (!negocio || state.mode === 'armado' || state.demo) return;
+    const seq = biz.seq;
+    const base = '/api/oficina/negocios/' + negocio.publicacion_id;
+    const pedir = async ruta => {
+      try {
+        const response = await fetch(base + ruta, { credentials: 'same-origin', cache: 'no-store' });
+        const data = await response.json().catch(() => ({}));
+        return response.ok && data.success ? { ok: true, data } : { ok: false };
+      } catch (_) { return { ok: false }; }
+    };
+    const [caps, alertas, ops] = await Promise.all([
+      pedir('/capacidades'), pedir('/alertas?estado=abierta&limite=20'), pedir('/operaciones?limite=20')]);
+    if (seq !== biz.seq) return;
+
+    const capsList = $('bizCaps');
+    if (!caps.ok) capsList.replaceChildren(bizItem('No pudimos consultar las capacidades de este negocio.'));
+    else capsList.replaceChildren(...Object.entries(CAP_LABELS).map(([key, label]) => {
+      const cap = caps.data.capacidades && caps.data.capacidades[key];
+      if (!cap) return bizItem(label, 'Sin datos todavía');
+      const cantidad = cap.cantidad == null ? (cap.disponible ? 'Con registros' : 'Sin registros todavía')
+        : cap.disponible ? String(cap.cantidad) + (cap.hay_mas ? '+' : '') : 'Sin registros todavía';
+      return bizItem(label, cantidad);
+    }));
+
+    const alertsList = $('bizAlerts');
+    if (!alertas.ok) alertsList.replaceChildren(bizItem('No pudimos consultar las alertas.'));
+    else if (!alertas.data.alertas.length) alertsList.replaceChildren(bizItem('Sin alertas abiertas.'));
+    else alertsList.replaceChildren(...alertas.data.alertas.map(a => bizItem(a.titulo || 'Alerta', a.gravedad || '')));
+
+    const opsList = $('bizOps');
+    if (!ops.ok) opsList.replaceChildren(bizItem('No pudimos consultar las operaciones.'));
+    else if (!ops.data.operaciones.length) opsList.replaceChildren(bizItem('Sin operaciones registradas todavía.'));
+    else opsList.replaceChildren(...ops.data.operaciones.map(o => bizItem(OP_LABELS[o.tipo] || o.tipo, fechaCorta(o.creada_en))));
+  }
+
+  $('businessSelect').addEventListener('change', event => {
+    const value = Number(event.target.value);
+    selectBusiness(Number.isInteger(value) && value > 0 ? value : null);
+  });
+  $('businessRetry').addEventListener('click', () => { biz.error = null; loadBusinesses(); });
+
   async function poll() {
     if (state.mode === 'armado') return;
+    if (businessMode() && !state.demo) return;
     try {
       const response = await fetch('/api/oficina/actividad?after=' + state.lastId, { credentials: 'same-origin' });
       if (!response.ok) return;
@@ -823,7 +975,7 @@
     const demo = isDemoView();
     $('demoBanner').hidden = !demo;
     document.body.classList.toggle('is-demo', demo);
-    if (state.mode !== 'armado') $('tabSetup').hidden = state.office === demoOffice;
+    if (state.mode !== 'armado') $('tabSetup').hidden = state.office === demoOffice || businessMode();
   }
 
   function setDemo(on) {
@@ -831,7 +983,7 @@
     state.demo = on;
     state.demoMode = on;
     if (state.mode !== 'armado') {
-      const next = on ? sampleOffice() : (state.ownOffice || state.office);
+      const next = on ? sampleOffice() : realOperationOffice();
       if (state.office !== next) {
         closePc(); closeAgentPop(); select(null);
         state.office = next;
@@ -959,6 +1111,8 @@
   function status(text, kind) { $('saveStatus').textContent = text; $('saveStatus').dataset.kind = kind || ''; }
 
   async function saveOffice(report, button) {
+    // Un negocio no tiene oficina propia guardada todavía: nunca se escribe su configuración sobre la del usuario.
+    if (state.office && state.office.readonly) { report('Esta vista es de solo lectura. La oficina de cada negocio se guarda en una próxima versión.', 'error'); return false; }
     if (!state.authed) { report('Iniciá sesión en DPIA para guardar tu oficina.', 'error'); return; }
     button.disabled = true; report('Guardando…');
     try {
@@ -1961,6 +2115,8 @@
   }
   const site = { publication: null, data: null, loading: false, error: null };
   function sitePublication() {
+    // Con un negocio elegido, Diseño muestra el micrositio de ese negocio (mismo endpoint de Bot421).
+    if (state.mode !== 'armado' && biz.selected && !state.demo) return biz.selected.publicacion_id;
     const evidence = build.plan && build.plan.operations && build.plan.operations['10'];
     const id = evidence && evidence.publication && evidence.publication.publication_id;
     if (Number.isInteger(id) && id > 0) return id;
@@ -2315,7 +2471,7 @@
     const spans = document.querySelectorAll('.of-metrics span');
     if (!build.metricLabels) build.metricLabels = Array.from(spans, span => span.textContent);
     if (mode === 'armado') {
-      state.realOffice = state.office === demoOffice ? (state.ownOffice || state.office) : state.office;
+      state.realOffice = state.office === demoOffice ? realOperationOffice() : state.office;
       clearInterval(state.demoTimer);
       state.demo = false;
       spans.forEach((span, i) => { span.textContent = BUILD_METRICS[i]; });
@@ -2332,7 +2488,7 @@
       $('officeHint').textContent = 'Tocá una sala para ver qué hace su agente, o su chat para abrir la computadora.';
     }
     $('demoToggle').hidden = mode === 'armado' && !state.authed;
-    $('tabSetup').hidden = mode === 'armado';
+    $('tabSetup').hidden = mode === 'armado' || businessMode();
     showTab('live');
     if (mode === 'armado') { showArmado(); return; }
     computeLayout();
@@ -2341,6 +2497,7 @@
     exitPreview();
     buildRenderSwitch();
     setDemo(Boolean(state.demoMode));
+    refreshBusinessUI();
   }
 
   // Diseño forma parte de la oficina diaria incluso sin plan de armado.
@@ -2385,6 +2542,7 @@
     if (!state.office) state.office = { business_type: 'call_center', rooms: state.catalog.presets.call_center.map(r => ({ ...r, skills: [...r.skills] })), revision: 0, saved: false };
     ensureDesignRoom();
     state.ownOffice = state.office;
+    if (state.authed) await loadBusinesses();
     $('businessType').value = state.office.business_type;
     $('authNotice').hidden = state.authed;
     computeLayout(); renderEditor();

@@ -420,3 +420,8 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .of-demo-banner b{font-weight:900;text-transform:uppercase;letter-spacing:.5px}
 .is-demo .scene-tools:not([hidden]),.is-demo .walk-bar{top:38px}
 @media(max-width:540px){.of-demo-banner:not([hidden]){font-size:11px;padding:4px 10px}.is-demo .scene-tools:not([hidden]),.is-demo .walk-bar{top:52px}}
+
+/* Negocio de DPIA Business (Operación diaria) */
+.of-business { display: grid; gap: .5rem; margin-bottom: 1rem; }
+.of-business[hidden], #businessData[hidden] { display: none; }
+.of-business select { min-height: 2.5rem; }

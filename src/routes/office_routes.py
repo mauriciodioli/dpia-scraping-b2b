@@ -2,12 +2,15 @@
 import hashlib
 import hmac
 import json
+import re
 import time
 from urllib.parse import urlsplit
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
+from services import business_client
+from services.business_client import BusinessError, BusinessForbidden, BusinessInvalid, BusinessNotFound
 from services.office import OfficeError, OfficeStore, catalog, validate_layout
 
 office_bp = Blueprint('office', __name__)
@@ -262,3 +265,103 @@ def office_sales():
     except SQLAlchemyError:
         db.session.rollback()
         return jsonify(success=False, error='No se pudieron consultar los puntos de venta.'), 503
+
+
+# --- Negocios de DPIA Business (Operación diaria) -----------------------------
+# El owner_id sale siempre de la sesión. Antes de consultar Business se confirma
+# que el negocio pedido pertenece a ese propietario; si no, responde 404 sin
+# llamar a las capacidades. Nunca se reutiliza una oficina ni actividad de otro negocio.
+NUMERO = re.compile(r'[0-9]{1,9}')
+TEXTO_FILTRO = re.compile(r'[a-z_]{1,40}')
+
+
+def _business_error(exc):
+    if isinstance(exc, BusinessNotFound):
+        return jsonify(success=False, error='negocio_no_encontrado'), 404
+    if isinstance(exc, BusinessForbidden):
+        return jsonify(success=False, error='forbidden'), 403
+    if isinstance(exc, BusinessInvalid):
+        return jsonify(success=False, error='invalid_request'), 400
+    current_app.logger.warning('Business integration unavailable: %s', exc.code)
+    return jsonify(success=False, error='business_unavailable'), 503
+
+
+def _business_owner():
+    owner = _user_id()
+    if owner is None:
+        return None, (jsonify(success=False, error='session_required'), 401)
+    return owner, None
+
+
+def _negocio_autorizado(owner, publicacion_id):
+    negocios = business_client.listar_negocios(owner).get('negocios', [])
+    for negocio in negocios:
+        if negocio.get('publicacion_id') == publicacion_id:
+            return negocio
+    raise BusinessNotFound('negocio_no_encontrado')
+
+
+@office_bp.get('/api/oficina/negocios')
+def office_businesses():
+    owner, failure = _business_owner()
+    if failure:
+        return failure
+    try:
+        data = business_client.listar_negocios(owner)
+    except BusinessError as exc:
+        return _business_error(exc)
+    return jsonify(success=True, negocios=data.get('negocios', []))
+
+
+def _negocio_lectura(publicacion_id, leer):
+    owner, failure = _business_owner()
+    if failure:
+        return failure
+    if publicacion_id <= 0:
+        return jsonify(success=False, error='negocio_no_encontrado'), 404
+    try:
+        _negocio_autorizado(owner, publicacion_id)
+        return jsonify(success=True, **leer(owner, publicacion_id))
+    except BusinessError as exc:
+        return _business_error(exc)
+
+
+def _numero_arg(nombre, default):
+    valor = request.args.get(nombre)
+    if valor in (None, ''):
+        return default
+    if not NUMERO.fullmatch(valor):
+        raise ValueError(nombre)
+    return int(valor)
+
+
+def _texto_arg(nombre):
+    valor = request.args.get(nombre) or None
+    if valor is not None and not TEXTO_FILTRO.fullmatch(valor):
+        raise ValueError(nombre)
+    return valor
+
+
+@office_bp.get('/api/oficina/negocios/<int:publicacion_id>/capacidades')
+def office_business_capabilities(publicacion_id):
+    return _negocio_lectura(publicacion_id, lambda owner, pid: business_client.capacidades(owner, pid))
+
+
+@office_bp.get('/api/oficina/negocios/<int:publicacion_id>/alertas')
+def office_business_alerts(publicacion_id):
+    try:
+        filtros = dict(estado=_texto_arg('estado'), gravedad=_texto_arg('gravedad'), tipo=_texto_arg('tipo'),
+                       limite=_numero_arg('limite', 20), desplazamiento=_numero_arg('desplazamiento', 0))
+    except ValueError:
+        return jsonify(success=False, error='invalid_request'), 400
+    return _negocio_lectura(publicacion_id, lambda owner, pid: business_client.alertas(owner, pid, **filtros))
+
+
+@office_bp.get('/api/oficina/negocios/<int:publicacion_id>/operaciones')
+def office_business_operations(publicacion_id):
+    try:
+        filtros = dict(tipo=_texto_arg('tipo'), limite=_numero_arg('limite', 20),
+                       desplazamiento=_numero_arg('desplazamiento', 0))
+    except ValueError:
+        return jsonify(success=False, error='invalid_request'), 400
+    return _negocio_lectura(publicacion_id, lambda owner, pid: business_client.operaciones(owner, pid, **filtros))
