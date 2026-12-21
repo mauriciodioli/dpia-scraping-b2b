@@ -127,6 +127,11 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(page.locator('#mSales')).to_have_text('2')
         expect(page.locator('#mPayments')).to_have_text('1')
         expect(page.locator('#mAlerts')).to_have_text('3')
+        # La misma barra de completitud del modal «Preparando tu negocio», ahora en la Oficina IA.
+        expect(page.locator('#buildProgress')).to_be_visible()
+        expect(page.locator('#buildProgressText')).to_have_text(
+            '2/36 listas (6%) · 2 en curso · 1 con error · 3 esperan tu acción')
+        assert page.locator('#buildProgressFill').evaluate('node => node.style.width') == '6%'
         expect(page.locator('#feed')).to_contain_text('2 de 36 tareas listas')
         page.locator('#showBoard').click()
         board = page.locator('#taskBoard')
@@ -157,6 +162,14 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         # Recepción: solo lo que necesita al usuario, con su botón; la cola aparte.
         open_pc('Recepción')
         expect(pc.locator('#pcTitle')).to_have_text('Recepción — lo que necesita de vos')
+        # El botón de maximizar agranda la pantalla de la computadora, en cualquier sala.
+        maximize = page.locator('#pcMaximize')
+        expect(maximize).to_have_attribute('aria-pressed', 'false')
+        maximize.click()
+        expect(page.locator('dialog.pc.pc-max')).to_have_count(1)
+        expect(maximize).to_have_attribute('aria-pressed', 'true')
+        maximize.click()
+        expect(page.locator('dialog.pc.pc-max')).to_have_count(0)
         expect(pc.locator('.pc-task')).to_have_count(3)
         assert pc.locator('.pc-task').evaluate_all('n => n.map(x => x.dataset.operation)') == ['10', '12', '18']
         # El carrito abre el mismo aviso de medios de pago que el modal de creación.
