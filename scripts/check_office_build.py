@@ -122,7 +122,7 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(page.locator('#demoToggle')).to_be_hidden()
         expect(page.locator('#tabSetup')).to_be_hidden()
         # Pizarra: 2 listas, 2 en curso, 1 con error y 3 esperan una acción del usuario
-        # (reintentar la 18 y confirmar el micrositio, la 10).
+        # (reintentar la 18, confirmar el micrositio —la 10— y configurar los pagos del carrito, la 12).
         expect(page.locator('#mContacts')).to_have_text('2')
         expect(page.locator('#mSales')).to_have_text('2')
         expect(page.locator('#mPayments')).to_have_text('1')
