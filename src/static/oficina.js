@@ -33,7 +33,7 @@
   const state = {
     catalog: null, office: null, authed: false, demo: true, events: [], totals: {}, lastId: 0,
     selected: null, focusIndex: 0, active: {}, layout: [], view: { scale: 1, ox: 0, oy: 0 },
-    demoTimer: null, pollTimer: null,
+    demoTimer: null, pollTimer: null, hoverChat: null, unread: {}, ops: {},
   };
 
   // --- Utilidades -----------------------------------------------------------
@@ -167,13 +167,77 @@
     ctx.beginPath(); ctx.arc(leaf.x, leaf.y, 10, 0, Math.PI * 2); ctx.fill();
     // Escritorio, monitor y agente
     box(b.x0 + 2.2, b.y0 + 1.6, 2.4, 1.1, 16, '#8a6a4f');
-    box(b.x0 + 3, b.y0 + 1.75, 0.9, 0.18, 14, busy && Math.floor(t / 180) % 2 ? '#40b7d8' : '#2b2b3d', 16);
+    // El monitor titila siempre (suave en reposo, rápido cuando el agente trabaja).
+    const idleBlink = !reduceMotion.matches && Math.floor(t / 1100 + b.x0 + b.y0) % 3 === 0;
+    const screen = busy ? (Math.floor(t / 180) % 2 ? '#40b7d8' : '#2b2b3d') : (idleBlink ? '#3a3a6a' : '#2b2b3d');
+    box(b.x0 + 3, b.y0 + 1.75, 0.9, 0.18, 14, screen, 16);
+    b.chatAnchor = iso(b.x0 + 3.45, b.y0 + 1.84, 34);
+    b.busy = busy;
     const head = person(b.x0 + 3.45, b.y0 + 3.6, color, t, busy);
     b.bubble = busy ? { x: head.x, y: head.y, text: active.text, color } : null;
   }
 
-  function drawLabel(b) {
+  // Mini chat sobre cada monitor: renglones ilegibles que van apareciendo. Al tocarlo se abre la computadora.
+  const seeded = n => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
+  function miniChat(b, color, t) {
+    const W = 50, H = 36, a = b.chatAnchor;
+    const x = a.x - W / 2 + 10, y = a.y - H - 12;
+    const hover = state.hoverChat === b.room.key;
+    const seed = [...b.room.key].reduce((n, ch) => n + ch.charCodeAt(0), 0);
+    ctx.save();
+    ctx.globalAlpha = hover ? 1 : 0.82;
+    roundRect(x, y, W, H, 7);
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.strokeStyle = hover ? '#ffbb29' : color; ctx.lineWidth = hover ? 2.5 : 1.5; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(a.x - 4, y + H); ctx.lineTo(a.x, a.y - 3); ctx.lineTo(a.x + 5, y + H); ctx.closePath();
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    // Barra de ventana con luz que titila
+    ctx.fillStyle = shade(color, 0.75);
+    roundRect(x + 1, y + 1, W - 2, 6, 5); ctx.fill();
+    const pulse = reduceMotion.matches ? 1 : 0.35 + 0.65 * Math.abs(Math.sin(t / (b.busy ? 160 : 520) + seed));
+    ctx.globalAlpha = (hover ? 1 : 0.82) * pulse;
+    ctx.fillStyle = b.busy ? '#2fb67c' : '#ffbb29';
+    ctx.beginPath(); ctx.arc(x + W - 6, y + 4, 2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = hover ? 1 : 0.82;
+    // Renglones del chat
+    ctx.save();
+    roundRect(x + 1, y + 7, W - 2, H - 8, 6); ctx.clip();
+    const step = reduceMotion.matches ? 3 : t / (b.busy ? 650 : 1700) + seed;
+    const n = Math.floor(step), frac = step - n, slide = reduceMotion.matches ? 0 : (1 - Math.min(1, frac * 4)) * 8.5;
+    for (let k = -1; k < 3; k++) {
+      const idx = n - 2 + k, rowY = y + 10 + k * 8.5 + slide, mine = idx % 2 === 0;
+      const w = 12 + seeded(idx + seed) * 22;
+      if (k === 2 && frac < 0.4 && !reduceMotion.matches) {
+        ctx.fillStyle = '#b9b2d6';
+        for (let d = 0; d < 3; d++) {
+          ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t / 180 + d));
+          ctx.beginPath(); ctx.arc(x + 9 + d * 4.5, rowY + 2.75, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = hover ? 1 : 0.82;
+        continue;
+      }
+      if (k === 2) ctx.globalAlpha = (hover ? 1 : 0.82) * Math.min(1, (frac - 0.4) * 4 + (reduceMotion.matches ? 1 : 0));
+      roundRect(mine ? x + 5 : x + W - 5 - w, rowY, w, 5.5, 2.75);
+      ctx.fillStyle = mine ? '#ddd8ee' : shade(color, 0.25); ctx.fill();
+    }
+    ctx.restore();
+    // Novedades sin ver
+    const unread = state.unread[b.room.key] || 0;
+    if (unread) {
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#e5527a';
+      ctx.beginPath(); ctx.arc(x + W, y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.font = '800 9px Inter, "Segoe UI", Arial, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(unread > 9 ? '9+' : String(unread), x + W, y + 0.5);
+    }
+    ctx.restore();
+    b.chatRect = { x: x - 6, y: y - 8, w: W + 14, h: H + 18 };
+  }
+
+  function drawLabel(b, t) {
     const color = roleOf(b.room).color;
+    if (b.chatAnchor) miniChat(b, color, t);
     if (b.bubble) bubble(b.bubble.x, b.bubble.y, b.bubble.text, b.bubble.color);
     const selected = state.selected === b.room.key;
     const focused = state.layout[state.focusIndex] === b;
@@ -198,7 +262,7 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(state.view.scale, 0, 0, state.view.scale, state.view.ox, state.view.oy);
     for (const b of state.layout) drawRoom(b, t);
-    for (const b of state.layout) drawLabel(b);
+    for (const b of state.layout) drawLabel(b, t);
   }
 
   let lastStatic = 0;
@@ -208,21 +272,42 @@
   }
 
   // --- Interacción con la maqueta -------------------------------------------
-  function roomAt(clientX, clientY) {
+  function toWorld(clientX, clientY) {
     const rect = canvas.getBoundingClientRect(), dpr = canvas.width / rect.width;
-    const sx = ((clientX - rect.left) * dpr - state.view.ox) / state.view.scale;
-    const sy = ((clientY - rect.top) * dpr - state.view.oy) / state.view.scale;
+    return { sx: ((clientX - rect.left) * dpr - state.view.ox) / state.view.scale, sy: ((clientY - rect.top) * dpr - state.view.oy) / state.view.scale };
+  }
+  function chatAt(clientX, clientY) {
+    const { sx, sy } = toWorld(clientX, clientY);
+    for (let i = state.layout.length - 1; i >= 0; i--) {
+      const r = state.layout[i].chatRect;
+      if (r && sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h) return state.layout[i];
+    }
+    return null;
+  }
+  function roomAt(clientX, clientY) {
+    const { sx, sy } = toWorld(clientX, clientY);
     const gx = (sy / (TH / 2) + sx / (TW / 2)) / 2, gy = (sy / (TH / 2) - sx / (TW / 2)) / 2;
     return state.layout.find(b => gx >= b.x0 && gx <= b.x1 && gy >= b.y0 && gy <= b.y1);
   }
   canvas.tabIndex = 0;
-  canvas.addEventListener('click', e => { const b = roomAt(e.clientX, e.clientY); select(b ? b.room.key : null); });
-  canvas.addEventListener('mousemove', e => { canvas.style.cursor = roomAt(e.clientX, e.clientY) ? 'pointer' : 'default'; });
+  canvas.addEventListener('click', e => {
+    const chat = chatAt(e.clientX, e.clientY);
+    if (chat) { select(chat.room.key); openPc(chat.room.key); return; }
+    const b = roomAt(e.clientX, e.clientY); select(b ? b.room.key : null);
+  });
+  canvas.addEventListener('mousemove', e => {
+    const chat = chatAt(e.clientX, e.clientY);
+    state.hoverChat = chat ? chat.room.key : null;
+    canvas.style.cursor = chat || roomAt(e.clientX, e.clientY) ? 'pointer' : 'default';
+    canvas.title = chat ? 'Abrir la computadora de ' + chat.room.name : '';
+  });
+  canvas.addEventListener('mouseleave', () => { state.hoverChat = null; });
   canvas.addEventListener('keydown', e => {
     if (!state.layout.length) return;
     if (['ArrowRight', 'ArrowDown'].includes(e.key)) state.focusIndex = (state.focusIndex + 1) % state.layout.length;
     else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) state.focusIndex = (state.focusIndex - 1 + state.layout.length) % state.layout.length;
     else if (e.key === 'Enter' || e.key === ' ') select(state.layout[state.focusIndex].room.key);
+    else if (e.key === 'c' || e.key === 'C') openPc(state.layout[state.focusIndex].room.key);
     else if (e.key === 'Escape') select(null);
     else return;
     e.preventDefault();
@@ -247,7 +332,8 @@
     renderEvents($('roomEvents'), state.events.filter(e => e.room_key === key).slice(-8));
   }
   $('closeRoom').addEventListener('click', () => select(null));
-  $('officeHint').textContent = 'Tocá una sala para ver qué hace su agente.';
+  $('openPc').addEventListener('click', () => { if (state.selected) openPc(state.selected); });
+  $('officeHint').textContent = 'Tocá una sala para ver qué hace su agente, o su chat para abrir la computadora.';
 
   // --- Actividad ------------------------------------------------------------
   function metrics() {
@@ -296,16 +382,21 @@
     for (const event of events) {
       state.events.push(event);
       state.active[event.room_key] = { text: SHORT[event.kind] || 'Trabajando…', until: now + 5000 };
+      if (pc.key !== event.room_key || !pc.dialog.open) state.unread[event.room_key] = (state.unread[event.room_key] || 0) + 1;
+      const ops = state.ops[event.room_key] = state.ops[event.room_key] || [];
+      ops.unshift({ kind: event.kind, summary: event.summary, start: now, dur: event.demo ? 3500 + Math.random() * 3500 : 0 });
+      ops.length = Math.min(ops.length, 5);
     }
+    pcOnEvents(events);
     state.events = state.events.slice(-80);
     renderEvents($('feed'), state.events.slice(-20));
     if (state.selected) renderEvents($('roomEvents'), state.events.filter(e => e.room_key === state.selected).slice(-8));
   }
 
-  function demoTick() {
+  function demoTick(forced) {
     const rooms = state.office.rooms.filter(r => (ROLE_KINDS[r.role] || []).length);
     if (!rooms.length) return;
-    const room = rooms[Math.floor(Math.random() * rooms.length)];
+    const room = forced && forced.role ? forced : rooms[Math.floor(Math.random() * rooms.length)];
     const kinds = ROLE_KINDS[room.role];
     const kind = kinds[Math.floor(Math.random() * kinds.length)];
     const texts = DEMO_TEXT[kind];
@@ -334,7 +425,8 @@
     $('modeBadge').classList.toggle('live', !on);
     $('demoToggle').textContent = on ? (state.authed ? 'Ver mi actividad real' : 'Pausar demo') : 'Ver demostración';
     $('demoToggle').setAttribute('aria-pressed', String(on));
-    state.events = []; state.totals = {}; state.active = {};
+    state.events = []; state.totals = {}; state.active = {}; state.unread = {}; state.ops = {};
+    if (pc.dialog.open) pcRender();
     renderEvents($('feed'), []); renderMetrics();
     if (on) { state.demoTimer = setInterval(demoTick, reduceMotion.matches ? 4000 : 2200); demoTick(); }
     else if (state.authed) { state.lastId = 0; poll(); }
@@ -373,7 +465,7 @@
       const nameLabel = document.createElement('label');
       const name = document.createElement('input');
       name.value = room.name; name.maxLength = 40; name.setAttribute('aria-label', 'Nombre de la sala ' + (index + 1));
-      name.addEventListener('input', () => { room.name = name.value; computeLayout(); });
+      name.addEventListener('input', () => { room.name = name.value; computeLayout(); if (pc.key === room.key) pcRenderHead(); });
       nameLabel.append(name);
       const role = document.createElement('select');
       role.setAttribute('aria-label', 'Rol de la sala ' + (index + 1));
@@ -418,9 +510,9 @@
 
   function status(text, kind) { $('saveStatus').textContent = text; $('saveStatus').dataset.kind = kind || ''; }
 
-  $('saveOffice').addEventListener('click', async () => {
-    if (!state.authed) { status('Iniciá sesión en DPIA para guardar tu oficina.', 'error'); return; }
-    $('saveOffice').disabled = true; status('Guardando…');
+  async function saveOffice(report, button) {
+    if (!state.authed) { report('Iniciá sesión en DPIA para guardar tu oficina.', 'error'); return; }
+    button.disabled = true; report('Guardando…');
     try {
       const response = await fetch('/api/oficina/configuracion', {
         method: 'PUT', credentials: 'same-origin',
@@ -430,10 +522,339 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.success) throw new Error(data.error || 'No se pudo guardar.');
       state.office = data.office; computeLayout(); renderEditor();
-      status('Oficina guardada.', 'ok');
-    } catch (error) { status(error.message, 'error'); }
-    finally { $('saveOffice').disabled = false; }
-  });
+      report('Oficina guardada.', 'ok');
+    } catch (error) { report(error.message, 'error'); }
+    finally { button.disabled = false; }
+  }
+  $('saveOffice').addEventListener('click', () => saveOffice(status, $('saveOffice')));
+
+  // --- Computadora del agente (modal) ---------------------------------------
+  const STEPS = {
+    atencion: ['Mensaje recibido', 'Entendiendo la consulta', 'Respondiendo'],
+    calificacion: ['Leyendo la conversación', 'Evaluando necesidad y presupuesto', 'Interesado calificado'],
+    derivacion: ['Venta caliente detectada', 'Buscando vendedor libre', 'Derivada a un humano'],
+    venta: ['Propuesta enviada', 'Cliente acepta', 'Venta cerrada'],
+    link_pago: ['Generando link del micrositio', 'Enviando por WhatsApp', 'Link entregado'],
+    cobro: ['Esperando el pago', 'Verificando acreditación', 'Cobro registrado'],
+    auditoria: ['Escuchando la llamada', 'Comparando con el guion', 'Llamada revisada'],
+    alerta: ['Escuchando la llamada', 'Detectando un desvío', 'Alerta marcada'],
+    pedido: ['Pedido recibido', 'Confirmando datos y stock', 'Pedido tomado'],
+    turno: ['Consultando la agenda', 'Ofreciendo horarios', 'Turno agendado'],
+  };
+  const CLIENTS = ['Lucía', 'Martín', 'Sofía', 'Diego', 'Valentina', 'Jorge', 'Camila', 'Andrés'];
+  const CHAT = {
+    atencion: [['c', 'Hola! Quería info de los planes'], ['a', '¡Hola! Con gusto. ¿Es para vos o para tu familia?'], ['c', 'Para mi familia, somos 4'], ['a', 'Te paso el plan familiar con precios y coberturas 👇']],
+    calificacion: [['c', '¿Cuánto sale el plan familiar?'], ['a', 'Depende de las edades. ¿Me contás cuántos son y qué edades tienen?'], ['c', '2 adultos y 2 chicos. Quiero arrancar este mes'], ['a', 'Perfecto, te marco como listo para comprar ✅']],
+    derivacion: [['c', 'Me interesa, ¿cómo sigo?'], ['a', 'Genial. Te paso con Carla, del equipo de ventas, para cerrar los detalles'], ['h', 'Carla tomó la conversación']],
+    venta: [['c', 'Dale, lo contrato'], ['a', '¡Excelente! Te confirmo el plan individual desde el 1° del mes'], ['h', 'Venta confirmada por el vendedor'], ['a', 'Te llega el comprobante por mail 📩']],
+    link_pago: [['c', '¿Cómo pago la cuota?'], ['a', 'Te envío el link de pago seguro del micrositio'], ['a', '🔗 pago.dpia.app/••••••'], ['c', 'Gracias!']],
+    cobro: [['h', 'Pago acreditado con link'], ['a', '¡Recibimos tu pago! Gracias 🙌'], ['c', 'Genial, ¿me mandan la factura?'], ['a', 'Ya está en camino a tu mail']],
+    auditoria: [['h', 'Llamada #1042 · 6 min'], ['a', 'Saludo ✓ · Presentación ✓ · Condiciones ✓'], ['a', 'Cierre correcto. Sin observaciones']],
+    alerta: [['h', 'Llamada #1043 · 4 min'], ['a', 'Saludo ✓ · Presentación ✓'], ['a', '⚠️ No se leyeron las condiciones del plan'], ['a', 'Marqué la llamada para revisión del supervisor']],
+    pedido: [['c', 'Quiero 2 cajas del combo grande'], ['a', '¡Anotado! ¿Lo enviamos a la dirección de siempre?'], ['c', 'Sí, a la tarde'], ['a', 'Pedido tomado para hoy a la tarde 📦']],
+    turno: [['c', '¿Tienen turno para mañana?'], ['a', 'Sí: 10:00, 11:30 o 16:00. ¿Cuál te queda mejor?'], ['c', '11:30'], ['a', 'Listo, turno agendado para mañana 11:30 📅']],
+  };
+  const ICONS = {
+    live: '<circle cx="12" cy="12" r="3.5"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
+    chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    results: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    config: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  };
+  const APPS = [['live', 'En vivo'], ['chat', 'Conversación'], ['results', 'Resultados'], ['config', 'Configuración']];
+  const pc = { dialog: $('pcModal'), key: null, view: 'live', chat: [], queue: [], typing: false, timer: null, chatTimer: null };
+
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const pcRoom = () => state.office && state.office.rooms.find(r => r.key === pc.key);
+  const roomKinds = room => ROLE_KINDS[room.role] || [];
+
+  function pcRenderHead() {
+    const room = pcRoom();
+    if (!room) return;
+    const role = roleOf(room);
+    pc.dialog.style.setProperty('--room', role.color);
+    $('pcTitle').textContent = room.name;
+    $('pcSubtitle').textContent = 'Agente de ' + role.label + ' · ' + (state.demo ? 'demostración' : 'en vivo');
+    const busy = state.active[room.key] && state.active[room.key].until > performance.now();
+    $('pcStatus').textContent = busy ? 'Trabajando' : 'Esperando';
+    $('pcStatus').dataset.busy = String(!!busy);
+  }
+
+  function openPc(key, view) {
+    const room = state.office.rooms.find(r => r.key === key);
+    if (!room) return;
+    const changed = pc.key !== key;
+    pc.key = key;
+    state.unread[key] = 0;
+    if (changed) { pc.chat = []; pc.queue = []; pc.typing = false; pcSeedChat(room); }
+    const hasChat = roomKinds(room).length > 0;
+    pc.view = view || (changed || (!hasChat && pc.view === 'chat') ? 'live' : pc.view);
+    $('pcApps').replaceChildren(...APPS.filter(([id]) => id !== 'chat' || hasChat).map(([id, label]) => {
+      const button = el('button');
+      button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.view = id;
+      button.innerHTML = '<svg class="pc-ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[id] + '</svg>';
+      button.append(el('span', null, label));
+      button.addEventListener('click', () => { pc.view = id; pcRender(); });
+      return button;
+    }));
+    if (!pc.dialog.open) pc.dialog.showModal();
+    // En la demo, la sala que se abre arranca a trabajar enseguida para que se vea en acción.
+    if (state.demo && hasChat && !(state.ops[key] || []).length && state.demoTimer) demoTick(room);
+    pcRender();
+    clearInterval(pc.timer); clearInterval(pc.chatTimer);
+    pc.timer = setInterval(pcTick, 250);
+    pc.chatTimer = setInterval(pcChatTick, reduceMotion.matches ? 600 : 1300);
+  }
+
+  function closePc() {
+    clearInterval(pc.timer); clearInterval(pc.chatTimer);
+    if (pc.dialog.open) pc.dialog.close();
+  }
+  pc.dialog.addEventListener('close', () => { clearInterval(pc.timer); clearInterval(pc.chatTimer); canvas.focus(); });
+  pc.dialog.addEventListener('click', e => { if (e.target === pc.dialog) closePc(); });
+  $('pcClose').addEventListener('click', closePc);
+
+  function pcRender() {
+    const room = pcRoom();
+    if (!room) { closePc(); return; }
+    pcRenderHead();
+    $('pcApps').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === pc.view)));
+    const view = $('pcView');
+    view.dataset.view = pc.view;
+    if (pc.view === 'live') view.replaceChildren(...pcLive(room));
+    else if (pc.view === 'chat') view.replaceChildren(...pcChatView(room));
+    else if (pc.view === 'results') view.replaceChildren(...pcResults(room));
+    else view.replaceChildren(...pcConfig(room));
+    pcTick();
+  }
+
+  // En vivo: operaciones en marcha con sus pasos y un registro tipo consola.
+  function pcLive(room) {
+    const intro = el('p', 'pc-desc', roleOf(room).desc);
+    const opsTitle = el('h3', null, 'Operaciones en marcha');
+    const ops = el('div', 'pc-ops'); ops.id = 'pcOps';
+    const logTitle = el('h3', null, 'Registro del agente');
+    const log = el('ol', 'pc-log'); log.id = 'pcLog';
+    pcFillLog(log, room);
+    return [intro, opsTitle, ops, logTitle, log];
+  }
+
+  function pcFillLog(log, room) {
+    const events = room.role === 'gerencia' ? state.events.slice(-12) : state.events.filter(e => e.room_key === room.key).slice(-12);
+    if (!events.length) { log.replaceChildren(el('li', 'idle', state.demo ? '> esperando actividad_' : '> todavía no hay actividad de este agente_')); return; }
+    log.replaceChildren(...events.map((event, i) => {
+      const li = el('li', i === events.length - 1 ? 'new' : null);
+      li.append(el('time', null, '[' + timeLabel(event.created_at) + ']'), el('b', null, ' ' + event.kind + ' › '), document.createTextNode(event.summary));
+      return li;
+    }));
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function pcRenderOps() {
+    const box = $('pcOps');
+    const room = pcRoom();
+    if (!box || !room) return;
+    const ops = room.role === 'gerencia' ? Object.values(state.ops).flat().sort((a, b) => b.start - a.start).slice(0, 5) : (state.ops[room.key] || []);
+    if (!ops.length) {
+      if (!box.querySelector('.idle')) box.replaceChildren(el('div', 'idle', 'Sin operaciones en curso. El agente está listo para el próximo contacto.'));
+      return;
+    }
+    const now = performance.now();
+    const cards = box.children.length === ops.length && !box.querySelector('.idle') ? [...box.children] : null;
+    const nodes = ops.map((op, i) => {
+      const p = op.dur ? Math.min(1, (now - op.start) / op.dur) : 1;
+      const steps = STEPS[op.kind] || ['En proceso', 'Terminando', 'Listo'];
+      const current = Math.min(steps.length - 1, Math.floor(p * steps.length));
+      const card = cards ? cards[i] : el('div', 'pc-op');
+      if (!cards) {
+        const head = el('div', 'pc-op-head');
+        head.append(el('strong', null, op.summary), el('span', 'pc-op-state'));
+        const bar = el('div', 'pc-bar'); bar.append(el('i'));
+        const list = el('ul', 'pc-steps');
+        steps.forEach(s => list.append(el('li', null, s)));
+        card.append(head, bar, list);
+      }
+      card.querySelector('strong').textContent = op.summary;
+      card.querySelector('.pc-op-state').textContent = p >= 1 ? '✓ Completado' : 'En curso · ' + Math.round(p * 100) + '%';
+      card.classList.toggle('done', p >= 1);
+      card.querySelector('.pc-bar i').style.width = (p * 100) + '%';
+      [...card.querySelectorAll('.pc-steps li')].forEach((li, k) => { li.className = p >= 1 || k < current ? 'ok' : k === current ? 'now' : ''; });
+      return card;
+    });
+    if (!cards) box.replaceChildren(...nodes);
+  }
+
+  // Conversación: chat de ejemplo en demo; en vivo, los resúmenes que reportan los agentes.
+  function pcSeedChat(room) {
+    if (!state.demo) return;
+    const last = state.events.filter(e => e.room_key === room.key).slice(-1)[0];
+    const kinds = roomKinds(room);
+    if (kinds.length) pcQueueChat(last ? last.kind : kinds[Math.floor(Math.random() * kinds.length)]);
+  }
+  function pcQueueChat(kind) {
+    const script = CHAT[kind];
+    if (!script || pc.queue.length > 8) return;
+    const client = CLIENTS[Math.floor(Math.random() * CLIENTS.length)];
+    pc.queue.push(['sep', 'Conversación con ' + client + ' · ' + timeLabel()], ...script.map(([who, text]) => [who, text, who === 'c' ? client : null]));
+  }
+  function pcChatTick() {
+    if (!pc.dialog.open || !state.demo) return;
+    if (!pc.queue.length) {
+      if (pc.view === 'chat' && Math.random() < 0.25) { const room = pcRoom(); if (room) pcSeedChat(room); }
+      return;
+    }
+    const next = pc.queue[0];
+    if (next[0] === 'a' && !pc.typing && !reduceMotion.matches) { pc.typing = true; pcPaintChat(); return; }
+    pc.typing = false;
+    pc.chat.push([...pc.queue.shift(), timeLabel()]);
+    pc.fresh = true;
+    pc.chat = pc.chat.slice(-40);
+    pcPaintChat();
+  }
+  function pcChatView(room) {
+    const wrap = el('div', 'pc-chat');
+    const head = el('div', 'pc-chat-head');
+    head.append(el('span', 'pc-avatar', room.name.slice(0, 1).toUpperCase()), el('div', null));
+    head.lastChild.append(el('strong', null, room.name), el('small', null, state.demo ? 'WhatsApp · conversación de ejemplo' : 'Resúmenes que reporta el agente'));
+    const list = el('div', 'pc-msgs'); list.id = 'pcMsgs'; list.setAttribute('aria-live', 'polite');
+    const foot = el('p', 'pc-chat-foot', state.demo
+      ? 'Ejemplo ilustrativo. Con WhatsApp conectado vas a ver acá las conversaciones reales de tus clientes.'
+      : 'Cuando el equipo DPIA conecte WhatsApp vas a ver la conversación completa.');
+    wrap.append(head, list, foot);
+    setTimeout(pcPaintChat);
+    return [wrap];
+  }
+  function pcPaintChat() {
+    const list = $('pcMsgs');
+    const room = pcRoom();
+    if (!list || !room) return;
+    let items;
+    if (state.demo) {
+      items = pc.chat.map(([who, text, name, time]) => {
+        if (who === 'sep' || who === 'h') return el('div', 'pc-sep', text);
+        const msg = el('div', 'pc-msg ' + (who === 'a' ? 'agent' : 'client'));
+        if (name) msg.append(el('b', null, name));
+        msg.append(document.createTextNode(text), el('time', null, time));
+        return msg;
+      });
+      if (pc.typing) { const t = el('div', 'pc-msg agent typing'); t.setAttribute('aria-label', 'El agente está escribiendo'); t.append(el('i'), el('i'), el('i')); items.push(t); }
+    } else {
+      items = state.events.filter(e => e.room_key === room.key).slice(-20).map(event => {
+        const msg = el('div', 'pc-msg agent', event.summary);
+        msg.append(el('time', null, timeLabel(event.created_at)));
+        return msg;
+      });
+    }
+    if (!items.length) items = [el('div', 'pc-sep', 'Sin mensajes todavía')];
+    const last = items[items.length - (pc.typing ? 2 : 1)];
+    if (pc.fresh && last) last.classList.add('new');
+    pc.fresh = false;
+    list.replaceChildren(...items);
+    list.scrollTop = list.scrollHeight;
+  }
+
+  // Resultados del agente en esta sesión (o de la oficina entera para Gerencia).
+  function pcResults(room) {
+    const kinds = room.role === 'gerencia' ? Object.keys(STEPS) : roomKinds(room);
+    const events = room.role === 'gerencia' ? state.events : state.events.filter(e => e.room_key === room.key);
+    const counts = Object.fromEntries(kinds.map(k => [k, room.role === 'gerencia' && !state.demo ? (state.totals[k] || 0) : events.filter(e => e.kind === k).length]));
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const tiles = el('div', 'pc-tiles');
+    const tile = (value, label) => { const d = el('div'); d.append(el('strong', null, String(value)), el('span', null, label)); return d; };
+    tiles.append(tile(total, room.role === 'gerencia' ? 'Acciones de la oficina' : 'Acciones del agente'));
+    const last = events.slice(-1)[0];
+    tiles.append(tile(last ? timeLabel(last.created_at) : '—', 'Última actividad'));
+    tiles.append(tile(room.skills.length, 'Skills activos'));
+    const chartTitle = el('h3', null, 'Por tipo de acción');
+    const chart = el('div', 'pc-chart');
+    const max = Math.max(1, ...Object.values(counts));
+    for (const k of kinds) {
+      const row = el('div', 'pc-row');
+      const bar = el('div', 'pc-track'); const fill = el('i'); fill.style.width = (counts[k] / max * 100) + '%'; bar.append(fill);
+      row.append(el('span', null, (state.catalog.event_kinds && state.catalog.event_kinds[k]) || k), bar, el('b', null, String(counts[k])));
+      chart.append(row);
+    }
+    const note = el('p', 'pc-note', room.role === 'gerencia' && !state.demo ? 'Totales de las últimas 24 horas.' : 'Contado desde que abriste esta página' + (state.demo ? ' (datos de demostración).' : '.'));
+    const recentTitle = el('h3', null, 'Últimos resultados');
+    const recent = el('ul', 'of-feed pc-recent');
+    renderEvents(recent, events.slice(-6));
+    return [tiles, chartTitle, chart, note, recentTitle, recent];
+  }
+
+  // Configuración ordenada en pasos: identidad, skills, canales y guardar.
+  function pcConfig(room) {
+    const { roles, skills, limits } = state.catalog;
+    const sec = (n, title, hint) => { const s = el('section', 'pc-cfg'); const h = el('h3'); h.append(el('span', 'pc-num', String(n)), title); s.append(h); if (hint) s.append(el('p', 'pc-desc', hint)); return s; };
+
+    const id = sec(1, 'Identidad del agente');
+    const grid = el('div', 'pc-grid');
+    const nameLabel = el('label', null, 'Nombre de la sala');
+    const name = el('input'); name.value = room.name; name.maxLength = 40;
+    name.addEventListener('input', () => { room.name = name.value; computeLayout(); renderEditor(); pcRenderHead(); });
+    nameLabel.append(name);
+    const roleLabel = el('label', null, 'Rol');
+    const role = el('select');
+    for (const [value, info] of Object.entries(roles)) role.add(new Option(info.label, value, false, value === room.role));
+    role.addEventListener('change', () => { room.role = role.value; computeLayout(); renderEditor(); openPc(room.key, 'config'); });
+    roleLabel.append(role);
+    grid.append(nameLabel, roleLabel);
+    id.append(grid, el('p', 'pc-desc', roleOf(room).desc));
+
+    const sk = sec(2, 'Skills', 'Activá lo que este agente puede hacer. Los recomendados para su rol aparecen primero.');
+    const counter = el('p', 'pc-counter');
+    const paintCounter = () => { counter.textContent = room.skills.length + ' de ' + limits.skills_per_room + ' skills activos'; };
+    paintCounter();
+    const list = el('div', 'pc-switches');
+    const ordered = Object.entries(skills).sort(([, a], [, b]) => b.roles.includes(room.role) - a.roles.includes(room.role));
+    for (const [value, info] of ordered) {
+      const label = el('label', 'pc-switch');
+      const box = el('input'); box.type = 'checkbox'; box.checked = room.skills.includes(value); box.setAttribute('role', 'switch');
+      box.addEventListener('change', () => {
+        if (box.checked && room.skills.length >= limits.skills_per_room) { box.checked = false; report('Cada sala admite hasta ' + limits.skills_per_room + ' skills.', 'error'); return; }
+        room.skills = box.checked ? [...room.skills, value] : room.skills.filter(s => s !== value);
+        paintCounter(); renderEditor();
+      });
+      const text = el('span', null, info.label);
+      if (info.roles.includes(room.role)) text.append(el('em', null, 'recomendado'));
+      label.append(box, el('i'), text);
+      list.append(label);
+    }
+    sk.append(counter, list);
+
+    const ch = sec(3, 'Canales', 'La conexión de canales la activa el equipo DPIA.');
+    const chList = el('ul', 'of-channels');
+    for (const name of ['WhatsApp', 'PagueloFacil / pasarela de pago']) { const li = el('li'); li.append(el('span', null, name), el('b', null, 'Sin conectar')); chList.append(li); }
+    ch.append(chList);
+
+    const sv = sec(4, 'Guardar cambios');
+    const msg = el('p', 'of-status'); msg.setAttribute('role', 'status');
+    const report = (text, kind) => { msg.textContent = text; msg.dataset.kind = kind || ''; };
+    const save = el('button', 'of-primary', 'Guardar oficina'); save.type = 'button';
+    save.addEventListener('click', async () => { await saveOffice(report, save); if (pcRoom()) pcRenderHead(); else closePc(); });
+    if (!state.authed) sv.append(el('p', 'pc-desc', 'Podés probar los cambios ahora; para guardarlos iniciá sesión en DPIA.'));
+    sv.append(msg, save);
+    return [id, sk, ch, sv];
+  }
+
+  function pcTick() {
+    if (!pc.dialog.open) return;
+    $('pcClock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    $('pcMode').textContent = state.demo ? 'Demostración' : 'En vivo';
+    pcRenderHead();
+    if (pc.view === 'live') pcRenderOps();
+  }
+
+  function pcOnEvents(events) {
+    if (!pc.dialog.open) return;
+    const room = pcRoom();
+    if (!room) return;
+    const mine = room.role === 'gerencia' ? events : events.filter(e => e.room_key === room.key);
+    if (!mine.length) return;
+    state.unread[room.key] = 0;
+    if (state.demo) mine.forEach(e => pcQueueChat(e.kind));
+    if (pc.view === 'live') { pcRenderOps(); const log = $('pcLog'); if (log) pcFillLog(log, room); }
+    else if (pc.view === 'results') pcRender();
+    else if (pc.view === 'chat' && !state.demo) pcPaintChat();
+  }
 
   // --- Arranque -------------------------------------------------------------
   async function start() {

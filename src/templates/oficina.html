@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=3">
 </head>
 <body>
 <header class="of-top">
@@ -45,6 +45,7 @@
         <div class="of-room-head"><span id="roomDot" class="of-dot"></span><h3 id="roomName"></h3><button id="closeRoom" type="button" class="of-ghost" aria-label="Cerrar detalle">×</button></div>
         <p id="roomRole" class="of-muted"></p>
         <div id="roomSkills" class="of-chips"></div>
+        <button id="openPc" type="button" class="of-open-pc">🖥 Abrir la computadora del agente</button>
         <h4>Actividad reciente</h4>
         <ul id="roomEvents" class="of-feed"></ul>
       </div>
@@ -81,6 +82,31 @@
     </section>
   </aside>
 </main>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=1"></script>
+
+<dialog id="pcModal" class="pc" aria-labelledby="pcTitle">
+  <div class="pc-monitor">
+    <div class="pc-screen">
+      <header class="pc-top">
+        <span class="pc-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="pc-name"><h2 id="pcTitle"></h2><small id="pcSubtitle"></small></div>
+        <span id="pcStatus" class="pc-status"></span>
+        <button id="pcClose" type="button" class="pc-close" aria-label="Cerrar computadora">×</button>
+      </header>
+      <div class="pc-body">
+        <nav id="pcApps" class="pc-apps" role="tablist" aria-label="Aplicaciones del agente"></nav>
+        <section id="pcView" class="pc-view" role="tabpanel"></section>
+      </div>
+      <footer class="pc-taskbar"><span>DPIA Agents</span><span id="pcMode"></span><time id="pcClock"></time></footer>
+    </div>
+  </div>
+  <div class="pc-stand" aria-hidden="true"></div>
+</dialog>
+{% with in_office=true %}{% include 'navigation.html' %}{% endwith %}
+<script>
+  document.querySelectorAll('#nav button[data-page]').forEach(button => {
+    button.onclick = () => location.assign('/#' + button.dataset.page);
+  });
+</script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=2"></script>
 </body>
 </html>
