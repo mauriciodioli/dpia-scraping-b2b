@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=11">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=12">
 </head>
 <body>
 <header class="of-top">
@@ -23,7 +23,17 @@
 </header>
 
 <main class="of-layout">
-  <section class="of-stage" aria-label="Vista isométrica de la oficina">
+  <section class="of-stage" aria-label="Oficina y flujo de tareas">
+    <section id="taskBoard" hidden aria-labelledby="boardTitle">
+      <header class="kan-head">
+        <h2 id="boardTitle">Flujo de tareas</h2>
+        <select id="boardRoom" aria-label="Filtrar por sala"></select>
+        <button id="backToMap" type="button">Ver plano</button>
+      </header>
+      <div class="kan-progress"><progress id="boardProgress" aria-label="Tareas listas"></progress><span id="boardCount"></span></div>
+      <div id="boardLanes" tabindex="0" aria-label="Operaciones por estado"></div>
+      <p id="boardNotice" role="status">Agents actualiza las tarjetas automáticamente. Tocá una para ver sus detalles.</p>
+    </section>
     <div class="scene-tools" id="sceneTools" hidden role="group" aria-label="Vista de la oficina">
       <button id="sceneMode" type="button">Ver 2D</button>
       <button id="turnLeft" type="button" aria-label="Girar a la izquierda"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 9"/></svg></button>
@@ -55,6 +65,7 @@
       </div>
     </div>
 
+    <button id="showBoard" type="button" class="of-open-pc" hidden>Ver pizarra de tareas</button>
     <div class="of-tabs" role="tablist">
       <button role="tab" id="tabLive" aria-selected="true" aria-controls="paneLive">En vivo</button>
       <button role="tab" id="tabSetup" aria-selected="false" aria-controls="paneSetup">Armar oficina</button>
@@ -67,6 +78,7 @@
         <p id="roomRole" class="of-muted"></p>
         <div id="roomSkills" class="of-chips"></div>
         <button id="openPc" type="button" class="of-open-pc">🖥 Abrir la computadora del agente</button>
+        <button id="roomBoard" type="button" hidden>Ver pizarra de esta sala</button>
         <h4>Actividad reciente</h4>
         <ul id="roomEvents" class="of-feed"></ul>
       </div>
@@ -129,6 +141,6 @@
   });
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=1"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=11"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=12"></script>
 </body>
 </html>

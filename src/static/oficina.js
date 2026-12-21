@@ -820,7 +820,7 @@
     clearInterval(pc.timer); clearInterval(pc.chatTimer);
     if (pc.dialog.open) pc.dialog.close();
   }
-  pc.dialog.addEventListener('close', () => { clearInterval(pc.timer); clearInterval(pc.chatTimer); canvas.focus(); });
+  pc.dialog.addEventListener('close', () => { clearInterval(pc.timer); clearInterval(pc.chatTimer); if ($('taskBoard').hidden) canvas.focus(); });
   pc.dialog.addEventListener('click', e => { if (e.target === pc.dialog) closePc(); });
   $('pcClose').addEventListener('click', closePc);
 
@@ -1225,6 +1225,117 @@
     return count('done') + ' de ' + ops.length + ' tareas listas · ' + count('active') + ' en curso · ' + count('error') + ' con error';
   }
 
+  // La fuente de verdad es el plan de Agents. La animación de reparto no modifica el estado.
+  const lanes = [['pending','Recepción'], ['active','En curso'], ['waiting','Esperando datos'],
+    ['error','Con error'], ['done','Listas']];
+  const columns = new Map(), cards = new Map();
+  let boardTrigger = null;
+
+  function initBoard() {
+    const filter = $('boardRoom');
+    filter.add(new Option('Todas las salas',''));
+    filter.add(new Option('Recepción','recepcion'));
+    for (const stage of PLAN.stages) filter.add(new Option(stage.short,stage.key));
+    for (const [group,title] of lanes) {
+      const col = el('section','kan-lane');
+      col.dataset.group = group;
+      col.style.setProperty('--tone', GROUP_COLOR[group]);
+      const count = el('span'), heading = el('h3',null,title);
+      heading.append(count);
+      const list = el('div','kan-list');
+      col.append(heading,list);
+      $('boardLanes').append(col);
+      columns.set(group,{count,list});
+    }
+    filter.onchange = () => {
+      select(filter.value || null);
+      renderBoard();
+      $('boardLanes').scrollLeft = 0;
+      for (const {list} of columns.values()) list.scrollTop = 0;
+    };
+    $('showBoard').onclick = () => showBoard('', $('showBoard'));
+    $('roomBoard').onclick = () => showBoard(state.selected, $('roomBoard'));
+    $('backToMap').onclick = () => hideBoard(true);
+    $('taskBoard').onkeydown = event => {
+      if (event.key === 'Escape') hideBoard(true);
+    };
+  }
+
+  function showBoard(key, trigger) {
+    boardTrigger = trigger;
+    $('boardRoom').value = key;
+    $('showBoard').hidden = $('roomBoard').hidden = true;
+    canvas.inert = true;
+    $('officeHint').hidden = true;
+    select(key || null);
+    $('taskBoard').hidden = false;
+    renderBoard();
+    $('boardRoom').focus();
+  }
+
+  function hideBoard(refocus = false) {
+    $('taskBoard').hidden = true;
+    canvas.inert = false;
+    $('officeHint').hidden = false;
+    $('showBoard').hidden = $('roomBoard').hidden = state.mode !== 'armado';
+    if (refocus) (boardTrigger?.offsetWidth ? boardTrigger : canvas).focus();
+  }
+
+  function boardCard(op) {
+    const card = el('button','kan-card');
+    card.type = 'button';
+    card.dataset.id = op.id;
+    const meta = el('span','kan-meta','#' + op.id + ' · ' + op.stage.short);
+    card.append(meta,el('strong',null,op.label),el('small'));
+    card.onclick = () => {
+      openPc(op.stage.key,'ops');
+      const target = $('pcView').querySelector('[data-operation="' + op.id + '"]');
+      if (target) {
+        target.tabIndex = -1;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center'});
+      }
+    };
+    cards.set(op.id,card);
+    return card;
+  }
+
+  function renderBoard() {
+    if ($('taskBoard').hidden) return;
+    const key = $('boardRoom').value;
+    const ops = orderedOps().filter(op => !key || (key === 'recepcion' ? op.group === 'pending' : op.stage.key === key));
+    const visible = new Set(ops.map(op => op.id));
+    for (const [id,card] of cards) if (!visible.has(id)) card.remove();
+    const done = ops.filter(op => op.group === 'done').length;
+    $('boardProgress').max = ops.length || 1;
+    $('boardProgress').value = done;
+    $('boardCount').textContent = key === 'recepcion' ? ops.length + ' en espera' : done + ' de ' + ops.length + ' listas';
+    for (const op of ops) {
+      const card = cards.get(op.id) || boardCard(op);
+      const {list} = columns.get(op.group);
+      const status = PLAN.labels[op.status] || op.status;
+      if (card.lastChild.textContent !== status) card.lastChild.textContent = status;
+      if (card.parentNode === list) continue;
+      const before = card.isConnected && card.getBoundingClientRect();
+      const focused = document.activeElement === card;
+      list.prepend(card);
+      if (focused) card.focus({preventScroll:true});
+      if (before && !reduceMotion.matches) {
+        const after = card.getBoundingClientRect();
+        // La copia vuela por encima de las columnas sin alterar su desplazamiento.
+        const ghost = card.cloneNode(true);
+        ghost.removeAttribute('data-id');
+        ghost.inert = true;
+        ghost.classList.add('kan-flight');
+        Object.assign(ghost.style,{left:before.left+'px',top:before.top+'px',width:before.width+'px'});
+        document.body.append(ghost);
+        const flight = ghost.animate([{transform:'none'},{transform:'translate('+(after.left-before.left)+'px,'+(after.top-before.top)+'px)',opacity:0}],{duration:480,easing:'ease-in-out'});
+        flight.onfinish = flight.oncancel = () => ghost.remove();
+      }
+    }
+    for (const {count,list} of columns.values()) count.textContent = list.childElementCount;
+  }
+
   function buildMetrics() {
     if (state.mode !== 'armado') return;
     const ops = orderedOps(), count = g => ops.filter(op => op.group === g).length;
@@ -1254,6 +1365,11 @@
     for (const op of changes) buildLog(op.stage.key, '#' + op.id + ' ' + op.label + ' → ' + (PLAN.labels[op.status] || op.status));
     if (first && state.mode === 'armado') { buildDistribute(); buildLog(null, buildSummary()); }
     buildMetrics();
+    renderBoard();
+    if (changes.length && !$('taskBoard').hidden) {
+      const last = changes[changes.length-1];
+      $('boardNotice').textContent = '#' + last.id + ' · ' + last.label + ' → ' + PLAN.labels[last.status];
+    }
     if (state.mode === 'armado') {
       if (state.selected) select(state.selected);
       if (pc.dialog.open) buildPcRender(pcRoom());
@@ -1367,7 +1483,7 @@
     } else if (MODAL_ONLY.has(op.id)) {
       if (op.group !== 'done' || may) {
         const link = el('a', 'pc-task-link', 'Abrir en «Preparando tu negocio»');
-        link.href = '/#agentPage';
+        link.href = '/?office_plan=1&business_schedule=' + encodeURIComponent(build.schedule || '') + '#agentPage';
         actions.append(link);
       }
     } else if (may) {
@@ -1392,8 +1508,8 @@
     $('pcApps').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.view === pc.view)));
     const view = $('pcView');
     view.dataset.view = pc.view;
-    const open = new Set(Array.from(view.querySelectorAll('[data-operation]'))
-      .filter(card => card.querySelector('details[open]')).map(card => card.dataset.operation));
+    const open = new Set(Array.from(view.querySelectorAll('details[open]'), item =>
+      item.closest('[data-operation]').dataset.operation + ':' + item.querySelector('summary').textContent));
     if (pc.view === 'log') {
       const events = (room.stage == null ? state.events : state.events.filter(e => e.room_key === room.key)).slice(-30);
       const log = el('ol', 'pc-log');
@@ -1414,7 +1530,9 @@
     else list.append(...ops.map(op => {
       const card = buildOpCard(op);
       if (room.stage == null) card.querySelector('.pc-task-id').textContent = '#' + op.id + ' · ' + op.stage.short;
-      if (open.has(String(op.id))) card.querySelector('details') && (card.querySelector('details').open = true);
+      for (const detail of card.querySelectorAll('details')) {
+        detail.open = open.has(op.id + ':' + detail.querySelector('summary').textContent);
+      }
       return card;
     }));
     view.replaceChildren(intro, list);
@@ -1431,6 +1549,9 @@
     closePc();
     closeAgentPop();
     state.mode = mode;
+    hideBoard();
+    document.querySelector('.of-agent-line').hidden = mode === 'armado';
+    document.querySelector('.of-board').setAttribute('aria-label',mode === 'armado' ? 'Avance del armado' : 'Números de las últimas 24 horas');
     if (scene) toggleScene(prefer3D);
     const spans = document.querySelectorAll('.of-metrics span');
     if (!build.metricLabels) build.metricLabels = Array.from(spans, span => span.textContent);
@@ -1472,6 +1593,7 @@
 
   function buildStart() {
     if (!PLAN) return;
+    initBoard();
     $('modeSwitch').querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
       build.userChose = true;
       setMode(button.dataset.mode);
