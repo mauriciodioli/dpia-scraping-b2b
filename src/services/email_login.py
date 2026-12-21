@@ -8,6 +8,9 @@ import smtplib
 from email.message import EmailMessage
 from flask import current_app, jsonify, request, session
 from model.usuario import Usuario
+from sqlalchemy.exc import SQLAlchemyError
+from utils.db_session import get_db_session
+from utils.db_diagnostics import db_failure_details
 
 EMAIL = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 VERIFY = """
@@ -97,7 +100,8 @@ def start():
     if len(email)>120 or not EMAIL.fullmatch(email):return jsonify(error='Ingresá un correo válido.'),400
     stage='database'
     try:
-        user=Usuario.query.filter_by(correo_electronico=email,activo=True).one_or_none()
+        with get_db_session() as db_session:
+            user_id=db_session.query(Usuario.id).filter_by(correo_electronico=email,activo=True).scalar()
         stage='configuration'
         redis,secret,host,sender=setup()
         stage='redis'
@@ -107,9 +111,9 @@ def start():
                 return jsonify(error='Demasiados intentos. Probá más tarde.'),429
         challenge=secrets.token_urlsafe(32);code=new_code()
         session.pop('email_login_challenge',None)
-        if user:
+        if user_id is not None:
             key='dpia:email-login:code:'+digest(secret,challenge)
-            redis.hset(key,mapping={'digest':digest(secret,challenge,code),'user_id':str(user.id),'attempts':'0'})
+            redis.hset(key,mapping={'digest':digest(secret,challenge,code),'user_id':str(user_id),'attempts':'0'})
             redis.expire(key,600)
             try:
                 stage='smtp'
@@ -120,6 +124,8 @@ def start():
         return jsonify(message='Si la cuenta está activa, recibirás un código por correo.')
     except Exception as exc:
         reason=str(exc) if stage=='configuration' and isinstance(exc,RuntimeError) and (str(exc)=='redis_dependency_missing' or str(exc).startswith('missing_config:')) else type(exc).__name__
+        if isinstance(exc, SQLAlchemyError):
+            reason=db_failure_details(exc)
         current_app.logger.warning('Email login unavailable at stage=%s reason=%s',stage,reason)
         return jsonify(error='El acceso por correo no está disponible. Intentá más tarde.'),503
 
@@ -136,10 +142,13 @@ def verify():
         user_id=redis.hget(key,'user_id')
         if not user_id or redis.eval(VERIFY,1,key,digest(secret,challenge,code))!=1:
             return jsonify(error='Código inválido o vencido.'),401
-        user=Usuario.query.filter_by(id=int(user_id),activo=True).one_or_none()
-        if not user:return jsonify(error='Código inválido o vencido.'),401
-        session.clear();session['user_id']=user.id;session['email']=user.correo_electronico
-        return jsonify(email=user.correo_electronico,authenticated=True)
-    except Exception:
-        current_app.logger.warning('Email login verification unavailable')
+        with get_db_session() as db_session:
+            user=db_session.query(Usuario.id, Usuario.correo_electronico).filter_by(id=int(user_id),activo=True).one_or_none()
+            identity=(user.id, user.correo_electronico) if user else None
+        if not identity:return jsonify(error='Código inválido o vencido.'),401
+        session.clear();session['user_id']=identity[0];session['email']=identity[1]
+        return jsonify(email=identity[1],authenticated=True)
+    except Exception as exc:
+        current_app.logger.warning('Email login verification unavailable (%s)',
+            db_failure_details(exc) if isinstance(exc, SQLAlchemyError) else type(exc).__name__)
         return jsonify(error='El acceso por correo no está disponible. Intentá más tarde.'),503

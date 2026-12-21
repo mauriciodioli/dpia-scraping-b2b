@@ -8,6 +8,7 @@ from model.codigoPostal import CodigoPostal
 
 from services.dpia_client import CatalogError, CatalogFiltersError, DPIAClient, catalog_filters
 from utils.db_session import get_db_session
+from utils.db_diagnostics import db_failure_details
 
 catalog_bp = Blueprint("catalog", __name__, url_prefix="/api/catalogos")
 
@@ -66,7 +67,8 @@ def ciudades():
             return jsonify(success=True, ciudades=cities_for_country(args['pais']))
     except CatalogFiltersError:
         return jsonify(success=False, error='País inválido.'), 400
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
+        current_app.logger.warning('Catalog cities database unavailable (%s)', db_failure_details(exc))
         return jsonify(success=False, error='No se pudieron cargar las ciudades.'), 503
 
 
@@ -105,7 +107,9 @@ def ubicacion():
                 'ambito_id' if name == 'ambitos' else 'categoria_id'])) for name, records in combined.items()})
     except CatalogFiltersError:
         return jsonify(success=False, error='Ubicación o idioma inválidos.'), 400
-    except SQLAlchemyError:
+    except SQLAlchemyError as exc:
+        current_app.logger.warning('Catalog location database unavailable (%s)', db_failure_details(exc))
         return jsonify(success=False, error='No se pudo cargar la ubicación.'), 503
     except CatalogError as exc:
+        current_app.logger.warning('Catalog location upstream unavailable status=%s', exc.status)
         return jsonify(success=False, error='No se pudo cargar el catálogo de esta ciudad.'), exc.status
