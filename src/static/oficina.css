@@ -305,3 +305,21 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .pc-site-frame{width:100%;height:min(460px,55vh);border:1px solid var(--line);border-radius:12px;background:#fff}
 /* Recepción: la cola de tareas que esperan turno */
 .pc-queue ul{margin:8px 0 0;padding-left:18px;color:var(--muted);font-size:12px;line-height:1.6}
+
+/* Pizarra de la operación diaria */
+.pc-day-lanes{grid-template-columns:repeat(4,minmax(0,1fr))}
+.pc-mini.working{border-color:#40b7d8;box-shadow:0 0 0 2px rgba(64,183,216,.25)}
+.pc-mini-meta{color:var(--muted)}
+.pc-day-empty{margin-top:12px;background:#fff;border:1px dashed var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.pc-day-empty p{margin:0;font-size:13px;color:var(--muted);flex:1 1 260px}
+.pc-day-build{margin-top:4px}
+.pc-day-build .pc-mini .pc-task-head{font-size:12px}
+@media(max-width:700px){.pc-day-lanes{grid-template-columns:repeat(4,minmax(150px,1fr))}}
+
+/* Aviso de medios de pago (carrito, tarea 12) */
+.of-pay{max-width:min(520px,calc(100vw - 32px));border:0;border-radius:16px;padding:20px 22px;color:var(--ink)}
+.of-pay::backdrop{background:#0009}
+.of-pay h2{margin:0 0 8px;font-size:18px}
+.of-pay p{margin:0 0 8px;font-size:14px;color:var(--muted)}
+.of-pay-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;margin-top:12px}
+.of-pay button.pc-site-button{background:#fff;cursor:pointer}

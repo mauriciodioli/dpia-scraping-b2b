@@ -53,7 +53,7 @@ def test_page_and_catalog_are_public(client):
     assert client.get('/oficina').status_code == 200
     data = client.get('/api/oficina/catalogo').get_json()
     assert set(data['presets']) == {'call_center', 'tienda', 'servicios'}
-    assert 'link_pago' in data['skills'] and data['limits']['rooms'] == 6
+    assert 'link_pago' in data['skills'] and data['limits']['rooms'] == 8
 
 
 def test_presets_are_valid():
@@ -69,7 +69,7 @@ def test_presets_are_valid():
     {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'pirata', 'skills': []}]},
     {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': ['hackear']}]},
     {'rooms': [{'key': 'ventas', 'name': 'V', 'role': 'ventas', 'skills': []}] * 2},
-    {'rooms': [{'key': f'sala_{i}', 'name': 'S', 'role': 'ventas', 'skills': []} for i in range(7)]},
+    {'rooms': [{'key': f'sala_{i}', 'name': 'S', 'role': 'ventas', 'skills': []} for i in range(9)]},
     {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': 'x' * 25}]},
     {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': 'Ana\nB'}]},
     {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': 7}]},
