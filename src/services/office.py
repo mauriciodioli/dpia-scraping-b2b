@@ -1,0 +1,186 @@
+"""Oficina IA: catálogo de roles y skills, validación y persistencia de la oficina de cada usuario."""
+import re
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select
+
+from model.office import OfficeEvent, OfficeLayout, ensure_tables
+from utils.db import db
+
+MAX_ROOMS = 6
+MAX_SKILLS_PER_ROOM = 6
+
+BUSINESS_TYPES = {
+    'call_center': 'Call center',
+    'tienda': 'Tienda o comercio',
+    'servicios': 'Servicios profesionales',
+}
+
+ROLES = {
+    'recepcion': {'label': 'Recepción', 'color': '#40b7d8', 'desc': 'Atiende los mensajes que entran y deriva cada consulta.'},
+    'ventas': {'label': 'Ventas', 'color': '#5c30e9', 'desc': 'Califica al interesado y le pasa la venta a un humano.'},
+    'cobranzas': {'label': 'Cobranzas', 'color': '#ffbb29', 'desc': 'Envía links de pago y recuerda cuotas.'},
+    'auditoria': {'label': 'Auditoría', 'color': '#e5527a', 'desc': 'Revisa llamadas y marca errores de guion.'},
+    'pedidos': {'label': 'Pedidos', 'color': '#2fb67c', 'desc': 'Toma pedidos y confirma entregas.'},
+    'soporte': {'label': 'Soporte', 'color': '#8a7cf2', 'desc': 'Responde dudas y problemas de clientes.'},
+    'agenda': {'label': 'Agenda', 'color': '#f08a3c', 'desc': 'Coordina turnos y citas.'},
+    'gerencia': {'label': 'Gerencia', 'color': '#17132e', 'desc': 'Pizarra con los números del día.'},
+}
+
+SKILLS = {
+    'atender_whatsapp': {'label': 'Atender WhatsApp', 'roles': ['recepcion', 'soporte', 'ventas', 'pedidos']},
+    'responder_faq': {'label': 'Responder preguntas frecuentes', 'roles': ['recepcion', 'soporte']},
+    'calificar_interesado': {'label': 'Calificar interesados', 'roles': ['ventas', 'recepcion']},
+    'derivar_humano': {'label': 'Derivar a un humano', 'roles': ['ventas', 'recepcion', 'soporte']},
+    'link_pago': {'label': 'Enviar link de pago (micrositio)', 'roles': ['cobranzas', 'ventas', 'pedidos']},
+    'recordar_cuotas': {'label': 'Recordar cuotas', 'roles': ['cobranzas']},
+    'tomar_pedidos': {'label': 'Tomar pedidos', 'roles': ['pedidos', 'ventas']},
+    'agendar': {'label': 'Agendar turnos', 'roles': ['agenda', 'ventas', 'soporte']},
+    'revisar_llamadas': {'label': 'Revisar llamadas contra el guion', 'roles': ['auditoria']},
+    'reporte_diario': {'label': 'Reporte diario', 'roles': ['gerencia', 'auditoria']},
+}
+
+PRESETS = {
+    'call_center': [
+        {'key': 'recepcion', 'name': 'Recepción', 'role': 'recepcion', 'skills': ['atender_whatsapp', 'responder_faq', 'derivar_humano']},
+        {'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': ['calificar_interesado', 'derivar_humano']},
+        {'key': 'cobranzas', 'name': 'Cobranzas', 'role': 'cobranzas', 'skills': ['link_pago', 'recordar_cuotas']},
+        {'key': 'auditoria', 'name': 'Auditoría', 'role': 'auditoria', 'skills': ['revisar_llamadas', 'reporte_diario']},
+        {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': ['reporte_diario']},
+    ],
+    'tienda': [
+        {'key': 'recepcion', 'name': 'Atención', 'role': 'recepcion', 'skills': ['atender_whatsapp', 'responder_faq']},
+        {'key': 'pedidos', 'name': 'Pedidos', 'role': 'pedidos', 'skills': ['tomar_pedidos', 'link_pago']},
+        {'key': 'soporte', 'name': 'Postventa', 'role': 'soporte', 'skills': ['responder_faq', 'derivar_humano']},
+        {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': ['reporte_diario']},
+    ],
+    'servicios': [
+        {'key': 'recepcion', 'name': 'Recepción', 'role': 'recepcion', 'skills': ['atender_whatsapp', 'responder_faq']},
+        {'key': 'agenda', 'name': 'Agenda', 'role': 'agenda', 'skills': ['agendar']},
+        {'key': 'cobranzas', 'name': 'Cobros', 'role': 'cobranzas', 'skills': ['link_pago']},
+        {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': ['reporte_diario']},
+    ],
+}
+
+EVENT_KINDS = {
+    'atencion': 'Atendió un mensaje',
+    'calificacion': 'Calificó un interesado',
+    'derivacion': 'Derivó a un humano',
+    'venta': 'Cerró una venta',
+    'link_pago': 'Envió un link de pago',
+    'cobro': 'Registró un cobro',
+    'pedido': 'Tomó un pedido',
+    'turno': 'Agendó un turno',
+    'auditoria': 'Revisó una llamada',
+    'alerta': 'Marcó una alerta',
+}
+
+KEY_RE = re.compile(r'^[a-z0-9_]{2,40}$')
+
+
+class OfficeError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def catalog():
+    return {
+        'business_types': BUSINESS_TYPES,
+        'roles': ROLES,
+        'skills': SKILLS,
+        'presets': PRESETS,
+        'event_kinds': EVENT_KINDS,
+        'limits': {'rooms': MAX_ROOMS, 'skills_per_room': MAX_SKILLS_PER_ROOM},
+    }
+
+
+def default_layout(business_type='call_center'):
+    return {'business_type': business_type, 'rooms': [dict(room, skills=list(room['skills'])) for room in PRESETS[business_type]],
+            'revision': 0, 'saved': False}
+
+
+def validate_layout(body):
+    if not isinstance(body, dict):
+        raise OfficeError('Revisá la configuración de la oficina.')
+    business_type = body.get('business_type')
+    if business_type not in BUSINESS_TYPES:
+        raise OfficeError('Elegí un tipo de negocio válido.')
+    rooms = body.get('rooms')
+    if not isinstance(rooms, list) or not 1 <= len(rooms) <= MAX_ROOMS:
+        raise OfficeError(f'La oficina tiene que tener entre 1 y {MAX_ROOMS} salas.')
+    clean, keys = [], set()
+    for room in rooms:
+        if not isinstance(room, dict):
+            raise OfficeError('Revisá las salas.')
+        key, name, role, skills = room.get('key'), room.get('name'), room.get('role'), room.get('skills')
+        if not isinstance(key, str) or not KEY_RE.match(key) or key in keys:
+            raise OfficeError('Cada sala necesita un identificador único.')
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40 or '\x00' in name:
+            raise OfficeError('Cada sala necesita un nombre de hasta 40 caracteres.')
+        if role not in ROLES:
+            raise OfficeError('Elegí un rol válido para cada sala.')
+        if (not isinstance(skills, list) or len(skills) > MAX_SKILLS_PER_ROOM
+                or any(not isinstance(skill, str) or skill not in SKILLS for skill in skills)):
+            raise OfficeError('Revisá los skills de cada sala.')
+        keys.add(key)
+        clean.append({'key': key, 'name': name.strip(), 'role': role, 'skills': list(dict.fromkeys(skills))})
+    return {'business_type': business_type, 'rooms': clean}
+
+
+class OfficeStore:
+    def __init__(self, session=None):
+        self.session = session or db.session
+        ensure_tables(self.session.get_bind())
+
+    def get(self, user_id):
+        row = self.session.get(OfficeLayout, user_id)
+        if row is None:
+            return default_layout()
+        return {'business_type': row.business_type, 'rooms': row.rooms, 'revision': row.revision, 'saved': True}
+
+    def save(self, user_id, layout, expected_revision):
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise OfficeError('Revisá la versión de la oficina.')
+        row = self.session.get(OfficeLayout, user_id, with_for_update=True)
+        current = row.revision if row else 0
+        if current != expected_revision:
+            self.session.rollback()
+            raise OfficeError('La oficina cambió en otra pestaña. Recargala antes de guardar.', 409)
+        if row is None:
+            row = OfficeLayout(user_id=user_id, revision=1, **layout)
+            self.session.add(row)
+        else:
+            row.business_type, row.rooms, row.revision = layout['business_type'], layout['rooms'], current + 1
+        self.session.commit()
+        return {**layout, 'revision': row.revision, 'saved': True}
+
+    def add_event(self, owner_id, room_key, kind, summary, amount=None):
+        if type(owner_id) is not int or owner_id <= 0:
+            raise OfficeError('Usuario inválido.')
+        if not isinstance(room_key, str) or not KEY_RE.match(room_key):
+            raise OfficeError('Sala inválida.')
+        if kind not in EVENT_KINDS:
+            raise OfficeError('Tipo de evento inválido.')
+        if not isinstance(summary, str) or not 1 <= len(summary.strip()) <= 160 or '\x00' in summary:
+            raise OfficeError('El resumen tiene que tener entre 1 y 160 caracteres.')
+        if amount is not None and (type(amount) is not int or not 0 <= amount <= 10**9):
+            raise OfficeError('Monto inválido.')
+        event = OfficeEvent(owner_id=owner_id, room_key=room_key, kind=kind, summary=summary.strip(), amount=amount)
+        self.session.add(event)
+        self.session.commit()
+        return event.id
+
+    def activity(self, owner_id, after_id=0, limit=30):
+        query = select(OfficeEvent).where(OfficeEvent.owner_id == owner_id, OfficeEvent.id > after_id)
+        rows = self.session.execute(query.order_by(OfficeEvent.id.desc()).limit(limit)).scalars().all()
+        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)
+        totals = dict(self.session.execute(
+            select(OfficeEvent.kind, func.count()).where(OfficeEvent.owner_id == owner_id, OfficeEvent.created_at >= since)
+            .group_by(OfficeEvent.kind)).all())
+        return {
+            'events': [{'id': row.id, 'room_key': row.room_key, 'kind': row.kind, 'summary': row.summary,
+                        'amount': row.amount, 'created_at': row.created_at.isoformat() + 'Z' if row.created_at else None}
+                       for row in reversed(rows)],
+            'totals_24h': {kind: int(totals.get(kind, 0)) for kind in EVENT_KINDS},
+        }

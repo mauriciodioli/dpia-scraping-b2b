@@ -1,0 +1,47 @@
+"""Oficina IA: distribución de salas por usuario y eventos de actividad de sus agentes."""
+from datetime import datetime, timezone
+
+from sqlalchemy import JSON, BigInteger, DateTime, Integer, String
+
+from utils.db import db
+
+
+def _now():
+    # UTC sin zona: MySQL DATETIME no guarda zona horaria.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+class OfficeLayout(db.Model):
+    __tablename__ = 'oficina_layouts'
+
+    user_id = db.Column(Integer, primary_key=True, autoincrement=False)
+    business_type = db.Column(String(30), nullable=False, default='call_center')
+    rooms = db.Column(JSON, nullable=False)
+    revision = db.Column(Integer, nullable=False, default=1)
+    updated_at = db.Column(DateTime(), nullable=False, default=_now, onupdate=_now)
+
+
+class OfficeEvent(db.Model):
+    __tablename__ = 'oficina_eventos'
+
+    id = db.Column(BigInteger().with_variant(Integer, 'sqlite'), primary_key=True, autoincrement=True)
+    owner_id = db.Column(Integer, nullable=False, index=True)
+    room_key = db.Column(String(40), nullable=False)
+    kind = db.Column(String(30), nullable=False)
+    summary = db.Column(String(160), nullable=False)
+    amount = db.Column(Integer, nullable=True)
+    created_at = db.Column(DateTime(), nullable=False, default=_now, index=True)
+
+
+_READY = set()
+
+
+def ensure_tables(engine=None):
+    """Crea las tablas de la oficina si no existen (no toca otras tablas). Se verifica una vez por motor."""
+    bind = engine or db.engine
+    marker = id(getattr(bind, 'engine', bind))
+    if marker in _READY:
+        return
+    OfficeLayout.__table__.create(bind=bind, checkfirst=True)
+    OfficeEvent.__table__.create(bind=bind, checkfirst=True)
+    _READY.add(marker)
