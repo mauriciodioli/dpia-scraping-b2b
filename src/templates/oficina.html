@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=21">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=22">
 </head>
 <body>
 <header class="of-top">
@@ -81,6 +81,10 @@
   <aside class="of-panel">
     <div class="of-board" aria-label="Números de las últimas 24 horas">
       <h2>Pizarra de gerencia <small>últimas 24 h</small></h2>
+      <div id="buildProgress" class="of-progress" hidden>
+        <div class="of-progress-bar"><span id="buildProgressFill"></span></div>
+        <p id="buildProgressText" class="of-progress-text"></p>
+      </div>
       <div class="of-metrics">
         <div><strong id="mContacts">0</strong><span>Contactos atendidos</span></div>
         <div><strong id="mSales">0</strong><span>Ventas y pedidos</span></div>
@@ -174,6 +178,7 @@
         <span class="pc-lights" aria-hidden="true"><i></i><i></i><i></i></span>
         <div class="pc-name"><h2 id="pcTitle"></h2><small id="pcSubtitle"></small></div>
         <span id="pcStatus" class="pc-status"></span>
+        <button id="pcMaximize" type="button" class="pc-maximize" aria-label="Maximizar pantalla" aria-pressed="false">⤢</button>
         <button id="pcClose" type="button" class="pc-close" aria-label="Cerrar computadora">×</button>
       </header>
       <div class="pc-body">
@@ -193,6 +198,6 @@
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='office-sales.js') }}?v=2"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=27"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=28"></script>
 </body>
 </html>
