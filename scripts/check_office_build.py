@@ -157,6 +157,14 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         # Recepción: solo lo que necesita al usuario, con su botón; la cola aparte.
         open_pc('Recepción')
         expect(pc.locator('#pcTitle')).to_have_text('Recepción — lo que necesita de vos')
+        # El botón de maximizar agranda la pantalla de la computadora, en cualquier sala.
+        maximize = page.locator('#pcMaximize')
+        expect(maximize).to_have_attribute('aria-pressed', 'false')
+        maximize.click()
+        expect(page.locator('dialog.pc.pc-max')).to_have_count(1)
+        expect(maximize).to_have_attribute('aria-pressed', 'true')
+        maximize.click()
+        expect(page.locator('dialog.pc.pc-max')).to_have_count(0)
         expect(pc.locator('.pc-task')).to_have_count(3)
         assert pc.locator('.pc-task').evaluate_all('n => n.map(x => x.dataset.operation)') == ['10', '12', '18']
         # El carrito abre el mismo aviso de medios de pago que el modal de creación.

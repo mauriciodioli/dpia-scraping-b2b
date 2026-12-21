@@ -998,6 +998,11 @@
   pc.dialog.addEventListener('close', () => { clearInterval(pc.timer); clearInterval(pc.chatTimer); if ($('taskBoard').hidden) (walking ? $('walkPanel') : canvas).focus({preventScroll:true}); });
   pc.dialog.addEventListener('click', e => { if (e.target === pc.dialog) closePc(); });
   $('pcClose').addEventListener('click', closePc);
+  $('pcMaximize').addEventListener('click', () => {
+    const maximized = pc.dialog.classList.toggle('pc-max');
+    $('pcMaximize').setAttribute('aria-pressed', String(maximized));
+    $('pcMaximize').setAttribute('aria-label', maximized ? 'Restaurar tamaño' : 'Maximizar pantalla');
+  });
 
   function pcRender() {
     const room = pcRoom();
