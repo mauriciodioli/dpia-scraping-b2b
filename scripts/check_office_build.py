@@ -479,3 +479,58 @@ def test_walkthrough_and_room_navigation():
         expect(panel).to_be_hidden()
         assert errors == []
         browser.close()
+
+
+def test_mobile_walkthrough_stays_fixed():
+    """En el celular, deslizar en el pasillo no puede correr la página ni esconder «Ver plano»."""
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    html, catalog = office_html()
+
+    def api(route):
+        url = route.request.url
+        if url.endswith('/oficina'):
+            return route.fulfill(content_type='text/html', body=html)
+        if '/static/' in url:
+            return route.fulfill(path=str(STATIC / url.split('/static/')[1].split('?')[0]))
+        if '/api/oficina/catalogo' in url:
+            return route.fulfill(content_type='application/json', body=catalog)
+        return route.fulfill(status=401, content_type='application/json', body='{}')
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'), args=['--enable-unsafe-swiftshader'])
+        context = browser.new_context(viewport={'width': 390, 'height': 720}, has_touch=True, is_mobile=True,
+                                      reduced_motion='reduce')
+        page = context.new_page()
+        page.route('http://b2b.test/**', api)
+        page.goto('http://b2b.test/oficina')
+        page.locator('#walkStart').click()
+        expect(page.locator('#walkPanel')).to_be_visible()
+        touch = context.new_cdp_session(page)
+
+        def swipe(y, distance):
+            def send(kind, *points):
+                touch.send('Input.dispatchTouchEvent', dict(type=kind, touchPoints=list(points)))
+            send('touchStart', dict(x=195, y=y))
+            for step in range(1, 16):
+                send('touchMove', dict(x=195, y=y + distance * step / 15))
+                page.wait_for_timeout(16)
+            send('touchEnd')
+            page.wait_for_timeout(400)
+
+        # Desde el borde inferior (donde estaba el menú) hacia arriba y después hacia abajo sobre el pasillo.
+        for y, distance in ((680, -300), (250, 300)):
+            swipe(y, distance)
+            expect(page.locator('#walkMap')).to_be_in_viewport(ratio=1)
+            expect(page.locator('.walk-dock')).to_be_in_viewport(ratio=1)
+        expect(page.locator('#nav')).to_be_hidden()
+        page.locator('#walkMap').click()
+        expect(page.locator('#walkPanel')).to_be_hidden()
+        expect(page.locator('#nav')).to_be_visible()
+        expect(page.locator('#sceneTools')).to_be_in_viewport()
+        # Fuera del pasillo la página vuelve a desplazarse.
+        before = page.evaluate('scrollY')
+        swipe(600, -250)
+        assert page.evaluate('scrollY') > before
+        browser.close()

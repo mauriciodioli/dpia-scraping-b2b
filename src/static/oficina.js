@@ -446,8 +446,9 @@
       select(null);
       walk.sync(state.office.rooms);
       $('walkPanel').focus({preventScroll:true});
-      // En el celular la visita ocupa la pantalla: se lleva el escenario arriba.
-      if (window.innerWidth <= 980) canvas.parentElement.scrollIntoView({ block: 'start', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+    } else if (window.innerWidth <= 980) {
+      // En el celular la visita queda fija a pantalla completa (oficina.css): al salir se muestra el plano.
+      canvas.parentElement.scrollIntoView({ block: 'start' });
     }
     lastStatic = -Infinity;
   }
