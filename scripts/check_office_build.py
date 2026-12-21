@@ -1,0 +1,193 @@
+"""Oficina IA en modo «Armado del negocio».
+
+- Las etapas y tareas de business-plan.js son las mismas que muestra
+  «Preparando tu negocio» (intent-chat-gate.js).
+- La oficina arma una sala por etapa con el plan real, reparte las fichas desde
+  Recepción y la computadora de cada sala lista sus operaciones con los mismos
+  controles de continuar y reintentar del modal.
+"""
+import json
+import re
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STATIC = ROOT / 'src/static'
+SCHEDULE = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+
+
+def plan_module():
+    script = (STATIC / 'business-plan.js').read_text()
+    out = subprocess.run(['node', '-e', 'const window={};' + script + ';console.log(JSON.stringify(window.DPIABusinessPlan.stages))'],
+                         capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
+
+def test_office_plan_matches_the_business_modal():
+    gate = (STATIC / 'intent-chat-gate.js').read_text()
+    names = json.loads(re.search(r'const businessStageNames=(\[.*?\]);', gate).group(1))
+    labels = json.loads(re.search(r'const businessStages=(\[\[.*?\]\]);', gate).group(1))
+    stage_two = [(int(i), text) for i, text in re.findall(r"\[(\d+),'([^']*)'\]", re.search(r'const stageTwo = \[(.*?)\n \];', gate, re.S).group(1))]
+    stages = plan_module()
+    assert [s['name'] for s in stages] == names
+    index = 0
+    for position, stage in enumerate(stages):
+        expected = stage_two if position == 1 else [(index + offset + 1, text) for offset, text in enumerate(labels[position])]
+        index += len(labels[position])
+        assert [tuple(op) for op in stage['operations']] == expected
+    ids = [op[0] for stage in stages for op in stage['operations']]
+    assert sorted(ids) == list(range(1, 37))
+
+
+def office_html():
+    from flask import Flask
+    from routes.office_routes import office_bp
+
+    app = Flask(__name__, template_folder=str(ROOT / 'src/templates'), static_folder=str(STATIC))
+    app.config.update(TESTING=True, SECRET_KEY='test')
+    app.register_blueprint(office_bp)
+    client = app.test_client()
+    return client.get('/oficina').get_data(as_text=True), client.get('/api/oficina/catalogo').get_data(as_text=True)
+
+
+def test_build_mode_shows_the_real_plan_and_continues_operations():
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    html, catalog = office_html()
+    office = {'office': {'business_type': 'tienda', 'saved': True, 'revision': 1, 'rooms': [
+        {'key': 'recepcion', 'name': 'Recepción', 'role': 'recepcion', 'skills': []}]}}
+    plan = {'schedule': {'id': SCHEDULE}, 'job': {'state': 'RUNNING'}, 'tasks': [], 'operations': {
+        '1': {'state': 'COMPLETED', 'text': 'Objetivo interpretado'},
+        '2': {'state': 'RUNNING'},
+        '13': {'state': 'COMPLETED', 'text': '{"publication_id":1521}'},
+        '18': {'state': 'FAILED', 'error': 'business_budget_unverified', 'can_continue': True, 'continuation_supported': True},
+        '10': {'state': 'PENDING', 'can_continue': True},
+    }}
+    posts = []
+
+    def api(route):
+        request = route.request
+        url = request.url
+        if url.endswith('/oficina'):
+            return route.fulfill(content_type='text/html', body=html)
+        if '/static/' in url:
+            name = url.split('/static/')[1].split('?')[0]
+            return route.fulfill(path=str(STATIC / name))
+        if '/api/oficina/catalogo' in url:
+            return route.fulfill(content_type='application/json', body=catalog)
+        if '/api/oficina/configuracion' in url:
+            return route.fulfill(content_type='application/json', body=json.dumps(office))
+        if '/api/oficina/actividad' in url:
+            return route.fulfill(content_type='application/json', body=json.dumps({'events': [], 'totals_24h': {}}))
+        if '/api/consultas/negocio/progreso' in url:
+            if request.method == 'POST':
+                posts.append((request.headers.get('x-dpia-action'), json.loads(request.post_data)))
+                plan['operations']['18'] = {'state': 'RUNNING', 'can_continue': False}
+            return route.fulfill(content_type='application/json', body=json.dumps({'business': plan}))
+        return route.fulfill(status=404, body='')
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page(viewport={'width': 1280, 'height': 860})
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('http://b2b.test/**', api)
+        page.goto('http://b2b.test/oficina')
+
+        switch = page.locator('#modeSwitch')
+        expect(switch).to_be_visible()
+        expect(switch.get_by_role('button', name='Armado del negocio')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#modeBadge')).to_have_text('En vivo')
+        expect(page.locator('#demoToggle')).to_be_hidden()
+        expect(page.locator('#tabSetup')).to_be_hidden()
+        # Pizarra: 2 listas, 1 en curso, 1 con error; las otras 32 esperan en Recepción.
+        expect(page.locator('#mContacts')).to_have_text('2')
+        expect(page.locator('#mSales')).to_have_text('1')
+        expect(page.locator('#mPayments')).to_have_text('1')
+        expect(page.locator('#feed')).to_contain_text('2 de 36 tareas listas')
+        page.wait_for_timeout(500)
+        page.screenshot(path='/tmp/office-build.png')
+
+        # Las fichas llegan a sus salas: al final, Recepción solo tiene las pendientes.
+        expect(page.locator('#mAlerts')).to_have_text('32', timeout=15000)
+
+        page.evaluate("() => document.getElementById('officeCanvas').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}))")
+        # Abrir la computadora de la etapa 3 (índice 3 en la distribución: Recepción, Etapa 1, Etapa 2, Etapa 3…).
+        page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
+          for (let i = 0; i < 2; i++) c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
+          c.dispatchEvent(new KeyboardEvent('keydown', {key: 'c'})); }""")
+        pc = page.locator('#pcModal')
+        expect(pc).to_be_visible()
+        if 'Inteligencia comercial' not in pc.locator('#pcTitle').inner_text():
+            page.locator('#pcClose').click()
+            page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
+              for (let i = 0; i < 7; i++) { c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
+                c.dispatchEvent(new KeyboardEvent('keydown', {key: 'c'}));
+                if (document.getElementById('pcTitle').textContent.includes('Inteligencia comercial')) return;
+                document.getElementById('pcClose').click(); } }""")
+        expect(pc.locator('#pcTitle')).to_contain_text('Etapa 3 — Inteligencia comercial')
+        expect(pc.locator('.pc-task')).to_have_count(7)
+        done = pc.locator('[data-operation="13"]')
+        expect(done).to_have_attribute('data-group', 'done')
+        done.get_by_text('Ver resultado').click()
+        expect(done.locator('pre')).to_have_text('{"publication_id":1521}')
+        budget = pc.locator('[data-operation="18"]')
+        expect(budget).to_contain_text('business_budget_unverified')
+        budget.get_by_role('button', name='Reintentar').click()
+        expect(budget).to_have_attribute('data-group', 'active')
+        assert posts == [('continue-operation', {'schedule_id': SCHEDULE, 'operation_id': 18})]
+        expect(page.locator('#feed')).to_contain_text('#18 Preparar presupuestos comerciales y ganancias estimadas')
+        page.screenshot(path='/tmp/office-build-pc.png')
+        page.locator('#pcClose').click()
+
+        # El micrositio (10) no se continúa desde la oficina: se abre el modal.
+        page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
+          for (let i = 0; i < 7; i++) { c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
+            c.dispatchEvent(new KeyboardEvent('keydown', {key: 'c'}));
+            if (document.getElementById('pcTitle').textContent.includes('Creación')) return;
+            document.getElementById('pcClose').click(); } }""")
+        site = pc.locator('[data-operation="10"]')
+        expect(site.get_by_role('link', name='Abrir en «Preparando tu negocio»')).to_have_attribute('href', '/#agentPage')
+        expect(site.get_by_role('button')).to_have_count(0)
+        page.locator('#pcClose').click()
+
+        # Vuelta a la operación diaria: la oficina guardada del usuario.
+        switch.get_by_role('button', name='Operación diaria').click()
+        expect(switch.get_by_role('button', name='Operación diaria')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#demoToggle')).to_be_visible()
+        expect(page.locator('#tabSetup')).to_be_visible()
+        assert errors == []
+        browser.close()
+
+
+def test_without_a_business_the_office_stays_as_before():
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    html, catalog = office_html()
+
+    def api(route):
+        url = route.request.url
+        if url.endswith('/oficina'):
+            return route.fulfill(content_type='text/html', body=html)
+        if '/static/' in url:
+            return route.fulfill(path=str(STATIC / url.split('/static/')[1].split('?')[0]))
+        if '/api/oficina/catalogo' in url:
+            return route.fulfill(content_type='application/json', body=catalog)
+        if '/api/consultas/negocio/progreso' in url:
+            return route.fulfill(status=401, content_type='application/json', body='{"error":"session_required"}')
+        return route.fulfill(status=401, content_type='application/json', body='{}')
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page()
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('http://b2b.test/**', api)
+        page.goto('http://b2b.test/oficina')
+        expect(page.locator('#modeBadge')).to_have_text('Demostración')
+        page.wait_for_timeout(800)
+        expect(page.locator('#modeSwitch')).to_be_hidden()
+        assert errors == []
+        browser.close()
