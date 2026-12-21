@@ -100,28 +100,22 @@ function corridor(rooms,roleOf) {
         c.strokeStyle='#e6c692';c.lineWidth=7;c.strokeRect(10,10,w-20,h-20);
         c.fillStyle=accent;c.fillRect(38,42,18,236);
         c.fillStyle='#f4d5a5';c.font='bold 59px Arial';c.fillText((room.point||'DPIA')+'   /   '+String(index+1).padStart(2,'0'),95,102,880);
-        c.fillStyle='white';c.font='bold 114px Arial';c.fillText(room.name||'Sala',90,244,884);
+        c.fillStyle='white';c.font='bold 114px Arial';c.fillText(room.name||'Sala',90,244,room.hours?738:884);
+        if(room.hours){
+          c.strokeStyle=room.hours.active?'#80efc0':room.schedule?'#ffce87':'#ced4df';
+          c.lineWidth=10;c.lineCap='round';
+          c.beginPath();c.arc(915,202,48,0,Math.PI*2);c.stroke();
+          c.beginPath();c.moveTo(915,172);c.lineTo(915,202);c.lineTo(939,215);c.stroke();
+        }
       });
       // Projecting wayfinding sign faces approaching visitors; matching plaque on door.
-      face(root,0,1.58,.19,1.14,.36,plaque);
+      const plate=face(root,0,1.58,.19,1.14,.36,plaque);
       const blade=face(root,side*.8,2.25,.84,1.20,.375,plaque,side*Math.PI/2);
       box(root,side*.8,2.47,.73,.045,.07,1.46,dark);
       box(root,side*.8,2.48,1.43,.045,.08,.04,gold);
-      if(room.hours){
-        const {status,detail,active}=room.hours;
-        const hours=surface(800,224,(c,w,h)=>{
-          c.fillStyle='#192334';c.fillRect(0,0,w,h);
-          c.textAlign='center';c.font='bold 86px Arial';
-          c.fillStyle=active?'#80efc0':'#ffce87';c.fillText(status,400,93,750);
-          c.fillStyle='white';c.font='72px Arial';c.fillText(detail,400,186,754);
-        });
-        face(root,0,1.22,.19,1.14,.32,hours);
-        const info=face(root,side*.8,1.89,.84,1.2,.336,hours,side*Math.PI/2);
-        info.userData.room=room;targets.push(info);
-      }
-      const target=box(root,0,1.22,.31,1.68,2.48,.01,dark);
+      const target=box(root,0,1.22,.17,1.68,2.48,.01,dark);
       target.material=new T.MeshBasicMaterial({visible:false});
-      for(const m of [target,blade]){m.userData.room=room;targets.push(m);}
+      for(const m of [target,plate,blade]){m.userData.room=room;targets.push(m);}
       doors.push(room);
     }
     box(scene,0,2.992,z,.77,.02,1.85,'#bdb3a3');
@@ -156,7 +150,7 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
       const name=document.createElement('button');
       name.type='button';
       name.textContent=current.point+' · '+current.seller;
-      name.textContent+=' · '+current.hours.status+' · '+current.hours.detail;
+      name.textContent+='  ◷';
       name.title='Editar nombre y horarios';
       name.onclick=()=>room3d.sales.rename(current);
       $('walkTitle').replaceChildren(name);
@@ -195,7 +189,7 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
     select(sellers?parentRoom.key:room?.key||null);
     room3d.sales.show(isSales()||room?.role==='sales-box'?room:null);
     refresh();
-    if(sellers)$('walkHint').textContent=room?'Tocá el nombre para editar horarios, el monitor para abrir Ventas o al vendedor para auditar.':'Elegí un punto de venta para ver su actividad.';
+    if(sellers)$('walkHint').textContent=room?'Tocá el nombre para editar horarios, el monitor para abrir Ventas o al vendedor para auditar.':'Tocá el reloj para ver horarios o el nombre para entrar.';
     panel.focus({preventScroll:true});
   }
   let lastMinute=-1;
@@ -226,7 +220,12 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
   }
   function hit(e){
     aim(e);
-    return ray.intersectObjects(hall.targets,false)[0]?.object.userData.room;
+    const match=ray.intersectObjects(hall.targets,false)[0];
+    if(!match)return null;
+    const {object,uv}=match, room=object.userData.room;
+    // Ambas placas usan la misma textura. El margen facilita tocar el reloj.
+    const clock=room.hours && object.material.visible && uv.x>.81 && uv.y<.72;
+    return {room,clock};
   }
   // Dentro de una sala: qué se tocó (agente, pizarra o computadora).
   function hitInside(e){
@@ -283,7 +282,11 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
       return;
     }
     if(Math.abs(dy)>36)move(dy<0?1:-1);
-    else if(Math.abs(dx)<12){const room=hit(e);if(room)enter(room);}
+    else if(Math.abs(dx)<12){
+      const target=hit(e);
+      if(target?.clock)room3d.sales.rename(target.room);
+      else if(target)enter(target.room);
+    }
   };
   return {
     sync,visitBoxes,inSales:()=>!!sellers||isSales(),

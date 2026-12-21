@@ -208,7 +208,8 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
       times[0].value=shift?.[0]||'09:00';
       times[1].value=shift?.[1]||'18:00';
     });
-    $('sellerPoint').textContent=target.point+(demo?' · Demo. El cambio dura hasta recargar la página.':'');
+    const hours=availability(target.schedule);
+    $('sellerPoint').textContent=target.point+' · '+hours.status+(target.schedule?' · '+hours.detail:'')+(demo?' · Demo. El cambio dura hasta recargar la página.':'');
     $('sellerError').textContent='';
     editor.showModal();
     input.select();
