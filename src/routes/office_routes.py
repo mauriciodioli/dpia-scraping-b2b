@@ -162,3 +162,71 @@ def office_microsite():
     return jsonify(success=True, publication_id=publication_id, slug=None, embed_url=None,
                    editor_url=None, public_url=f'{base}/publicacion/{publication_id}')
 
+
+@office_bp.get('/api/oficina/visitas')
+def office_visitas():
+    """Visitas recientes al micrositio para la sala de Ventas.
+
+    Cuenta IPs distintas que pidieron una vista pública del micrositio del
+    usuario en los últimos 5 minutos, usando la misma tabla «logs» que ya
+    registra cada request (compartida con Bot 421). Descarta al propio dueño
+    navegando su panel, bots, tráfico sospechoso y respuestas con error. Es una
+    foto de actividad reciente, no una cuenta de presencia en vivo al segundo.
+    """
+    import re
+    from datetime import datetime, timedelta
+    from model.logs import Logs
+    from model.publicaciones.publicaciones import Publicacion
+    from sqlalchemy import inspect, or_, text
+    from utils.db import db
+
+    user_id = _user_id()
+    if user_id is None:
+        return jsonify(success=False, error='session_required'), 401
+    raw = request.args.get('publicacion_id', '')
+    if not raw.isdigit() or not 0 < int(raw) < 2 ** 31:
+        return jsonify(success=False, error='invalid_publication'), 400
+    publication_id = int(raw)
+    window_minutes = 5
+    try:
+        publication = db.session.get(Publicacion, publication_id)
+        if publication is None or publication.user_id != user_id:
+            return jsonify(success=False, error='publication_not_found'), 404
+        slug = None
+        if inspect(db.session.connection()).has_table('micrositio_perfil'):
+            slug = db.session.execute(text('SELECT slug FROM micrositio_perfil WHERE publicacion_id = :pid'),
+                                      {'pid': publication_id}).scalar()
+        if not (isinstance(slug, str) and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug)):
+            slug = None
+        cutoff = datetime.utcnow() - timedelta(minutes=window_minutes)
+        pid = str(publication_id)
+        like_terms = ['/' + pid, '/publicacion/' + pid, '/catalogo/' + pid]
+        if slug:
+            like_terms.append('/p/' + slug)
+        rows = (db.session.query(Logs.ip, Logs.path, Logs.user_id, Logs.es_bot, Logs.trafico_sospechoso, Logs.status_code)
+                .filter(Logs.fecha_log >= cutoff, or_(*[Logs.path.like(term + '%') for term in like_terms]))
+                .limit(2000).all())
+        layouts = r'(?:layout_dpi|vista-publica|layout_home|layout_detalle_productos|layout)'
+        parts = [r'^/(?:publicacion/)?' + pid + r'(?:/' + layouts + r'(?:/\d+)?)?/?$',
+                 r'^/catalogo/' + pid + r'/item/[1-9]\d*/?$']
+        if slug:
+            parts.append(r'^/p/' + re.escape(slug) + r'(?:/item/[1-9]\d*)?/?$')
+        pattern = re.compile('|'.join(parts))
+        visitors = set()
+        for ip, path, row_user_id, es_bot, sospechoso, status_code in rows:
+            if row_user_id == user_id or es_bot or sospechoso:
+                continue
+            if status_code and status_code >= 400:
+                continue
+            if not path or not pattern.match(path):
+                continue
+            if ip:
+                visitors.add(ip)
+        return jsonify(success=True, publicacion_id=publication_id, visitas_recientes=len(visitors),
+                       ventana_minutos=window_minutes)
+    except SQLAlchemyError:
+        current_app.logger.exception('office visitas lookup failed')
+        # Si el log no está disponible, mostramos 0 en vez de romper la sala de Ventas.
+        return jsonify(success=True, publicacion_id=publication_id, visitas_recientes=0,
+                       ventana_minutos=window_minutes)
+

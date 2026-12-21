@@ -38,7 +38,7 @@
   const state = {
     catalog: null, office: null, authed: false, demo: true, events: [], totals: {}, lastId: 0,
     selected: null, focusIndex: 0, active: {}, layout: [], view: { scale: 1, ox: 0, oy: 0 },
-    demoTimer: null, pollTimer: null, hoverChat: null, hoverTag: null, unread: {}, ops: {},
+    demoTimer: null, pollTimer: null, hoverChat: null, hoverTag: null, unread: {}, ops: {}, visits: {},
     // Modo «armado»: una sala por área del negocio, con las tareas del plan de creación.
     mode: 'operacion', realOffice: null,
   };
@@ -645,6 +645,13 @@
       chip.textContent = state.catalog.skills[skill] ? state.catalog.skills[skill].label : skill;
       return chip;
     }));
+    if (room.role === 'ventas') {
+      const publicationId = sitePublication();
+      if (publicationId) {
+        $('roomSkills').append(el('span', null, visitsChip(publicationId)));
+        loadVisits(publicationId, () => { if (state.selected === key) select(key); });
+      }
+    }
     renderEvents($('roomEvents'), state.events.filter(e => e.room_key === key).slice(-8));
   }
   $('closeRoom').addEventListener('click', () => select(null));
@@ -965,6 +972,13 @@
   // En vivo: operaciones en marcha con sus pasos y un registro tipo consola.
   function pcLive(room) {
     const intro = el('p', 'pc-desc', roleOf(room).desc);
+    if (room.role === 'ventas') {
+      const publicationId = sitePublication();
+      if (publicationId) {
+        intro.append(el('br'), el('small', null, visitsChip(publicationId)));
+        loadVisits(publicationId, () => { if (pc.dialog.open && pc.key === room.key && pc.view === 'live') pcRender(); });
+      }
+    }
     const opsTitle = el('h3', null, 'Operaciones en marcha');
     const ops = el('div', 'pc-ops'); ops.id = 'pcOps';
     const logTitle = el('h3', null, 'Registro del agente');
@@ -1776,6 +1790,28 @@
   // --- Micrositio en la sala de Diseño --------------------------------------
   // Bot 421 permite mostrar en un iframe solo una vista anónima del micrositio
   // (portada, nombre y descripción). Editar y comprar se abren en otra pestaña.
+  // Visitas recientes al micrositio (sala de Ventas): foto de actividad de los
+  // últimos 5 minutos, no una cuenta en vivo al segundo. Se refresca cada vez
+  // que se mira la sala, con un margen de 20s para no golpear el servidor.
+  const VISITS_TTL = 20000;
+  async function loadVisits(publicationId, after) {
+    const cached = state.visits[publicationId];
+    if (cached && (cached.loading || performance.now() - cached.at < VISITS_TTL)) return;
+    state.visits[publicationId] = Object.assign({}, cached, { loading: true });
+    let count = null;
+    try {
+      const response = await fetch('/api/oficina/visitas?publicacion_id=' + publicationId, { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.success) count = data.visitas_recientes;
+    } catch (_) { /* se reintenta la próxima vez que se mire la sala */ }
+    state.visits[publicationId] = { count, at: performance.now(), loading: false };
+    if (after) after();
+  }
+  function visitsChip(publicationId) {
+    const v = state.visits[publicationId];
+    if (!v || v.count == null) return '👥 visitas recientes: calculando…';
+    return '👥 ' + v.count + (v.count === 1 ? ' persona en el sitio (5 min)' : ' personas en el sitio (5 min)');
+  }
   const site = { publication: null, data: null, loading: false, error: null };
   function sitePublication() {
     const evidence = build.plan && build.plan.operations && build.plan.operations['10'];
