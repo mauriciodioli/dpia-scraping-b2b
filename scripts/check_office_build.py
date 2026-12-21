@@ -140,6 +140,13 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
                 if (document.getElementById('pcTitle').textContent.includes('Inteligencia comercial')) return;
                 document.getElementById('pcClose').click(); } }""")
         expect(pc.locator('#pcTitle')).to_contain_text('Etapa 3 — Inteligencia comercial')
+        # Se abre en la pizarra de la sala: columnas por estado, tareas en el orden del plan.
+        expect(pc.locator('.pc-lane[data-group="done"] [data-operation="13"]')).to_be_visible()
+        expect(pc.locator('.pc-lane[data-group="error"] [data-operation="18"]')).to_contain_text('business_budget_unverified')
+        expect(pc.locator('.pc-lane[data-group="error"] [data-operation="18"]').get_by_role('button', name='Reintentar')).to_be_visible()
+        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['14', '15', '16', '17', '19']
+        page.screenshot(path='/tmp/office-stage-board.png')
+        pc.locator('#pcApps').get_by_role('tab', name='Operaciones').click()
         expect(pc.locator('.pc-task')).to_have_count(7)
         done = pc.locator('[data-operation="13"]')
         expect(done).to_have_attribute('data-group', 'done')
@@ -174,8 +181,30 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
             document.getElementById('pcClose').click(); } }""")
         site = pc.locator('[data-operation="10"]')
         expect(site.get_by_role('link', name='Abrir en «Preparando tu negocio»')).to_have_attribute('href', f'/?office_plan=1&business_schedule={SCHEDULE}#agentPage')
-        expect(site.get_by_role('button')).to_have_count(0)
+        expect(site.get_by_role('button', name='Continuar')).to_have_count(0)
+        # En Creación el orden es el del plan (34 y 35 antes que 10), no el numérico.
+        assert pc.locator('.pc-lane[data-group="pending"] .pc-mini').evaluate_all('n => n.map(x => x.dataset.operation)') == ['7', '8', '9', '34', '35', '10', '36', '11', '12']
         page.locator('#pcClose').click()
+
+        # La pizarra de la pared de cada sala abre su computadora en la vista Pizarra.
+        box = page.locator('#officeCanvas').bounding_box()
+        target = None
+        for y in range(int(box['y']) + 10, int(box['y'] + box['height']) - 10, 12):
+            for x in range(int(box['x']) + 10, int(box['x'] + box['width']) - 10, 12):
+                page.mouse.move(x, y)
+                if page.evaluate("document.getElementById('officeCanvas').title") == 'Abrir la pizarra de Marketing':
+                    target = (x, y)
+                    break
+            if target:
+                break
+        assert target, 'No se encontró la pizarra de Marketing en el plano'
+        page.mouse.click(*target)
+        expect(pc.locator('#pcTitle')).to_contain_text('Etapa 4 — Marketing y lanzamiento')
+        expect(pc.locator('#pcApps [aria-selected="true"]')).to_have_text('Pizarra')
+        expect(pc.locator('.pc-lane[data-group="pending"] .pc-mini')).to_have_count(6)
+        page.screenshot(path='/tmp/office-room-board.png')
+        page.locator('#pcClose').click()
+        page.screenshot(path='/tmp/office-walls.png', clip=box)
 
         # Vuelta a la operación diaria: la oficina guardada del usuario.
         switch.get_by_role('button', name='Operación diaria').click()

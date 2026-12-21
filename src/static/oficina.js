@@ -421,8 +421,15 @@
     const gx = (sy / (TH / 2) + sx / (TW / 2)) / 2, gy = (sy / (TH / 2) - sx / (TW / 2)) / 2;
     return state.layout.find(b => gx >= b.x0 && gx <= b.x1 && gy >= b.y0 && gy <= b.y1);
   }
+  function boardAt(clientX, clientY) {
+    if (state.mode !== 'armado' || use3D) return null;
+    const p = toWorld(clientX, clientY);
+    return state.layout.find(b => inside(b.wallBoard, p)) || null;
+  }
   canvas.tabIndex = 0;
   canvas.addEventListener('click', e => {
+    const board = boardAt(e.clientX, e.clientY);
+    if (board) { select(board.room.key); openPc(board.room.key, 'board'); return; }
     const chat = chatAt(e.clientX, e.clientY);
     if (chat) { closeAgentPop(); select(chat.room.key); openPc(chat.room.key); return; }
     const agent = agentAt(e.clientX, e.clientY);
@@ -434,6 +441,9 @@
     const chat = chatAt(e.clientX, e.clientY);
     const agent = chat ? null : agentAt(e.clientX, e.clientY);
     state.hoverChat = chat ? chat.room.key : null;
+    const board = chat || agent ? null : boardAt(e.clientX, e.clientY);
+    state.hoverBoard = board ? board.room.key : null;
+    if (board) { canvas.style.cursor = 'pointer'; canvas.title = 'Abrir la pizarra de ' + board.room.name; return; }
     state.hoverTag = agent ? agent.room.key : null;
     canvas.style.cursor = chat || agent || roomAt(e.clientX, e.clientY) ? 'pointer' : 'default';
     canvas.title = chat ? 'Abrir la computadora de ' + chat.room.name : agent ? agentName(agent.room) + ' · tocá para cambiarle el nombre' : '';
@@ -445,6 +455,7 @@
     else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) state.focusIndex = (state.focusIndex - 1 + state.layout.length) % state.layout.length;
     else if (e.key === 'Enter' || e.key === ' ') select(state.layout[state.focusIndex].room.key);
     else if (e.key === 'c' || e.key === 'C') openPc(state.layout[state.focusIndex].room.key);
+    else if ((e.key === 'p' || e.key === 'P') && state.mode === 'armado') openPc(state.layout[state.focusIndex].room.key, 'board');
     else if (e.key === 'n' || e.key === 'N') openAgentPop(state.layout[state.focusIndex].room.key);
     else if (e.key === 'Escape') select(null);
     else return;
@@ -1099,6 +1110,9 @@
   };
   const stageOf = {};
   if (PLAN) PLAN.stages.forEach((stage, i) => stage.operations.forEach(([id]) => { stageOf[id] = { stage, index: i }; }));
+  // Orden de cada operación dentro del plan (el mismo del modal), no por número.
+  const ORDER = {};
+  if (PLAN) PLAN.stages.flatMap(stage => stage.operations).forEach(([id], i) => { ORDER[id] = i; });
   const orderedOps = () => PLAN.stages.flatMap(stage => stage.operations.map(([id]) => build.ops[id])).filter(Boolean);
   const boxOf = key => state.layout.find(b => b.room.key === key);
   const shortLabel = text => (text.length > 26 ? text.slice(0, 25) + '…' : text);
@@ -1133,6 +1147,7 @@
       for (let i = 0; i < Math.min(waiting, 10); i++) box(b.x0 + 4.3 + (i % 2) * 0.6, b.y0 + 0.55, 0.45, 0.6, 2, i % 2 ? '#f5f3fc' : '#ffffff', 12 + Math.floor(i / 2) * 2.4);
       return;
     }
+    buildWallBoard(b, t);
     // Una baldosa por tarea de la etapa: gris si todavía no llegó, color según su estado.
     roomOps(b.room).forEach((op, i) => {
       const gx = b.x0 + 1.4 + i * 0.5, gy = b.y1 - 0.6;
@@ -1140,6 +1155,44 @@
       if (op.delivered && op.group === 'active' && !reduceMotion.matches && Math.floor(t / 420) % 2) color = '#2b8fb0';
       poly([iso(gx, gy, 1), iso(gx + 0.38, gy, 1), iso(gx + 0.38, gy + 0.38, 1), iso(gx, gy + 0.38, 1)], color, op.delivered ? '#ffffff' : null);
     });
+  }
+
+  // Pizarra en la pared izquierda: un tablero en miniatura de la sala, ilegible a
+  // propósito. Cada tarea es un bloque que se desliza a su columna cuando cambia.
+  const WALL_LANES = { pending: 0, active: 1, waiting: 1, error: 2, done: 3 };
+  function buildWallBoard(b, t) {
+    const gx = b.x0, gy0 = b.y0 + 0.9, gy1 = b.y0 + 4.6, z0 = 9, z1 = WALL - 3;
+    const hover = state.hoverBoard === b.room.key;
+    poly([iso(gx, gy0, z0), iso(gx, gy1, z0), iso(gx, gy1, z1), iso(gx, gy0, z1)], '#ffffff', hover ? '#ffbb29' : shade(b.room.color, -0.1));
+    if (hover) { ctx.lineWidth = 2.5; ctx.strokeStyle = '#ffbb29'; ctx.stroke(); }
+    const laneW = (gy1 - gy0 - 0.2) / 4;
+    // Encabezados y separadores de columna.
+    ['#b9b2d6', '#40b7d8', '#e5527a', '#2fb67c'].forEach((color, lane) => {
+      // La pared corre de derecha a izquierda en pantalla: se invierte para leer como un tablero.
+      const a = gy0 + 0.1 + (3 - lane) * laneW;
+      poly([iso(gx, a + 0.05, z1 - 4.5), iso(gx, a + laneW - 0.05, z1 - 4.5), iso(gx, a + laneW - 0.05, z1 - 2.5), iso(gx, a + 0.05, z1 - 2.5)], color);
+      if (lane < 3) poly([iso(gx, a - 0.01, z0 + 2), iso(gx, a + 0.01, z0 + 2), iso(gx, a + 0.01, z1 - 5.5), iso(gx, a - 0.01, z1 - 5.5)], '#ddd8ee');
+    });
+    const slots = [0, 0, 0, 0];
+    const step = reduceMotion.matches ? 1 : 0.14;
+    for (const op of roomOps(b.room)) {
+      const lane = WALL_LANES[op.group] ?? 0, slot = slots[lane]++;
+      const target = { lane, slot };
+      op.wall = op.wall ? { lane: op.wall.lane + (target.lane - op.wall.lane) * step, slot: op.wall.slot + (target.slot - op.wall.slot) * step } : target;
+      const a = gy0 + 0.1 + (3 - op.wall.lane) * laneW + 0.07, w = laneW - 0.14;
+      const top = z1 - 6.5 - op.wall.slot * 3.1, bottom = top - 2.4;
+      if (bottom < z0 + 1) continue;
+      let color = GROUP_COLOR[op.group];
+      const recent = op.changedAt && performance.now() - op.changedAt < 2500;
+      if ((op.group === 'active' || recent) && !reduceMotion.matches && Math.floor(t / 380) % 2) color = shade(color, 0.35);
+      poly([iso(gx, a, bottom), iso(gx, a + w, bottom), iso(gx, a + w, top), iso(gx, a, top)], color);
+      // Garabato ilegible: el «texto» de la tarjeta.
+      const scribble = 0.25 + seeded(op.id) * 0.55;
+      poly([iso(gx, a + 0.06, top - 1.3), iso(gx, a + 0.06 + w * scribble, top - 1.3), iso(gx, a + 0.06 + w * scribble, top - 0.8), iso(gx, a + 0.06, top - 0.8)], 'rgba(23,19,46,.45)');
+    }
+    const corners = [iso(gx, gy0, z0), iso(gx, gy1, z0), iso(gx, gy1, z1), iso(gx, gy0, z1)];
+    const xs = corners.map(p => p.x), ys = corners.map(p => p.y);
+    b.wallBoard = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   }
 
   function along(path, p) {
@@ -1326,7 +1379,7 @@
       if (card.parentNode === list) continue;
       const before = card.isConnected && card.getBoundingClientRect();
       const focused = document.activeElement === card;
-      const next = Array.from(list.children).find(item => Number(item.dataset.id) > op.id);
+      const next = Array.from(list.children).find(item => ORDER[item.dataset.id] > ORDER[op.id]);
       list.insertBefore(card,next || null);
       if (focused) card.focus({preventScroll:true});
       if (before && !reduceMotion.matches) {
@@ -1362,7 +1415,7 @@
       const info = PLAN.statusOf(plan, id), prev = build.ops[id];
       const op = Object.assign(prev || { id, label, stage, delivered: false }, info, { group: PLAN.group(info.status) });
       build.ops[id] = op;
-      if (!first && prev && prev.lastStatus !== op.status) changes.push(op);
+      if (!first && prev && prev.lastStatus !== op.status) { changes.push(op); op.changedAt = performance.now(); op.changedFrom = prev.lastStatus; }
       op.lastStatus = op.status;
       const carried = build.couriers.some(c => c.op === op);
       if (op.group === 'pending') {
@@ -1467,11 +1520,53 @@
     renderEvents($('roomEvents'), state.events.filter(e => e.room_key === room.key).slice(-8));
   }
 
-  const BUILD_APPS = [['ops', 'Operaciones', 'live'], ['log', 'Registro', 'results']];
+  const BUILD_APPS = [['board', 'Pizarra', 'results'], ['ops', 'Operaciones', 'live'], ['log', 'Cambios', 'chat']];
+  const PC_LANES = [['pending', 'Pendientes'], ['active', 'En curso'], ['waiting', 'Esperando datos'], ['error', 'Con error'], ['done', 'Listas']];
+
+  // Pizarra de la sala en la computadora: las tareas de esta etapa, en el orden
+  // del plan, por columna de estado. La última que cambió queda resaltada.
+  function buildPcBoard(room, ops) {
+    const last = ops.filter(op => op.changedAt).sort((a, b) => b.changedAt - a.changedAt)[0];
+    const parts = [el('p', 'pc-desc', last
+      ? 'Último cambio: #' + last.id + ' ' + last.label + ' · ' + (PLAN.labels[last.changedFrom] || 'Pendiente') + ' → ' + (PLAN.labels[last.status] || last.status)
+      : 'Las tareas de esta sala, en el orden del plan. Se mueven de columna cuando Agents las actualiza.')];
+    const lanes = el('div', 'pc-lanes');
+    for (const [group, title] of PC_LANES) {
+      const items = ops.filter(op => op.group === group);
+      const lane = el('section', 'pc-lane');
+      lane.dataset.group = group;
+      const head = el('h4', null, title);
+      head.append(el('span', null, String(items.length)));
+      lane.append(head);
+      for (const op of items) {
+        const card = el('article', 'pc-mini' + (op === last && performance.now() - op.changedAt < 15000 ? ' changed' : ''));
+        card.dataset.operation = String(op.id);
+        const open = el('button', 'pc-mini-title');
+        open.type = 'button';
+        open.append(el('span', null, '#' + op.id), document.createTextNode(' ' + op.label));
+        open.title = 'Ver el detalle de esta operación';
+        open.addEventListener('click', () => {
+          pc.view = 'ops'; buildPcRender(pcRoom());
+          const target = $('pcView').querySelector('.pc-task[data-operation="' + op.id + '"]');
+          if (target) { target.tabIndex = -1; target.focus({ preventScroll: true }); target.scrollIntoView({ block: 'center' }); }
+        });
+        card.append(open);
+        const error = build.errors.get(op.id) || op.error;
+        if (error) card.append(el('small', 'pc-mini-error', error));
+        const actions = buildActions(op);
+        if (actions.childNodes.length) card.append(actions);
+        lane.append(card);
+      }
+      if (!items.length) lane.append(el('p', 'pc-lane-empty', '—'));
+      lanes.append(lane);
+    }
+    parts.push(lanes);
+    return parts;
+  }
   function buildOpenPc(room, view) {
     const changed = pc.key !== room.key;
     pc.key = room.key;
-    pc.view = view && BUILD_APPS.some(a => a[0] === view) ? view : (changed || !BUILD_APPS.some(a => a[0] === pc.view) ? 'ops' : pc.view);
+    pc.view = view && BUILD_APPS.some(a => a[0] === view) ? view : (changed || !BUILD_APPS.some(a => a[0] === pc.view) ? (room.stage == null ? 'ops' : 'board') : pc.view);
     $('pcApps').replaceChildren(...BUILD_APPS.map(([id, label, icon]) => {
       const button = el('button');
       button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.view = id;
@@ -1512,6 +1607,13 @@
     else if (Array.isArray(evidence.waiting_for) && evidence.waiting_for.length) card.append(el('p', 'pc-note', 'Espera: ' + waitingText(evidence.waiting_for)));
     if (typeof evidence.text === 'string' && evidence.text.trim()) card.append(buildDetails('Ver resultado', evidence.text));
     if (typeof evidence.request_preview === 'string' && evidence.request_preview.trim()) card.append(buildDetails('Ver solicitud a Agents', evidence.request_preview));
+    const actions = buildActions(op);
+    if (actions.childNodes.length) card.append(actions);
+    return card;
+  }
+
+  function buildActions(op) {
+    const evidence = op.evidence || {};
     const may = (evidence.can_continue ?? (op.content && op.content.can_continue) ?? (op.task && op.task.can_continue)) === true;
     const actions = el('div', 'pc-task-actions');
     if (build.submissions.has(op.id)) {
@@ -1532,8 +1634,7 @@
       button.addEventListener('click', () => buildContinue(op));
       actions.append(button);
     }
-    if (actions.childNodes.length) card.append(actions);
-    return card;
+    return actions;
   }
 
   function buildPcRender(room) {
@@ -1559,6 +1660,12 @@
         return li;
       }) : [el('li', 'idle', '> todavía no hubo cambios en esta sala_')]));
       view.replaceChildren(el('p', 'pc-desc', 'Cambios de estado desde que abriste la oficina.'), log);
+      return;
+    }
+    if (pc.view === 'board') {
+      const scroll = view.querySelector('.pc-lanes') ? view.scrollTop : 0;
+      view.replaceChildren(...(build.loaded ? buildPcBoard(room, ops) : [el('p', 'pc-note', 'Cargando el plan de tu negocio…')]));
+      view.scrollTop = scroll;
       return;
     }
     const intro = el('p', 'pc-desc', room.stage == null
