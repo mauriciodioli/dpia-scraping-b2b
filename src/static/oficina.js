@@ -1264,6 +1264,7 @@
   function showBoard(key, trigger) {
     boardTrigger = trigger;
     $('boardRoom').value = key;
+    $('boardNotice').textContent = 'Agents actualiza las tarjetas automáticamente. Tocá una para ver sus detalles.';
     $('showBoard').hidden = $('roomBoard').hidden = true;
     canvas.inert = true;
     $('officeHint').hidden = true;
@@ -1271,6 +1272,8 @@
     $('taskBoard').hidden = false;
     renderBoard();
     $('boardRoom').focus();
+    $('boardLanes').scrollLeft = 0;
+    for (const {list} of columns.values()) list.scrollTop = 0;
   }
 
   function hideBoard(refocus = false) {
@@ -1318,7 +1321,8 @@
       if (card.parentNode === list) continue;
       const before = card.isConnected && card.getBoundingClientRect();
       const focused = document.activeElement === card;
-      list.prepend(card);
+      const next = Array.from(list.children).find(item => Number(item.dataset.id) > op.id);
+      list.insertBefore(card,next || null);
       if (focused) card.focus({preventScroll:true});
       if (before && !reduceMotion.matches) {
         const after = card.getBoundingClientRect();
@@ -1340,7 +1344,7 @@
     if (state.mode !== 'armado') return;
     const ops = orderedOps(), count = g => ops.filter(op => op.group === g).length;
     $('mContacts').textContent = count('done'); $('mSales').textContent = count('active');
-    $('mPayments').textContent = count('error'); $('mAlerts').textContent = ops.filter(op => !op.delivered).length;
+    $('mPayments').textContent = count('error'); $('mAlerts').textContent = count('pending');
   }
 
   function buildApply(plan) {
@@ -1356,7 +1360,10 @@
       if (!first && prev && prev.lastStatus !== op.status) changes.push(op);
       op.lastStatus = op.status;
       const carried = build.couriers.some(c => c.op === op);
-      if (op.group !== 'pending' && !op.delivered && !carried) {
+      if (op.group === 'pending') {
+        op.delivered = false;
+        if (carried) build.couriers = build.couriers.filter(c => c.op !== op);
+      } else if (!op.delivered && !carried) {
         if (state.mode === 'armado' && !first) buildSpawn(op, 0); else if (state.mode !== 'armado') op.delivered = true;
       } else if (op.delivered && !carried && changes.includes(op)) {
         build.flash[op.stage.key] = { text: GROUP_FLASH[op.group], color: GROUP_COLOR[op.group], until: performance.now() + 2600 };
@@ -1366,8 +1373,9 @@
     if (first && state.mode === 'armado') { buildDistribute(); buildLog(null, buildSummary()); }
     buildMetrics();
     renderBoard();
-    if (changes.length && !$('taskBoard').hidden) {
-      const last = changes[changes.length-1];
+    const filter = $('boardRoom').value;
+    const last = changes.filter(op => !filter || filter === 'recepcion' || filter === op.stage.key).pop();
+    if (last && !$('taskBoard').hidden) {
       $('boardNotice').textContent = '#' + last.id + ' · ' + last.label + ' → ' + PLAN.labels[last.status];
     }
     if (state.mode === 'armado') {

@@ -871,7 +871,12 @@
   const resume=document.createElement('button');resume.type='button';resume.className='action-button';
   resume.textContent='Preparando tu negocio';resume.onclick=()=>openBusiness(false);agentHead.append(resume);
   if(new URLSearchParams(location.search).get('office_plan')==='1'){
-   window.addEventListener('DOMContentLoaded',()=>openBusiness(false),{once:true});
+   window.addEventListener('DOMContentLoaded',async()=>{
+    const me=await window.DPIAAuthReady?.catch(()=>null);
+    if(!me?.authenticated)return;
+    fingerprint=identity();
+    openBusiness(false);
+   },{once:true});
   }
  }
  function reset(){closeBusiness?.(false);businessIntent=false;preview.replaceChildren();loading(false);pendingMessage=null;pendingNode=null;conversation=[];history=[];phase='DRAFT';objective='';initial='';lastReply='';savedPrompt='';taskFields=null;window.DPIAConfirmedObjective=null;messages.replaceChildren();chatInput.value='';fingerprint=identity();render();}

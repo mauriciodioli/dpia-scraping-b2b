@@ -243,3 +243,37 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .pc-task-sending{color:var(--muted);font-size:12px;display:inline-flex;align-items:center;gap:8px}
 .pc-task-sending::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--violet);animation:pc-spin .8s linear infinite}
 @keyframes pc-spin{to{transform:rotate(360deg)}}
+
+/* Pizarra del plan de negocio */
+.of-mode{flex-wrap:wrap}
+#showBoard{background:var(--violet);color:white}
+#roomBoard,#backToMap{border:1px solid var(--line);border-radius:10px;background:white;color:var(--violet);padding:10px 14px;font-weight:700}
+#roomBoard{margin-top:8px;width:100%}
+#taskBoard:not([hidden]){position:absolute;inset:0;z-index:4;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;gap:14px;padding:20px;background:#eeedf6;color:var(--ink)}
+.kan-head,.kan-progress,.kan-lane h3{display:flex;align-items:center;gap:10px}
+.kan-head{flex-wrap:wrap}
+.kan-head h2{margin:0 auto 0 0;font-size:21px;letter-spacing:-.6px}
+.kan-head select{width:auto;max-width:100%;margin:0;border:1px solid #d5d0e7;border-radius:10px;background:white;color:var(--ink);padding:10px;font-size:14px}
+.kan-progress{font-size:13px;font-weight:700}
+.kan-progress progress{flex:1;height:9px;accent-color:#27855e}
+#boardLanes{display:grid;grid-template-columns:repeat(5,minmax(150px,1fr));gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:6px;grid-template-rows:minmax(0,1fr)}
+.kan-lane{display:flex;flex-direction:column;background:#e2e0ed;border-radius:14px;padding:0 7px 8px;scroll-snap-align:start}
+.kan-lane h3{font-size:13px;margin:0;padding:13px 3px;gap:6px;line-height:1.2}
+.kan-lane h3:before{content:'';flex:none;width:9px;height:9px;border-radius:50%;background:var(--tone)}
+.kan-lane h3 span{margin-left:auto;background:#ffffffa8;padding:3px 6px;border-radius:8px}
+.kan-list{overflow-y:auto;scrollbar-width:thin;padding:2px;overscroll-behavior:contain}
+.kan-list:empty:after{content:'Sin tareas';display:block;text-align:center;padding:18px 0;color:#66607c;font-size:13px;border:1px dashed #bbb5d0;border-radius:10px}
+.kan-card{display:grid;gap:8px;text-align:left;width:100%;border:1px solid #dcd9ea;background:white;color:var(--ink);border-radius:11px;padding:12px;margin:0 0 8px;box-shadow:0 2px 3px #2418470a;overflow-wrap:anywhere;line-height:1.37;font-size:13px}
+.kan-card:hover,.kan-card:focus-visible,.pc-task:focus{outline:2px solid var(--violet);outline-offset:-2px}
+.kan-meta{font-size:11px;color:#625b7d;font-weight:600}
+.kan-card small{justify-self:start;background:color-mix(in srgb,var(--tone) 22%,white);font-size:11px;padding:3px 7px;border-radius:6px;font-weight:600}
+.kan-flight{position:fixed;z-index:8;pointer-events:none;box-shadow:0 12px 30px #20184a36}
+#boardNotice{font-size:13px;color:#524969;margin:0}
+@media(max-width:980px){
+  .of-stage:has(#taskBoard:not([hidden])){height:76dvh;min-height:490px}
+  #taskBoard:not([hidden]){padding:12px;gap:10px}
+  #boardLanes{grid-template-columns:repeat(5,minmax(225px,1fr))}
+  .kan-head h2{width:100%;font-size:18px}
+  .kan-head select{flex:1}
+  .kan-list{overscroll-behavior:auto}
+}

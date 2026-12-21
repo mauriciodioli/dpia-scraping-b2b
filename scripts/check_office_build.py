@@ -106,6 +106,19 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(page.locator('#mSales')).to_have_text('1')
         expect(page.locator('#mPayments')).to_have_text('1')
         expect(page.locator('#feed')).to_contain_text('2 de 36 tareas listas')
+        page.locator('#showBoard').click()
+        board = page.locator('#taskBoard')
+        expect(board.locator('.kan-card')).to_have_count(36)
+        expect(board.locator('[data-group="pending"] .kan-card')).to_have_count(32)
+        expect(board.locator('[data-group="error"] [data-id="18"]')).to_be_visible()
+        page.screenshot(path='/tmp/office-kanban.png')
+        page.locator('#boardRoom').select_option(index=4)
+        expect(board.locator('.kan-card')).to_have_count(7)
+        board.locator('[data-id="18"]').click()
+        expect(page.locator('#pcView [data-operation="18"]')).to_be_focused()
+        page.locator('#pcClose').click()
+        page.locator('#backToMap').click()
+        expect(board).to_be_hidden()
         page.wait_for_timeout(500)
         page.screenshot(path='/tmp/office-build.png')
 
@@ -141,6 +154,18 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         page.screenshot(path='/tmp/office-build-pc.png')
         page.locator('#pcClose').click()
 
+        page.locator('#showBoard').click()
+        expect(board.locator('[data-group="active"] [data-id="18"]')).to_be_visible()
+        expect(board.locator('[data-id="18"]')).to_have_count(1)
+        plan['operations']['18'] = {'state': 'WAITING_DEPENDENCY'}
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(board.locator('[data-group="waiting"] [data-id="18"]')).to_be_visible(timeout=9000)
+        page.set_viewport_size({'width': 390, 'height': 820})
+        expect(board.locator('#boardRoom')).to_be_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('#backToMap').click()
+        page.set_viewport_size({'width': 1280, 'height': 860})
+
         # El micrositio (10) no se continúa desde la oficina: se abre el modal.
         page.evaluate("""() => { const c = document.getElementById('officeCanvas'); c.focus();
           for (let i = 0; i < 7; i++) { c.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight'}));
@@ -148,7 +173,7 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
             if (document.getElementById('pcTitle').textContent.includes('Creación')) return;
             document.getElementById('pcClose').click(); } }""")
         site = pc.locator('[data-operation="10"]')
-        expect(site.get_by_role('link', name='Abrir en «Preparando tu negocio»')).to_have_attribute('href', '/#agentPage')
+        expect(site.get_by_role('link', name='Abrir en «Preparando tu negocio»')).to_have_attribute('href', f'/?office_plan=1&business_schedule={SCHEDULE}#agentPage')
         expect(site.get_by_role('button')).to_have_count(0)
         page.locator('#pcClose').click()
 
@@ -189,5 +214,6 @@ def test_without_a_business_the_office_stays_as_before():
         expect(page.locator('#modeBadge')).to_have_text('Demostración')
         page.wait_for_timeout(800)
         expect(page.locator('#modeSwitch')).to_be_hidden()
+        expect(page.locator('#showBoard')).to_be_hidden()
         assert errors == []
         browser.close()
