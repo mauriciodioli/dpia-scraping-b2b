@@ -135,13 +135,16 @@
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
 
-  function bubble(x, y, text, color) {
+  function bubble(x, y, text, color, signLeft) {
     ctx.font = '700 12px Inter, "Segoe UI", Arial, sans-serif';
     const w = ctx.measureText(text).width + 18, h = 24;
+    const tip = x;
+    x = Math.min(x, signLeft - w/2 - 5);
+    const tail = Math.min(tip,x+w/2-10);
     roundRect(x - w / 2, y - h - 10, w, h, 10);
     ctx.fillStyle = '#ffffff'; ctx.fill();
     ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x - 5, y - 10); ctx.lineTo(x, y - 2); ctx.lineTo(x + 5, y - 10); ctx.closePath();
+    ctx.beginPath(); ctx.moveTo(tail - 5, y - 10); ctx.lineTo(tip, y - 2); ctx.lineTo(tail + 5, y - 10); ctx.closePath();
     ctx.fillStyle = '#ffffff'; ctx.fill();
     ctx.fillStyle = '#17132e'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(text, x, y - h / 2 - 10);
@@ -174,6 +177,61 @@
     });
   }
 
+  // Una misma superficie pintada para la pared 2D y la textura de Three.js.
+  function paintSign(name) {
+    const board = document.createElement('canvas');
+    board.width = 768;
+    board.height = 192;
+    const g = board.getContext('2d');
+    const wood = g.createLinearGradient(0,0,0,192);
+    wood.addColorStop(0,'#ffe0a6');
+    wood.addColorStop(.55,'#eec18b');
+    wood.addColorStop(1,'#ce9157');
+    g.fillStyle = wood;
+    g.fillRect(0,0,768,192);
+    g.strokeStyle = '#78401d25';
+    for (let i=0; i<42; i++) {
+      const y = i*4.6;
+      g.lineWidth = 1+i%3;
+      g.beginPath();
+      g.moveTo(0,y);
+      g.bezierCurveTo(210,y+10*Math.sin(i),530,y-9,768,y+5*Math.cos(i));
+      g.stroke();
+    }
+    g.strokeStyle = '#754723';
+    g.lineWidth = 9;
+    g.strokeRect(4,4,760,184);
+    g.fillStyle = '#15100b';
+    g.font = 'bold 112px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const text = name.trim() || 'Sala';
+    const spaces = [...text.matchAll(/ /g)].map(match => match.index);
+    const space = spaces.sort((a,b) => Math.abs(a-text.length/2)-Math.abs(b-text.length/2))[0];
+    if (space && g.measureText(text).width > 940) {
+      g.font = 'bold 78px Arial, sans-serif';
+      g.fillText(text.slice(0,space),384,58,704);
+      g.fillText(text.slice(space+1),384,138,704);
+    } else g.fillText(text,384,100,704);
+    return board;
+  }
+
+  function wallSign(b) {
+    if (!b.sign) b.sign = paintSign(b.room.name);
+    const anchor = iso(b.x0+.45,b.y0,WALL);
+    ctx.save();
+    ctx.translate(anchor.x,anchor.y);
+    ctx.transform(1,.5,0,1,0,0);
+    ctx.strokeStyle = '#45392f';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([2,1]);
+    for (const x of [9,67]) {
+      ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,8); ctx.stroke();
+    }
+    ctx.drawImage(b.sign,0,7,76,21);
+    ctx.restore();
+  }
+
   function drawRoom(b, t) {
     const color = roleOf(b.room).color;
     // Piso con baldosas
@@ -186,6 +244,7 @@
     poly([iso(b.x0, b.y0), iso(b.x0, b.y1), iso(b.x0, b.y1, WALL), iso(b.x0, b.y0, WALL)], shade(color, 0.4));
     poly([iso(b.x0, b.y0, WALL), iso(b.x1, b.y0, WALL), iso(b.x1, b.y0, WALL + 4), iso(b.x0, b.y0, WALL + 4)], shade(color, -0.2));
     poly([iso(b.x0, b.y0, WALL), iso(b.x0, b.y1, WALL), iso(b.x0, b.y1, WALL + 4), iso(b.x0, b.y0, WALL + 4)], shade(color, -0.3));
+    wallSign(b);
     // Ventana
     poly([iso(b.x0 + 3.6, b.y0, 16), iso(b.x0 + 5.2, b.y0, 16), iso(b.x0 + 5.2, b.y0, 36), iso(b.x0 + 3.6, b.y0, 36)], '#bfe6f5', '#ffffff');
 
@@ -203,7 +262,7 @@
     const idleBlink = !reduceMotion.matches && Math.floor(t / 1100 + b.x0 + b.y0) % 3 === 0;
     const screen = busy ? (Math.floor(t / 180) % 2 ? '#40b7d8' : '#2b2b3d') : (idleBlink ? '#3a3a6a' : '#2b2b3d');
     box(b.x0 + 3, b.y0 + 1.75, 0.9, 0.18, 14, screen, 16);
-    b.chatAnchor = iso(b.x0 + 3.45, b.y0 + 1.84, 34);
+    b.chatAnchor = iso(b.x0 + 4.65, b.y0 + 1.45, 28);
     b.busy = busy;
     const head = person(b.x0 + 3.45, b.y0 + 3.6, color, t, busy);
     b.personBase = iso(b.x0 + 3.45, b.y0 + 3.6);
@@ -308,19 +367,27 @@
     const color = roleOf(b.room).color;
     if (state.mode !== 'armado') nameTag(b, color);
     if (b.chatAnchor) miniChat(b, color, t);
-    if (b.bubble) bubble(b.bubble.x, b.bubble.y, b.bubble.text, b.bubble.color);
+    if (b.bubble) {
+      const left = use3D ? iso(b.x0+1.37,b.y0+.25) : iso(b.x0+.45,b.y0);
+      bubble(b.bubble.x, b.bubble.y, b.bubble.text, b.bubble.color, left.x);
+    }
     const selected = state.selected === b.room.key;
     const focused = state.layout[state.focusIndex] === b;
-    const front = use3D ? iso(b.x1 - 1.25, b.y1 - .85, 10) : iso(b.x1, b.y1);
-    ctx.font = '800 13px Inter, "Segoe UI", Arial, sans-serif';
-    const label = b.room.name + (state.mode === 'armado' ? buildCounter(b.room) : ''), w = ctx.measureText(label).width + 22;
-    roundRect(front.x - w / 2, front.y + 8, w, 24, 12);
-    ctx.fillStyle = selected ? color : '#17132e'; ctx.fill();
-    if (focused && document.activeElement === canvas) { ctx.strokeStyle = '#ffbb29'; ctx.lineWidth = 3; ctx.stroke(); }
-    ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(label, front.x, front.y + 20);
-    if (selected) {
-      ctx.strokeStyle = color; ctx.lineWidth = 3;
+    if (state.mode === 'armado') {
+      const front = iso(b.x1,b.y1);
+      const counter = buildCounter(b.room).trim().replace(/^· /,'');
+      if (counter) {
+        ctx.font = 'bold 13px Arial, sans-serif';
+        const width = ctx.measureText(counter).width + 16;
+        roundRect(front.x-width/2,front.y+6,width,22,10);
+        ctx.fillStyle = '#17132e'; ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(counter,front.x,front.y+17);
+      }
+    }
+    const keyboardFocus = focused && document.activeElement === canvas;
+    if (selected || keyboardFocus) {
+      ctx.strokeStyle = keyboardFocus ? '#ffbb29' : color; ctx.lineWidth = 3;
       ctx.beginPath();
       [iso(b.x0, b.y0), iso(b.x1, b.y0), iso(b.x1, b.y1), iso(b.x0, b.y1)].forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
       ctx.closePath(); ctx.stroke();
@@ -338,6 +405,8 @@
         b.busy = active?.until > t;
         b.chatAnchor = iso(b.x0 + 3, b.y0 + 2.35, 44);
         b.chatAnchor.x += 52;
+        const signBottom = iso(b.x0+3.53,b.y0+.25,64);
+        b.chatAnchor.y = Math.max(b.chatAnchor.y,signBottom.y+59);
         b.personBase = iso(b.x0 + 3, b.y0 + 2.35);
         const {x,y} = b.personBase;
         b.personRect = {x:x-19, y:y-94, w:38, h:96};
@@ -366,8 +435,8 @@
     angle = Math.PI/4;
     adjustView(0,1/zoom);
   }
-  import('./office-scene.js?v=1').then(({createOffice}) => {
-    scene = createOffice(canvas);
+  import('./office-scene.js?v=2').then(({createOffice}) => {
+    scene = createOffice(canvas, paintSign);
     $('sceneTools').hidden = false;
     $('turnLeft').onclick = () => adjustView(-.15,1);
     $('turnRight').onclick = () => adjustView(.15,1);

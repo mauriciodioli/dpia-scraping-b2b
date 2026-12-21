@@ -1,6 +1,6 @@
 import * as T from './vendor/three/build/three.module.min.js';
 
-export function createOffice(canvas) {
+export function createOffice(canvas, paintSign) {
   const renderer = new T.WebGLRenderer({ alpha:true, antialias:true });
   const layer = renderer.domElement;
   layer.className = 'office-render';
@@ -44,8 +44,32 @@ export function createOffice(canvas) {
         ['#1a6149','#39845b','#80a95a'][i%3],0,-a,-.25-i*.065);
     }
   }
+  const signs = [];
+  const face = new T.PlaneGeometry(2.12,.54);
+  const link = new T.TorusGeometry(.026,.008,5,10);
+  function wallSign(b) {
+    // All parts use room coordinates, with the printed face parallel to the back wall.
+    const x = 2.45, y = 1.94;
+    box(x,y,.19,2.16,.58,.1,'#915531');
+    for (const side of [-1,1]) {
+      const hook = x+side*.84;
+      ball(hook,2.42,.19,.085,.085,.09,ink);
+      for (let i=0;i<5;i++) {
+        part(link,hook,2.4-i*.043,.19,1,1.34,1,0,i%2 ? 1.05 : 0,0,'#554334');
+      }
+    }
+    const map = new T.CanvasTexture(paintSign(b.room.name));
+    map.colorSpace = T.SRGBColorSpace;
+    map.anisotropy = Math.min(8,renderer.capabilities.getMaxAnisotropy());
+    const sign = new T.Mesh(face,new T.MeshBasicMaterial({map}));
+    sign.position.set(b.x0+x,y,b.y0+.245);
+    sign.name = 'roomSign-' + b.room.key;
+    scene.add(sign);
+    signs.push(sign);
+  }
   function room(b,i,accent) {
     origin=b;
+    wallSign(b);
     const role=b.room.role, executive=role==='gerencia', reception=role==='recepcion';
     const wood=executive?'#714431':oak;
     box(3,-.17,3,6.06,.3,6.06,'#484055');
@@ -149,6 +173,12 @@ export function createOffice(canvas) {
     actors.push({hands,led,accent,key:b.room.key});
   }
   function rebuild(layout,roleOf) {
+    for (const sign of signs) {
+      scene.remove(sign);
+      sign.material.map.dispose();
+      sign.material.dispose();
+    }
+    signs.length = 0;
     for(const batch of batches.values()){scene.remove(batch.mesh);batch.mesh.dispose();}
     batches.clear(); actors.length=0;
     layout.forEach((b,i)=>room(b,i,roleOf(b.room).color));
@@ -169,7 +199,7 @@ export function createOffice(canvas) {
   }
   return {layer,render(state,canvas,angle,roleOf,t,reduced){
     if(!state.layout.length)return;
-    const key=JSON.stringify(state.layout.map(b=>[b.room.key,b.room.role,b.x0,b.y0]));
+    const key=JSON.stringify(state.layout.map(b=>[b.room.key,b.room.role,b.room.name,b.x0,b.y0]));
     const changed=key!==signature;
     if(changed){rebuild(state.layout,roleOf);signature=key;}
     const {scale,ox,oy}=state.view, unit=scale*32*Math.SQRT2;
