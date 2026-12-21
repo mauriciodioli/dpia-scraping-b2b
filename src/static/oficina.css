@@ -7,8 +7,9 @@ button{cursor:pointer}
 button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 .of-top{display:flex;align-items:center;gap:20px;padding:14px 24px;background:#17132e;color:#fff;border-bottom:1px solid #2c2550;flex-wrap:wrap}
 .of-brand img{height:34px;display:block}
-.of-title h1{margin:0;font-size:22px;letter-spacing:-.6px}
+.of-title h1{margin:0;font-size:22px;letter-spacing:-.6px;display:flex;align-items:center;gap:10px}
 .of-title p{margin:0;color:#bdb5e0;font-size:13px}
+.of-product-tag{background:var(--violet);color:#fff;font-size:11px;font-weight:800;letter-spacing:.3px;padding:3px 9px;border-radius:12px;cursor:help}
 .of-mode{margin-left:auto;display:flex;align-items:center;gap:10px}
 .of-badge{background:var(--gold);color:var(--ink);font-weight:800;font-size:12px;padding:6px 12px;border-radius:20px}
 .of-badge.live{background:#2fb67c;color:#fff}
