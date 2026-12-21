@@ -4,10 +4,14 @@ from google.oauth2 import id_token
 from google.auth.exceptions import GoogleAuthError
 from functools import partial
 import requests
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+import logging
+
+from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from model.usuario import Usuario
 from utils.db import db
+
+logger = logging.getLogger(__name__)
 
 
 class AuthError(Exception):
@@ -81,8 +85,16 @@ def persist_google_user(info):
             db.session.rollback()
             if attempt:
                 raise AuthError("No se pudo guardar el usuario. Reintentá.", 503) from None
-        except SQLAlchemyError:
+        except DBAPIError as exc:
             db.session.rollback()
+            # Conexión caída (MySQL la cerró por inactividad): se reintenta una vez con una conexión nueva.
+            if exc.connection_invalidated and not attempt:
+                continue
+            logger.warning("Google login: no se pudo guardar el usuario (%s)", type(exc.orig or exc).__name__)
+            raise AuthError("No se pudo guardar el usuario. Reintentá.", 503) from None
+        except SQLAlchemyError as exc:
+            db.session.rollback()
+            logger.warning("Google login: no se pudo guardar el usuario (%s)", type(exc).__name__)
             raise AuthError("No se pudo guardar el usuario. Reintentá.", 503) from None
         except AuthError:
             db.session.rollback()

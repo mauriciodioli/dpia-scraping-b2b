@@ -66,6 +66,12 @@ DEBUG = os.environ.get("FLASK_ENV", "development") != "production"
 # Flask-SQLAlchemy lee específicamente SQLALCHEMY_DATABASE_URI
 SQLALCHEMY_DATABASE_URI = DATABASE_CONNECTION_URI
 SQLALCHEMY_TRACK_MODIFICATIONS = False
+# MySQL corta las conexiones que quedan inactivas. Sin verificarlas, la primera consulta después
+# de un rato sin uso falla (por ejemplo, al guardar el usuario en el login con Google).
+SQLALCHEMY_ENGINE_OPTIONS = {
+    "pool_pre_ping": True,
+    "pool_recycle": int(os.environ.get("DB_POOL_RECYCLE", "280")),
+}
 
 # Server-side DPIA catalogs (never rendered into templates).
 SCRAPEADOR_SERVICE_KEY = os.environ.get("SCRAPEADOR_SERVICE_KEY", "")
