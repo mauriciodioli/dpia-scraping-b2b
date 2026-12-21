@@ -344,3 +344,18 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   #walkPanel :is(button,select){font-size:12px;padding:7px 9px}
   .walk-dock{padding:8px}
 }
+/* Visita a la sala en pantallas chicas: el escenario ocupa la pantalla y los controles quedan sobre la barra de navegación. */
+@media(max-width:980px){
+  .of-stage:has(#walkPanel:not([hidden])){height:calc(100dvh - 8px);min-height:460px}
+  .of-stage:has(#walkPanel:not([hidden])) #officeCanvas{height:100%;min-height:0}
+  .walk-dock{bottom:calc(92px + env(safe-area-inset-bottom));max-width:calc(100% - 16px)}
+  .walk-bar{top:8px;left:8px}
+  .walk-dock small{text-align:center;font-size:11px}
+}
+@media(max-width:540px){
+  .walk-dock{width:calc(100% - 16px);gap:4px}
+  .walk-dock strong{font-size:14px}
+  #walkInside:not([hidden]){display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;width:100%}
+  #walkInside button{padding:7px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .of-agent-pop{width:min(280px,calc(100% - 16px))}
+}

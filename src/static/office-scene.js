@@ -21,6 +21,15 @@ export function createOffice(canvas, paintSign) {
   const luminous = new T.MeshBasicMaterial();
   const glass = new T.MeshPhongMaterial({transparent:true,opacity:.32,depthWrite:false,shininess:90});
   const batches = new Map(), actors = [], boards = [];
+  // Zonas tocables en la visita a una sala: agente, pizarra y computadora.
+  const hits = [], hitMaterial = new T.MeshBasicMaterial({visible:false});
+  let chatWorld = null;
+  function hit(kind,b,x,y,z,w,h,d){
+    const m=new T.Mesh(cube,hitMaterial);
+    m.position.set(b.x0+x,y,b.y0+z);m.scale.set(w,h,d);m.updateMatrixWorld();
+    m.userData.hit={kind,key:b.room.key};
+    scene.add(m);hits.push(m);
+  }
   const boardPlane = new T.PlaneGeometry(1,1);
   let signature, origin, last = -Infinity;
   const ink='#293040', brass='#c18a48', oak='#bf8659', white='#f6efe3';
@@ -162,6 +171,12 @@ export function createOffice(canvas, paintSign) {
       box(x,my,3.515,mw-.07,mh-.09,.018,'#83ecff',0,0,0,luminous);
       box(x,my+.05,3.624,.13,.06,.01,'#c7cfdf');
     }
+    if(inside){
+      for(const x of monitors) hit('pc',b,x,my,3.57,mw+.12,mh+.3,.32);
+      hit('person',b,3,1.25,2.38,1.05,2.4,1.05);
+      hit('board',b,.27,1.66,2,.12,1.25,2.45);
+      chatWorld=new T.Vector3(b.x0+monitors[0],my+mh/2+.16,b.y0+3.55);
+    }
     const led=box(3.22,1.05,3.899,2.72,.036,.018,accent,0,0,0,luminous);
     // Seated operator with separate joints, hair, headset and chair.
     const skin=['#d99b73','#965737','#efbd94','#b67552'][i%4], hair=['#41251e','#261c24','#954e31'][i%3];
@@ -206,6 +221,8 @@ export function createOffice(canvas, paintSign) {
     signs.length = 0;
     for(const batch of batches.values()){scene.remove(batch.mesh);batch.mesh.dispose();}
     for(const board of boards){scene.remove(board.mesh);board.texture.dispose();board.mesh.material.dispose();}
+    for(const m of hits)scene.remove(m);
+    hits.length=0; chatWorld=null;
     batches.clear(); actors.length=0; boards.length=0;
     layout.forEach((b,i)=>room(b,b.index ?? i,roleOf(b.room).color,inside));
     if (inside) {
@@ -237,7 +254,7 @@ export function createOffice(canvas, paintSign) {
     Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r,far:65});
     sun.shadow.camera.updateProjectionMatrix();
   }
-  return {layer,renderer,render(state,canvas,angle,roleOf,t,reduced,paintBoard,inside){
+  return {layer,renderer,get hits(){return hits;},get chatWorld(){return chatWorld;},render(state,canvas,angle,roleOf,t,reduced,paintBoard,inside){
     if(!state.layout.length)return;
     withBoards=Boolean(paintBoard);
     const layout=inside ? [{room:inside.room,index:state.layout.findIndex(b=>b.room.key===inside.room.key),x0:0,y0:0,x1:6,y1:6}] : state.layout;
