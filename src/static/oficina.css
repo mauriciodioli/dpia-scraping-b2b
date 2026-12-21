@@ -407,3 +407,16 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #sellerDays input{margin:0;min-width:0;min-height:34px;padding:3px;font-size:13px}
 #sellerDays input[type=checkbox]{width:16px;accent-color:var(--violet)}
 #sellerDays input:disabled{opacity:.45}
+
+/* Producto según el modo: Agents arma el negocio, Business lo opera día a día. */
+.of-product-tag.business{background:var(--gold);color:var(--ink)}
+.of-switch button{display:inline-flex;flex-direction:column;align-items:center;line-height:1.15;gap:1px}
+.of-switch button small{font-size:10px;font-weight:800;letter-spacing:.4px;opacity:.75;text-transform:uppercase}
+.of-switch button[aria-pressed=true] small{opacity:1;color:var(--violet)}
+.of-switch button[data-mode=operacion][aria-pressed=true] small{color:#a86400}
+
+/* Demostración separada de lo real: franja fija arriba del escenario. */
+.of-demo-banner:not([hidden]){white-space:nowrap;position:absolute;z-index:4;top:0;left:50%;transform:translateX(-50%);margin:0;max-width:calc(100% - 24px);display:flex;gap:8px;align-items:center;background:repeating-linear-gradient(135deg,#ffbb29 0 14px,#ffc847 14px 28px);color:#17132e;font-size:12px;font-weight:600;padding:5px 14px;border-radius:0 0 14px 14px;box-shadow:0 4px 14px #0004;pointer-events:none;text-align:center}
+.of-demo-banner b{font-weight:900;text-transform:uppercase;letter-spacing:.5px}
+.is-demo .scene-tools:not([hidden]),.is-demo .walk-bar{top:38px}
+@media(max-width:540px){.of-demo-banner:not([hidden]){font-size:11px;padding:4px 10px}.is-demo .scene-tools:not([hidden]),.is-demo .walk-bar{top:52px}}

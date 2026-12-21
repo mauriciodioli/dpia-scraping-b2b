@@ -6,19 +6,19 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=24">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=25">
 </head>
 <body>
 <header class="of-top">
   <a class="of-brand" href="/"><img src="/static/branding/logo-dark.png" alt="DPIA"></a>
   <div class="of-title">
-    <h1>Oficina IA <span class="of-product-tag" title="Esta pantalla es la operación de los agentes. Precios, catálogo y presupuestos se arman en DPIA Business.">DPIA Agents</span></h1>
+    <h1>Oficina IA <span id="productTag" class="of-product-tag business" title="Operación diaria: ventas, cobros y presupuestos del negocio ya creado, en DPIA Business.">DPIA Business</span></h1>
     <p>Tu operación de ventas con agentes, funcionando a la vista.</p>
   </div>
   <div class="of-mode">
     <div id="modeSwitch" class="of-switch" role="group" aria-label="Qué mostrar en la oficina" hidden>
-      <button type="button" data-mode="armado" aria-pressed="false">Armado del negocio</button>
-      <button type="button" data-mode="operacion" aria-pressed="true">Operación diaria</button>
+      <button type="button" data-mode="armado" aria-pressed="false"><span>Armado del negocio</span><small>Agents</small></button>
+      <button type="button" data-mode="operacion" aria-pressed="true"><span>Operación diaria</span><small>Business</small></button>
     </div>
     <span id="modeBadge" class="of-badge">Demostración</span>
     <button id="demoToggle" type="button" class="of-ghost" aria-pressed="true">Pausar demo</button>
@@ -27,6 +27,7 @@
 
 <main class="of-layout">
   <section class="of-stage" aria-label="Oficina y flujo de tareas">
+    <p id="demoBanner" class="of-demo-banner" role="status" hidden><b>Demostración</b> Datos de ejemplo, no son de tu negocio</p>
     <section id="taskBoard" hidden aria-labelledby="boardTitle">
       <header class="kan-head">
         <h2 id="boardTitle">Flujo de tareas</h2>
@@ -128,7 +129,7 @@
         </li>
         <li>
           <h3>2. Salas y skills</h3>
-          <p class="of-muted">Cada sala es un agente de DPIA Agents. Ponele nombre, elegí su rol y activá sus skills del catálogo.</p>
+          <p class="of-muted">Cada sala es un agente de la operación diaria de tu negocio en DPIA Business. Ponele nombre, elegí su rol y activá sus skills del catálogo.</p>
           <div id="roomsEditor" class="of-editor"></div>
           <button id="addRoom" type="button" class="of-ghost">+ Agregar sala</button>
           <p class="of-muted">¿Necesitás un skill conectado a tu propio sistema? Lo desarrolla el equipo DPIA a medida.</p>
@@ -208,7 +209,7 @@
         <nav id="pcApps" class="pc-apps" role="tablist" aria-label="Aplicaciones del agente"></nav>
         <section id="pcView" class="pc-view" role="tabpanel"></section>
       </div>
-      <footer class="pc-taskbar"><span>DPIA Agents</span><span id="pcMode"></span><time id="pcClock"></time></footer>
+      <footer class="pc-taskbar"><span id="pcProduct">DPIA Business</span><span id="pcMode"></span><time id="pcClock"></time></footer>
     </div>
   </div>
   <div class="pc-stand" aria-hidden="true"></div>
@@ -221,6 +222,6 @@
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='office-sales.js') }}?v=5"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=31"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=32"></script>
 </body>
 </html>
