@@ -64,7 +64,8 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
 
     html, catalog = office_html()
     office = {'office': {'business_type': 'tienda', 'saved': True, 'revision': 1, 'rooms': [
-        {'key': 'recepcion', 'name': 'Recepción', 'role': 'recepcion', 'skills': []}]}}
+        {'key': 'recepcion', 'name': 'Recepción', 'role': 'recepcion', 'skills': []},
+        {'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': []}]}}
     plan = {'schedule': {'id': SCHEDULE}, 'job': {'state': 'RUNNING'}, 'tasks': [], 'operations': {
         '1': {'state': 'COMPLETED', 'text': 'Objetivo interpretado'},
         '2': {'state': 'RUNNING'},
@@ -294,6 +295,13 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(pc.get_by_text('Del armado')).to_have_count(0)
         pc.locator('#pcApps').get_by_role('tab', name='Pizarra').click()
         expect(pc.get_by_text('Del armado: tareas de diseño y micrositio')).to_be_visible()
+        page.locator('#pcClose').click()
+        # Precios y presupuestos no tiene sala propia en el día a día: sus tareas
+        # (#16/#18) se ven en Ventas, para que el usuario sepa dónde entrar.
+        open_board('Ventas')
+        expect(pc.get_by_text('Del armado: tareas de ventas y cobros y precios y presupuestos')).to_be_visible()
+        expect(pc.locator('.pc-day-build [data-operation="18"]')).to_be_visible()
+        expect(pc.locator('.pc-day-build [data-operation="16"]')).to_be_visible()
         page.locator('#pcClose').click()
         # En la operación diaria cada sala también tiene su pizarra y abre su computadora.
         page.screenshot(path='/tmp/office-daily.png')
