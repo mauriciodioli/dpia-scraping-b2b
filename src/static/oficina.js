@@ -15,13 +15,14 @@
   } : ({ x: (gx - gy) * TW / 2, y: (gx + gy) * TH / 2 - z });
 
   const ROLE_KINDS = {
-    recepcion: ['atencion'], ventas: ['calificacion', 'derivacion', 'venta'], cobranzas: ['link_pago', 'cobro'],
+    recepcion: ['atencion'], ventas: ['calificacion', 'derivacion', 'presupuesto', 'venta'], cobranzas: ['link_pago', 'cobro'],
     auditoria: ['auditoria', 'alerta'], pedidos: ['pedido'], soporte: ['atencion'], agenda: ['turno'], gerencia: [], diseno: [],
   };
   const DEMO_TEXT = {
     atencion: ['Respondió por WhatsApp a un interesado', 'Contestó dudas sobre el plan familiar', 'Dio la bienvenida a un contacto nuevo'],
     calificacion: ['Calificó un interesado: listo para comprar', 'Detectó un interesado con presupuesto'],
     derivacion: ['Derivó una venta caliente a un vendedor', 'Pasó la conversación a un humano'],
+    presupuesto: ['Armó un presupuesto para un cliente nuevo', 'Envió un presupuesto a un cliente'],
     venta: ['Se cerró una venta del plan individual', 'Venta confirmada por el vendedor'],
     link_pago: ['Envió el link de pago del micrositio', 'Reenvió el link de pago a un cliente'],
     cobro: ['Se acreditó un pago con link', 'Cobro registrado del primer mes'],
@@ -31,7 +32,7 @@
     turno: ['Agendó un turno para mañana', 'Reprogramó una cita'],
   };
   const SHORT = {
-    atencion: 'Atendiendo…', calificacion: 'Calificando…', derivacion: '¡A un vendedor!', venta: '¡Venta!',
+    atencion: 'Atendiendo…', calificacion: 'Calificando…', derivacion: '¡A un vendedor!', presupuesto: 'Presupuesto enviado', venta: '¡Venta!',
     link_pago: 'Link enviado', cobro: '¡Cobrado!', auditoria: 'Revisando…', alerta: '¡Ojo!', pedido: 'Pedido nuevo', turno: 'Turno agendado',
   };
 
@@ -934,6 +935,7 @@
     atencion: ['Mensaje recibido', 'Entendiendo la consulta', 'Respondiendo'],
     calificacion: ['Leyendo la conversación', 'Evaluando necesidad y presupuesto', 'Interesado calificado'],
     derivacion: ['Venta caliente detectada', 'Buscando vendedor libre', 'Derivada a un humano'],
+    presupuesto: ['Armando precios y cantidades', 'Calculando el total para el cliente', 'Presupuesto enviado'],
     venta: ['Propuesta enviada', 'Cliente acepta', 'Venta cerrada'],
     link_pago: ['Generando link del micrositio', 'Enviando por WhatsApp', 'Link entregado'],
     cobro: ['Esperando el pago', 'Verificando acreditación', 'Cobro registrado'],
@@ -947,6 +949,7 @@
     atencion: [['c', 'Hola! Quería info de los planes'], ['a', '¡Hola! Con gusto. ¿Es para vos o para tu familia?'], ['c', 'Para mi familia, somos 4'], ['a', 'Te paso el plan familiar con precios y coberturas 👇']],
     calificacion: [['c', '¿Cuánto sale el plan familiar?'], ['a', 'Depende de las edades. ¿Me contás cuántos son y qué edades tienen?'], ['c', '2 adultos y 2 chicos. Quiero arrancar este mes'], ['a', 'Perfecto, te marco como listo para comprar ✅']],
     derivacion: [['c', 'Me interesa, ¿cómo sigo?'], ['a', 'Genial. Te paso con Carla, del equipo de ventas, para cerrar los detalles'], ['h', 'Carla tomó la conversación']],
+    presupuesto: [['c', '¿Me pueden pasar un presupuesto?'], ['h', 'Presupuesto armado en Business'], ['a', 'Te paso el presupuesto con precios y total 👇'], ['c', 'Perfecto, gracias!']],
     venta: [['c', 'Dale, lo contrato'], ['a', '¡Excelente! Te confirmo el plan individual desde el 1° del mes'], ['h', 'Venta confirmada por el vendedor'], ['a', 'Te llega el comprobante por mail 📩']],
     link_pago: [['c', '¿Cómo pago la cuota?'], ['a', 'Te envío el link de pago seguro del micrositio'], ['a', '🔗 pago.dpia.app/••••••'], ['c', 'Gracias!']],
     cobro: [['h', 'Pago acreditado con link'], ['a', '¡Recibimos tu pago! Gracias 🙌'], ['c', 'Genial, ¿me mandan la factura?'], ['a', 'Ya está en camino a tu mail']],
@@ -1270,10 +1273,8 @@
   // Lo que hace el agente de la sala (entra → en proceso → alerta / resuelto) y,
   // debajo, las tareas del armado de su área, para que la sala no arranque vacía.
   const DAY_LANES = [['Entra', '#b9b2d6'], ['En proceso', '#40b7d8'], ['Alerta', '#e5527a'], ['Resuelto', '#2fb67c']];
-  // Precios y presupuestos no tiene sala propia en la operación diaria: sus
-  // tareas (#16/#18) se ven en Ventas, porque ahí es donde se usan día a día.
-  const DAY_AREA = { ventas: ['ventas', 'presupuestos'], cobranzas: ['ventas'], pedidos: ['ventas'],
-    gerencia: ['gerencia'], diseno: ['diseno'], compras: ['compras'], marketing: ['marketing'] };
+  const DAY_AREA = { ventas: 'ventas', cobranzas: 'ventas', pedidos: 'ventas', gerencia: 'gerencia',
+    diseno: 'diseno', compras: 'compras', marketing: 'marketing' };
   let daySignature = '';
   function dayLanes() {
     const box = $('pcDayLanes'), room = pcRoom();
@@ -1317,13 +1318,20 @@
     }
     // Tareas del armado de esta área (Recepción: lo que necesita de vos).
     if (build.loaded && !build.preview) {
-      const areas = room.role === 'recepcion' ? [] : (DAY_AREA[room.role] || []).map(k => ROOMS.find(a => a.key === k)).filter(Boolean);
-      const ops = room.role === 'recepcion' ? needsYou() : areas.flatMap(area => area.operations.map(([id]) => build.ops[id])).filter(Boolean);
-      if (room.role === 'recepcion' || areas.length) {
-        const label = areas.map(a => a.name.toLowerCase()).join(' y ');
-        parts.push(el('h3', null, room.role === 'recepcion' ? 'Del armado: lo que necesita de vos' : 'Del armado: tareas de ' + label));
+      const area = room.role === 'recepcion' ? null : ROOMS.find(a => a.key === DAY_AREA[room.role]);
+      const onlyPending = room.role === 'ventas' || room.role === 'cobranzas' || room.role === 'pedidos';
+      const areaOps = area ? area.operations.map(([id]) => build.ops[id]).filter(Boolean) : [];
+      const ops = room.role === 'recepcion' ? needsYou()
+        : onlyPending ? areaOps.filter(op => PLAN.needsUser(op, op.id) && !build.submissions.has(op.id))
+        : areaOps;
+      if (room.role === 'recepcion' || area) {
+        const heading = room.role === 'recepcion' ? 'Del armado: lo que necesita de vos'
+          : onlyPending ? 'Para operar: pendiente de vos'
+          : 'Del armado: tareas de ' + area.name.toLowerCase();
+        parts.push(el('h3', null, heading));
         const list = el('div', 'pc-tasks pc-day-build');
-        if (!ops.length) list.append(el('p', 'pc-note', room.role === 'recepcion' ? 'Nada pendiente de tu parte.' : 'Sin tareas.'));
+        const emptyNote = room.role === 'recepcion' || onlyPending ? 'Nada pendiente de tu parte.' : 'Sin tareas.';
+        if (!ops.length) list.append(el('p', 'pc-note', emptyNote));
         for (const op of ops) {
           const card = el('article', 'pc-mini');
           card.dataset.operation = String(op.id);

@@ -70,6 +70,7 @@ EVENT_KINDS = {
     'atencion': 'Atendió un mensaje',
     'calificacion': 'Calificó un interesado',
     'derivacion': 'Derivó a un humano',
+    'presupuesto': 'Envió un presupuesto',
     'venta': 'Cerró una venta',
     'link_pago': 'Envió un link de pago',
     'cobro': 'Registró un cobro',
