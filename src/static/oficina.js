@@ -16,7 +16,7 @@
 
   const ROLE_KINDS = {
     recepcion: ['atencion'], ventas: ['calificacion', 'derivacion', 'venta'], cobranzas: ['link_pago', 'cobro'],
-    auditoria: ['auditoria', 'alerta'], pedidos: ['pedido'], soporte: ['atencion'], agenda: ['turno'], gerencia: [],
+    auditoria: ['auditoria', 'alerta'], pedidos: ['pedido'], soporte: ['atencion'], agenda: ['turno'], gerencia: [], diseno: [],
   };
   const DEMO_TEXT = {
     atencion: ['Respondió por WhatsApp a un interesado', 'Contestó dudas sobre el plan familiar', 'Dio la bienvenida a un contacto nuevo'],
@@ -39,7 +39,7 @@
     catalog: null, office: null, authed: false, demo: true, events: [], totals: {}, lastId: 0,
     selected: null, focusIndex: 0, active: {}, layout: [], view: { scale: 1, ox: 0, oy: 0 },
     demoTimer: null, pollTimer: null, hoverChat: null, hoverTag: null, unread: {}, ops: {},
-    // Modo «armado»: una sala por etapa del plan de creación del negocio.
+    // Modo «armado»: una sala por área del negocio, con las tareas del plan de creación.
     mode: 'operacion', realOffice: null,
   };
 
@@ -52,7 +52,7 @@
     return `rgb(${r | 0},${g | 0},${b | 0})`;
   }
   // Nombre de cada agente (muñeco): el que eligió el usuario o uno sugerido según el rol.
-  const DEFAULT_AGENT = { recepcion: 'Ana', ventas: 'Bruno', cobranzas: 'Celeste', auditoria: 'Dante', pedidos: 'Elena', soporte: 'Facu', agenda: 'Gabi', gerencia: 'Hugo' };
+  const DEFAULT_AGENT = { recepcion: 'Ana', ventas: 'Bruno', cobranzas: 'Celeste', auditoria: 'Dante', pedidos: 'Elena', soporte: 'Facu', agenda: 'Gabi', gerencia: 'Hugo', diseno: 'Ivana' };
   const EXTRA_AGENTS = ['Iris', 'Joaquín', 'Kiara', 'Lautaro', 'Mora', 'Nico'];
   function agentName(room) {
     if (room.agent && room.agent.trim()) return room.agent.trim();
@@ -848,6 +848,7 @@
     live: '<circle cx="12" cy="12" r="3.5"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z"/>',
     results: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    site: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
     config: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
   };
   const APPS = [['live', 'En vivo'], ['chat', 'Conversación'], ['results', 'Resultados'], ['config', 'Configuración']];
@@ -879,7 +880,8 @@
     if (changed) { pc.chat = []; pc.queue = []; pc.typing = false; pcSeedChat(room); }
     const hasChat = roomKinds(room).length > 0;
     pc.view = view || (changed || (!hasChat && pc.view === 'chat') ? 'live' : pc.view);
-    $('pcApps').replaceChildren(...APPS.filter(([id]) => id !== 'chat' || hasChat).map(([id, label]) => {
+    const apps = room.role === 'diseno' ? [['site', 'Micrositio'], ...APPS] : APPS;
+    $('pcApps').replaceChildren(...apps.filter(([id]) => id !== 'chat' || hasChat).map(([id, label]) => {
       const button = el('button');
       button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.view = id;
       button.innerHTML = '<svg class="pc-ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[id] + '</svg>';
@@ -915,6 +917,7 @@
     if (pc.view === 'live') view.replaceChildren(...pcLive(room));
     else if (pc.view === 'chat') view.replaceChildren(...pcChatView(room));
     else if (pc.view === 'results') view.replaceChildren(...pcResults(room));
+    else if (pc.view === 'site') view.replaceChildren(...siteView());
     else view.replaceChildren(...pcConfig(room));
     pcTick();
   }
@@ -1161,24 +1164,28 @@
   }
 
   // --- Armado del negocio ---------------------------------------------------
-  // Una sala por etapa de «Preparando tu negocio», con el plan real que devuelve
-  // /api/consultas/negocio/progreso. Las tareas que Agents todavía no tomó esperan
-  // en Recepción; cuando arrancan (o ya terminaron), un mensajero lleva la ficha
-  // a la sala de su etapa. La computadora de cada sala lista sus operaciones con
-  // los mismos «Continuar», «Reintentar» y «Generar de nuevo» del modal.
+  // Una sala por área del negocio (Gerencia, Diseño, Compras, Presupuestos,
+  // Ventas, Marketing), con el plan real que devuelve /api/consultas/negocio/progreso.
+  // Cada tarea del armado vive en el área donde después se trabaja. Recepción
+  // muestra lo que necesita una acción del usuario; las tareas que Agents todavía
+  // no tomó esperan en su mesa y un mensajero las lleva a su sala cuando arrancan.
+  // La computadora de cada sala lista sus operaciones con los mismos «Continuar»,
+  // «Reintentar» y «Generar de nuevo» del modal. (room.stage es el índice del área.)
   const PLAN = window.DPIABusinessPlan;
   const GROUP_COLOR = { done: '#2fb67c', active: '#40b7d8', error: '#e5527a', waiting: '#ffbb29', pending: '#b9b2d6' };
   const GROUP_FLASH = { done: '¡Lista!', active: 'Trabajando…', error: '¡Falló!', waiting: 'Esperando datos', pending: 'En espera' };
   // El micrositio (10), el catálogo (11) y el video (36) piden datos o autorizaciones
   // que solo pide el modal: desde la oficina se los abre allí.
   const MODAL_ONLY = new Set([10, 11, 36]);
-  const BUILD_METRICS = ['Tareas listas', 'En curso', 'Con error', 'En recepción'];
+  const BUILD_METRICS = ['Tareas listas', 'En curso', 'Con error', 'Esperan tu acción'];
   const build = {
     plan: null, schedule: null, ops: {}, couriers: [], loaded: false, available: false, timer: null, polling: false,
     submissions: new Set(), errors: new Map(), flash: {}, seq: 0, metricLabels: null, userChose: false,
   };
-  const stageOf = {};
-  if (PLAN) PLAN.stages.forEach((stage, i) => stage.operations.forEach(([id]) => { stageOf[id] = { stage, index: i }; }));
+  const ROOMS = PLAN ? PLAN.areas : [];
+  const AREA_OF = {}, MILESTONE_OF = {};
+  ROOMS.forEach(area => area.operations.forEach(([id]) => { AREA_OF[id] = area; }));
+  if (PLAN) PLAN.stages.forEach((stage, i) => stage.operations.forEach(([id]) => { MILESTONE_OF[id] = i; }));
   // Orden de cada operación dentro del plan (el mismo del modal), no por número.
   const ORDER = {};
   if (PLAN) PLAN.stages.flatMap(stage => stage.operations).forEach(([id], i) => { ORDER[id] = i; });
@@ -1189,21 +1196,24 @@
   function buildOffice() {
     return { business_type: 'armado', saved: true, rooms: [
       { key: 'recepcion', name: 'Recepción', label: 'Recepción', role: 'recepcion', color: '#8a7fb8', skills: [],
-        desc: 'Recibe las tareas del plan y las reparte a cada sala cuando Agents las toma.' },
-      ...PLAN.stages.map((stage, i) => ({ key: stage.key, name: stage.short, label: 'Etapa ' + (i + 1), role: 'etapa', color: stage.color,
-        skills: [], stage: i, title: 'Etapa ' + (i + 1) + ' — ' + stage.name,
-        desc: 'Etapa ' + (i + 1) + ' — ' + stage.name + ' · ' + stage.operations.length + ' tareas.' })),
+        title: 'Recepción — lo que necesita de vos',
+        desc: 'Lo que espera una decisión o un dato tuyo. Lo demás lo hacen los agentes solos.' },
+      ...ROOMS.map((area, i) => ({ key: area.key, name: area.short, label: area.name, role: area.role, color: area.color,
+        skills: [], stage: i, title: area.name, desc: area.desc + ' · ' + area.operations.length + ' tareas del armado.' })),
     ] };
   }
 
+  // Recepción: lo que necesita al usuario. Las demás salas: las tareas de su área.
+  const needsYou = () => orderedOps().filter(op => PLAN.needsUser(op, op.id) && !build.submissions.has(op.id));
+  const queued = () => orderedOps().filter(op => !op.delivered);
   function roomOps(room) {
-    if (room.stage == null) return orderedOps().filter(op => !op.delivered);
-    return PLAN.stages[room.stage].operations.map(([id]) => build.ops[id]).filter(Boolean);
+    if (room.stage == null) return needsYou();
+    return ROOMS[room.stage].operations.map(([id]) => build.ops[id]).filter(Boolean);
   }
 
   function buildCounter(room) {
     if (!build.loaded) return '';
-    if (room.stage == null) { const n = roomOps(room).length; return n ? ' · ' + n + ' en espera' : ''; }
+    if (room.stage == null) { const n = roomOps(room).length; return n ? ' · ' + n + ' para vos' : ''; }
     const ops = roomOps(room);
     return ' · ' + ops.filter(op => op.group === 'done').length + '/' + ops.length;
   }
@@ -1212,7 +1222,7 @@
     if (b.room.stage == null) {
       // Mesa de entrada con las fichas que esperan turno.
       box(b.x0 + 4.2, b.y0 + 0.4, 1.3, 0.9, 12, '#8a6a4f');
-      const waiting = roomOps(b.room).length;
+      const waiting = queued().length;
       for (let i = 0; i < Math.min(waiting, 10); i++) box(b.x0 + 4.3 + (i % 2) * 0.6, b.y0 + 0.55, 0.45, 0.6, 2, i % 2 ? '#f5f3fc' : '#ffffff', 12 + Math.floor(i / 2) * 2.4);
       return;
     }
@@ -1351,9 +1361,9 @@
   function buildActive(now) {
     state.active = {};
     if (build.couriers.some(c => c.start <= now)) state.active.recepcion = { text: 'Repartiendo tareas', until: Infinity };
-    for (const stage of PLAN.stages) {
+    for (const stage of ROOMS) {
       const flash = build.flash[stage.key];
-      const running = roomOps({ stage: PLAN.stages.indexOf(stage) }).find(op => op.delivered && op.group === 'active');
+      const running = roomOps({ stage: ROOMS.indexOf(stage) }).find(op => op.delivered && op.group === 'active');
       if (flash && flash.until > now) state.active[stage.key] = flash;
       else if (running) state.active[stage.key] = { text: shortLabel(running.label), until: Infinity };
     }
@@ -1411,8 +1421,8 @@
   function initBoard() {
     const filter = $('boardRoom');
     filter.add(new Option('Todas las salas',''));
-    filter.add(new Option('Recepción','recepcion'));
-    for (const stage of PLAN.stages) filter.add(new Option(stage.short,stage.key));
+    filter.add(new Option('Recepción (para vos)','recepcion'));
+    for (const stage of ROOMS) filter.add(new Option(stage.short,stage.key));
     for (const [group,title] of lanes) {
       const col = el('section','kan-lane');
       col.dataset.group = group;
@@ -1488,7 +1498,7 @@
   function renderBoard() {
     if ($('taskBoard').hidden) return;
     const key = $('boardRoom').value;
-    const ops = orderedOps().filter(op => !key || (key === 'recepcion' ? op.group === 'pending' : op.stage.key === key));
+    const ops = orderedOps().filter(op => !key || (key === 'recepcion' ? PLAN.needsUser(op, op.id) : op.stage.key === key));
     const visible = new Set(ops.map(op => op.id));
     for (const [id,card] of cards) if (!visible.has(id)) card.remove();
     const done = ops.filter(op => op.group === 'done').length;
@@ -1526,7 +1536,7 @@
     if (state.mode !== 'armado') return;
     const ops = orderedOps(), count = g => ops.filter(op => op.group === g).length;
     $('mContacts').textContent = count('done'); $('mSales').textContent = count('active');
-    $('mPayments').textContent = count('error'); $('mAlerts').textContent = count('pending');
+    $('mPayments').textContent = count('error'); $('mAlerts').textContent = needsYou().length;
   }
 
   function buildApply(plan) {
@@ -1537,7 +1547,7 @@
     const changes = [];
     for (const stage of PLAN.stages) for (const [id, label] of stage.operations) {
       const info = PLAN.statusOf(plan, id), prev = build.ops[id];
-      const op = Object.assign(prev || { id, label, stage, delivered: false }, info, { group: PLAN.group(info.status) });
+      const op = Object.assign(prev || { id, label, stage: AREA_OF[id], milestone: MILESTONE_OF[id], delivered: false }, info, { group: PLAN.group(info.status) });
       build.ops[id] = op;
       if (!first && prev && prev.lastStatus !== op.status) { changes.push(op); op.changedAt = performance.now(); op.changedFrom = prev.lastStatus; }
       op.lastStatus = op.status;
@@ -1634,7 +1644,7 @@
     $('roomDot').style.background = room.color;
     $('roomRole').textContent = room.desc;
     const ops = roomOps(room), chips = [];
-    if (room.stage == null) chips.push(ops.length + ' tareas en espera');
+    if (room.stage == null) chips.push(ops.length ? ops.length + ' esperan tu acción' : 'Nada pendiente de tu parte');
     else for (const [group, text] of [['done', 'listas'], ['active', 'en curso'], ['error', 'con error'], ['waiting', 'esperando datos'], ['pending', 'pendientes']]) {
       const n = ops.filter(op => op.group === group).length;
       if (n) chips.push(n + ' ' + text);
@@ -1645,6 +1655,62 @@
   }
 
   const BUILD_APPS = [['board', 'Pizarra', 'results'], ['ops', 'Operaciones', 'live'], ['log', 'Cambios', 'chat']];
+  const appsFor = room => room.key === 'diseno' ? [['site', 'Micrositio', 'site'], ...BUILD_APPS] : BUILD_APPS;
+
+  // --- Micrositio en la sala de Diseño --------------------------------------
+  // Bot 421 permite mostrar en un iframe solo una vista anónima del micrositio
+  // (portada, nombre y descripción). Editar y comprar se abren en otra pestaña.
+  const site = { publication: null, data: null, loading: false, error: null };
+  function sitePublication() {
+    const evidence = build.plan && build.plan.operations && build.plan.operations['10'];
+    const id = evidence && evidence.publication && evidence.publication.publication_id;
+    if (Number.isInteger(id) && id > 0) return id;
+    const url = evidence && evidence.publication && evidence.publication.url;
+    const match = typeof url === 'string' && url.match(/\/publicacion\/([1-9]\d*)$/);
+    return match ? Number(match[1]) : null;
+  }
+  async function siteLoad() {
+    const id = sitePublication();
+    if (!id || site.loading || (site.publication === id && (site.data || site.error))) return;
+    site.publication = id; site.loading = true; site.error = null;
+    try {
+      const response = await fetch('/api/oficina/micrositio?publicacion_id=' + id, { credentials: 'same-origin', cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.success) site.data = data; else site.error = data.error || 'microsite_unavailable';
+    } catch (_) { site.error = 'microsite_unavailable'; }
+    site.loading = false;
+    if (pc.dialog.open && pc.view === 'site') pcRender();
+  }
+  function siteLink(text, href, primary) {
+    const link = el('a', primary ? 'pc-site-button primary' : 'pc-site-button', text);
+    link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    return link;
+  }
+  function siteView() {
+    const intro = el('p', 'pc-desc', 'Tu micrositio tal como lo ven los clientes. Para editarlo o comprar se abre en otra pestaña, con tu sesión.');
+    const id = sitePublication();
+    if (!id) {
+      const note = el('p', 'pc-note', build.loaded
+        ? 'Tu micrositio todavía no está creado. Lo arma la tarea #10 «Crear micrositio en DPIA».'
+        : 'Cuando crees tu negocio, acá vas a ver tu micrositio.');
+      return [intro, note];
+    }
+    siteLoad();
+    if (site.loading || site.publication !== id) return [intro, el('p', 'pc-note', 'Cargando tu micrositio…')];
+    if (site.error) return [intro, el('p', 'pc-task-error', 'No se pudo cargar el micrositio. Probá de nuevo en un momento.')];
+    const data = site.data, actions = el('div', 'pc-site-actions');
+    if (data.editor_url) actions.append(siteLink('Abrir el editor', data.editor_url, true));
+    actions.append(siteLink('Ver el sitio', data.public_url, !data.editor_url));
+    if (!data.embed_url) return [intro, el('p', 'pc-note', 'El micrositio todavía no tiene dirección propia (/p/…). Mientras tanto podés verlo en su página.'), actions];
+    const frame = el('iframe', 'pc-site-frame');
+    frame.src = data.embed_url;
+    frame.title = 'Vista previa del micrositio';
+    frame.loading = 'lazy';
+    frame.referrerPolicy = 'no-referrer';
+    // Sin scripts ni origen propio: es solo para mirar. Los enlaces abren pestañas nuevas.
+    frame.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+    return [intro, actions, frame];
+  }
   const PC_LANES = [['pending', 'Pendientes'], ['active', 'En curso'], ['waiting', 'Esperando datos'], ['error', 'Con error'], ['done', 'Listas']];
 
   // Pizarra de la sala en la computadora: las tareas de esta etapa, en el orden
@@ -1690,8 +1756,9 @@
   function buildOpenPc(room, view) {
     const changed = pc.key !== room.key;
     pc.key = room.key;
-    pc.view = view && BUILD_APPS.some(a => a[0] === view) ? view : (changed || !BUILD_APPS.some(a => a[0] === pc.view) ? (room.stage == null ? 'ops' : 'board') : pc.view);
-    $('pcApps').replaceChildren(...BUILD_APPS.map(([id, label, icon]) => {
+    const apps = appsFor(room);
+    pc.view = view && apps.some(a => a[0] === view) ? view : (changed || !apps.some(a => a[0] === pc.view) ? (room.stage == null ? 'ops' : room.key === 'diseno' && sitePublication() ? 'site' : 'board') : pc.view);
+    $('pcApps').replaceChildren(...apps.map(([id, label, icon]) => {
       const button = el('button');
       button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.view = id;
       button.innerHTML = '<svg class="pc-ico" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[icon] + '</svg>';
@@ -1786,6 +1853,10 @@
       view.replaceChildren(el('p', 'pc-desc', 'Cambios de estado desde que abriste la oficina.'), log);
       return;
     }
+    if (pc.view === 'site') {
+      if (!view.querySelector('.pc-site-frame') || !site.data) view.replaceChildren(...siteView());
+      return;
+    }
     if (pc.view === 'board') {
       const scroll = view.querySelector('.pc-lanes') ? view.scrollTop : 0;
       view.replaceChildren(...(build.loaded ? buildPcBoard(room, ops) : [el('p', 'pc-note', 'Cargando el plan de tu negocio…')]));
@@ -1793,11 +1864,11 @@
       return;
     }
     const intro = el('p', 'pc-desc', room.stage == null
-      ? 'Estas tareas esperan turno. Cuando Agents las toma, un mensajero las lleva a la sala de su etapa.'
+      ? 'Esto espera una decisión o un dato tuyo. Lo demás lo hacen los agentes solos.'
       : room.desc);
     const list = el('div', 'pc-tasks');
     if (!build.loaded) list.append(el('p', 'pc-note', 'Cargando el plan de tu negocio…'));
-    else if (!ops.length) list.append(el('p', 'pc-note', room.stage == null ? 'No hay tareas en espera.' : 'Esta etapa todavía no tiene tareas.'));
+    else if (!ops.length) list.append(el('p', 'pc-note', room.stage == null ? 'No hay nada pendiente de tu parte. Los agentes siguen trabajando.' : 'Esta sala todavía no tiene tareas.'));
     else list.append(...ops.map(op => {
       const card = buildOpCard(op);
       if (room.stage == null) card.querySelector('.pc-task-id').textContent = '#' + op.id + ' · ' + op.stage.short;
@@ -1806,7 +1877,20 @@
       }
       return card;
     }));
-    view.replaceChildren(intro, list);
+    const extra = [];
+    if (room.stage == null && build.loaded) {
+      // La cola: tareas que Agents todavía no tomó. Solo informativa.
+      const waiting = queued().filter(op => !ops.includes(op));
+      if (waiting.length) {
+        const more = el('details', 'pc-task-more pc-queue');
+        more.append(el('summary', null, waiting.length + ' tareas esperan turno (las toman los agentes solos)'));
+        const items = el('ul');
+        items.append(...waiting.map(op => el('li', null, '#' + op.id + ' · ' + op.stage.short + ' · ' + op.label)));
+        more.append(items);
+        extra.push(more);
+      }
+    }
+    view.replaceChildren(intro, list, ...extra);
   }
 
   function buildRenderSwitch() {
@@ -1845,7 +1929,7 @@
       spans.forEach((span, i) => { span.textContent = BUILD_METRICS[i]; });
       document.querySelector('.of-board h2').firstChild.textContent = 'Avance del armado ';
       document.querySelector('.of-board h2 small').hidden = true;
-      $('officeHint').textContent = 'Cada sala es una etapa. Tocá su computadora para ver y continuar sus operaciones.';
+      $('officeHint').textContent = 'Cada sala es un área de tu negocio. Recepción te muestra lo que necesita de vos; tocá la computadora de una sala para ver sus tareas.';
     } else {
       state.office = state.realOffice;
       build.couriers = [];

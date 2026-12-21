@@ -131,3 +131,32 @@ def test_signed_events_feed_only_their_owner(client):
     last = data['events'][-1]['id']
     assert client.get(f'/api/oficina/actividad?after={last}').get_json()['events'] == []
     assert client.get('/api/oficina/actividad?after=abc').status_code == 400
+
+
+def test_microsite_for_the_design_room_is_owner_scoped(client):
+    from sqlalchemy import text
+    from model.usuario import Usuario  # noqa: F401  (registra la tabla para la FK)
+    from model.publicaciones.publicaciones import Publicacion
+
+    Publicacion.__table__.create(db.engine, checkfirst=True)
+    for pid, owner in ((1521, 7), (1600, 8)):
+        db.session.execute(text(
+            "INSERT INTO publicacion (id, user_id, titulo, texto, correo_electronico, descripcion, color_texto, color_titulo, estado) "
+            "VALUES (:id, :owner, 'Empanadas', '-', 'a@b.c', '-', '#000', '#000', 'activo')"), {'id': pid, 'owner': owner})
+    db.session.commit()
+    url = '/api/oficina/micrositio?publicacion_id=1521'
+    assert client.get(url).status_code == 401
+    login(client)
+    assert client.get('/api/oficina/micrositio?publicacion_id=abc').status_code == 400
+    assert client.get('/api/oficina/micrositio?publicacion_id=1600').status_code == 404
+    # Sin perfil de micrositio todavía: solo la publicación.
+    data = client.get(url).get_json()
+    assert data['slug'] is None and data['embed_url'] is None
+    assert data['public_url'] == 'https://dpia.site/publicacion/1521'
+    db.session.execute(text('CREATE TABLE micrositio_perfil (publicacion_id INTEGER PRIMARY KEY, slug VARCHAR(80))'))
+    db.session.execute(text("INSERT INTO micrositio_perfil VALUES (1521, 'empanadas-del-horno')"))
+    db.session.commit()
+    data = client.get(url).get_json()
+    assert data['embed_url'] == 'https://dpia.site/p/empanadas-del-horno?embed=1'
+    assert data['editor_url'] == 'https://dpia.site/p/empanadas-del-horno/administrar'
+    assert data['public_url'] == 'https://dpia.site/p/empanadas-del-horno'

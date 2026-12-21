@@ -1,6 +1,6 @@
 // Plan de creación del negocio: etapas y operaciones tal como las muestra
 // «Preparando tu negocio» (intent-chat-gate.js). La Oficina IA lo usa para
-// armar una sala por etapa. scripts/check_office_build.py verifica que estas
+// armar sus salas (por área). scripts/check_office_build.py verifica que estas
 // etiquetas coincidan con las del modal, para que no se desincronicen.
 (() => {
   'use strict';
@@ -30,6 +30,27 @@
       [30, 'Programar benchmarking periódico'], [31, 'Preparar seguimiento de clientes y fidelización'],
       [32, 'Programar informes de ventas, flujo de caja y rentabilidad'], [33, 'Identificar oportunidades de expansión y optimización']] },
   ];
+
+  // Áreas del negocio: las salas de la oficina. Cada tarea del armado cae en el
+  // área donde después se trabaja en el día a día (Diseño arma el micrositio y
+  // después lo edita, Compras busca proveedores y después repone, etc.).
+  const areaDefs = [
+    { key: 'gerencia', name: 'Gerencia', short: 'Gerencia', color: '#6a5acd', role: 'gerencia',
+      desc: 'Objetivo, mercado, viabilidad e informes del negocio.', operations: [1, 2, 3, 4, 5, 6, 14, 17, 30, 32, 33] },
+    { key: 'diseno', name: 'Diseño y micrositio', short: 'Diseño', color: '#e5527a', role: 'diseno',
+      desc: 'Identidad, contenido, imágenes, micrositio, video y catálogo.', operations: [9, 34, 35, 10, 36, 11] },
+    { key: 'compras', name: 'Productos y compras', short: 'Compras', color: '#2fb67c', role: 'compras',
+      desc: 'Proveedores, productos, insumos, costos y reposición.', operations: [7, 8, 13, 15, 26, 27, 28] },
+    { key: 'presupuestos', name: 'Precios y presupuestos', short: 'Presupuestos', color: '#ffbb29', role: 'presupuestos',
+      desc: 'Precios, márgenes y presupuestos para clientes.', operations: [16, 18] },
+    { key: 'ventas', name: 'Ventas y cobros', short: 'Ventas', color: '#40b7d8', role: 'ventas',
+      desc: 'Carrito, medios de pago, entregas y seguimiento de clientes.', operations: [12, 19, 31] },
+    { key: 'marketing', name: 'Marketing', short: 'Marketing', color: '#9d5ef5', role: 'marketing',
+      desc: 'SEO, redes, video promocional, campañas y oportunidades.', operations: [20, 21, 22, 23, 24, 25, 29] },
+  ];
+  const labelOf = {};
+  stages.forEach(stage => stage.operations.forEach(([id, label]) => { labelOf[id] = label; }));
+  const areas = areaDefs.map(area => ({ ...area, operations: area.operations.map(id => [id, labelOf[id]]) }));
 
   // Mismo criterio de estados que el modal.
   const states = {
@@ -64,5 +85,16 @@
     return { status, raw: raw || null, evidence: evidence || null, task: task || null, content: content || null, error };
   }
 
-  window.DPIABusinessPlan = { stages, states, labels, group, statusOf };
+  // ¿Esta tarea espera algo del usuario? Un error para decidir, un paso que el
+  // modal deja en «Continuar» o un dato que solo el dueño puede dar.
+  function needsUser(info, operation) {
+    const evidence = info.evidence || {}, kind = group(info.status);
+    if (kind === 'done' || kind === 'active') return false;
+    if (kind === 'error') return true;
+    if (operation === 10 && evidence.needs_confirmation) return true;
+    const may = (evidence.can_continue ?? (info.content && info.content.can_continue) ?? (info.task && info.task.can_continue)) === true;
+    return may;
+  }
+
+  window.DPIABusinessPlan = { stages, areas, states, labels, group, statusOf, needsUser };
 })();
