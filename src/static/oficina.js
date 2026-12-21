@@ -7,7 +7,12 @@
 
   // --- Geometría isométrica -------------------------------------------------
   const TW = 64, TH = 32, ROOM = 6, GAP = 1, WALL = 46;
-  const iso = (gx, gy, z = 0) => ({ x: (gx - gy) * TW / 2, y: (gx + gy) * TH / 2 - z });
+  let scene, use3D = false, angle = Math.PI / 4, zoom = 1;
+  const unit = 32 * Math.SQRT2;
+  const iso = (gx, gy, z = 0) => use3D ? {
+    x: unit * (gx * Math.cos(angle) - gy * Math.sin(angle)),
+    y: unit / 2 * (gx * Math.sin(angle) + gy * Math.cos(angle)) - z
+  } : ({ x: (gx - gy) * TW / 2, y: (gx + gy) * TH / 2 - z });
 
   const ROLE_KINDS = {
     recepcion: ['atencion'], ventas: ['calificacion', 'derivacion', 'venta'], cobranzas: ['link_pago', 'cobro'],
@@ -33,7 +38,7 @@
   const state = {
     catalog: null, office: null, authed: false, demo: true, events: [], totals: {}, lastId: 0,
     selected: null, focusIndex: 0, active: {}, layout: [], view: { scale: 1, ox: 0, oy: 0 },
-    demoTimer: null, pollTimer: null, hoverChat: null, unread: {}, ops: {},
+    demoTimer: null, pollTimer: null, hoverChat: null, hoverTag: null, unread: {}, ops: {},
   };
 
   // --- Utilidades -----------------------------------------------------------
@@ -43,6 +48,23 @@
     if (f >= 0) { r += (255 - r) * f; g += (255 - g) * f; b += (255 - b) * f; }
     else { r *= 1 + f; g *= 1 + f; b *= 1 + f; }
     return `rgb(${r | 0},${g | 0},${b | 0})`;
+  }
+  // Nombre de cada agente (muñeco): el que eligió el usuario o uno sugerido según el rol.
+  const DEFAULT_AGENT = { recepcion: 'Ana', ventas: 'Bruno', cobranzas: 'Celeste', auditoria: 'Dante', pedidos: 'Elena', soporte: 'Facu', agenda: 'Gabi', gerencia: 'Hugo' };
+  const EXTRA_AGENTS = ['Iris', 'Joaquín', 'Kiara', 'Lautaro', 'Mora', 'Nico'];
+  function agentName(room) {
+    if (room.agent && room.agent.trim()) return room.agent.trim();
+    const rooms = state.office ? state.office.rooms : [room];
+    const used = new Set(rooms.map(r => r.agent && r.agent.trim()).filter(Boolean));
+    let extra = 0;
+    for (const r of rooms) {
+      if (r.agent && r.agent.trim()) continue;
+      let name = DEFAULT_AGENT[r.role];
+      while (!name || used.has(name)) name = EXTRA_AGENTS[extra++ % EXTRA_AGENTS.length] + (extra > EXTRA_AGENTS.length ? ' ' + Math.ceil(extra / EXTRA_AGENTS.length) : '');
+      used.add(name);
+      if (r === room) return name;
+    }
+    return DEFAULT_AGENT[room.role] || 'Agente';
   }
   const roleOf = room => (state.catalog && state.catalog.roles[room.role]) || { label: room.role, color: '#888888', desc: '' };
   const timeLabel = iso8601 => {
@@ -72,14 +94,22 @@
     if (!state.layout.length) return;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const box of state.layout) {
-      for (const [gx, gy, z] of [[box.x0, box.y0, WALL + 30], [box.x1, box.y0, WALL], [box.x0, box.y1, WALL], [box.x1, box.y1, -34]]) {
+      for (const [gx, gy, z] of [[box.x0, box.y0, use3D ? 116 : WALL + 30], [box.x1, box.y0, use3D ? 110 : WALL], [box.x0, box.y1, use3D ? 110 : WALL], [box.x1, box.y1, -34]]) {
         const p = iso(gx, gy, z);
         minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
       }
     }
     const pad = 24 * dpr;
-    const scale = Math.min((canvas.width - pad * 2) / (maxX - minX), (canvas.height - pad * 2) / (maxY - minY), 1.6 * dpr);
-    state.view = { scale, ox: (canvas.width - (maxX - minX) * scale) / 2 - minX * scale, oy: (canvas.height - (maxY - minY) * scale) / 2 - minY * scale };
+    const inset = use3D ? 38 * dpr : 0;
+    const scale = zoom * Math.min((canvas.width - pad * 2) / (maxX - minX), (canvas.height - pad * 2 - inset) / (maxY - minY), 1.6 * dpr);
+    state.view = { scale, ox: (canvas.width - (maxX - minX) * scale) / 2 - minX * scale, oy: (canvas.height + inset - (maxY - minY) * scale) / 2 - minY * scale };
+    const focus = state.layout.find(b => b.room.key === state.selected);
+    if (zoom > 1 && focus) {
+      const center = iso(focus.x0 + ROOM/2, focus.y0 + ROOM/2, 36);
+      const weight = Math.min(1, (zoom - 1) * 2);
+      state.view.ox += (canvas.width/2 - center.x*scale - state.view.ox)*weight;
+      state.view.oy += (canvas.height/2 - center.y*scale - state.view.oy)*weight;
+    }
   }
 
   // --- Dibujo ---------------------------------------------------------------
@@ -174,6 +204,8 @@
     b.chatAnchor = iso(b.x0 + 3.45, b.y0 + 1.84, 34);
     b.busy = busy;
     const head = person(b.x0 + 3.45, b.y0 + 3.6, color, t, busy);
+    b.personBase = iso(b.x0 + 3.45, b.y0 + 3.6);
+    b.personRect = { x: b.personBase.x - 13, y: head.y - 2, w: 26, h: b.personBase.y - head.y + 8 };
     b.bubble = busy ? { x: head.x, y: head.y, text: active.text, color } : null;
   }
 
@@ -235,13 +267,48 @@
     b.chatRect = { x: x - 6, y: y - 8, w: W + 14, h: H + 18 };
   }
 
+  // Etiqueta con el nombre del agente bajo sus pies: muestra la inicial y, al pasar el mouse, el nombre completo.
+  function nameTag(b, color) {
+    if (!b.personBase) return;
+    const name = agentName(b.room), open = state.hoverTag === b.room.key || pop.key === b.room.key;
+    const x = b.personBase.x, y = b.personBase.y + 13;
+    ctx.save();
+    ctx.font = '700 11px Inter, "Segoe UI", Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    if (open) {
+      const tw = ctx.measureText(name).width, w = tw + 32, h = 20, left = x - w / 2;
+      roundRect(left, y - h / 2, w, h, 10);
+      ctx.fillStyle = '#17132e'; ctx.fill();
+      ctx.strokeStyle = '#ffbb29'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left';
+      ctx.fillText(name, left + 9, y + 0.5);
+      // Lápiz: indica que el nombre se puede cambiar.
+      const px = left + tw + 17, py = y;
+      ctx.save(); ctx.translate(px, py); ctx.rotate(-Math.PI / 4);
+      ctx.fillStyle = '#ffbb29'; ctx.fillRect(-4, -1.5, 7, 3);
+      ctx.beginPath(); ctx.moveTo(3, -1.5); ctx.lineTo(5.5, 0); ctx.lineTo(3, 1.5); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      b.tagRect = { x: x - w / 2 - 4, y: y - h / 2 - 4, w: w + 8, h: h + 8 };
+    } else {
+      ctx.globalAlpha = 0.92;
+      ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+      ctx.fillStyle = '#17132e'; ctx.textAlign = 'center'; ctx.font = '800 9px Inter, "Segoe UI", Arial, sans-serif';
+      ctx.fillText(name.slice(0, 1).toUpperCase(), x, y + 0.5);
+      b.tagRect = { x: x - 13, y: y - 13, w: 26, h: 26 };
+    }
+    ctx.restore();
+  }
+
   function drawLabel(b, t) {
     const color = roleOf(b.room).color;
+    nameTag(b, color);
     if (b.chatAnchor) miniChat(b, color, t);
     if (b.bubble) bubble(b.bubble.x, b.bubble.y, b.bubble.text, b.bubble.color);
     const selected = state.selected === b.room.key;
     const focused = state.layout[state.focusIndex] === b;
-    const front = iso(b.x1, b.y1);
+    const front = use3D ? iso(b.x1 - 1.25, b.y1 - .85, 10) : iso(b.x1, b.y1);
     ctx.font = '800 13px Inter, "Segoe UI", Arial, sans-serif';
     const label = b.room.name, w = ctx.measureText(label).width + 22;
     roundRect(front.x - w / 2, front.y + 8, w, 24, 12);
@@ -261,9 +328,52 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(state.view.scale, 0, 0, state.view.scale, state.view.ox, state.view.oy);
-    for (const b of state.layout) drawRoom(b, t);
+    if (use3D) {
+      scene.render(state, canvas, angle, roleOf, t, reduceMotion.matches);
+      for (const b of state.layout) {
+        const active = state.active[b.room.key];
+        b.busy = active?.until > t;
+        b.chatAnchor = iso(b.x0 + 3, b.y0 + 2.35, 44);
+        b.chatAnchor.x += 52;
+        b.personBase = iso(b.x0 + 3, b.y0 + 2.35);
+        const {x,y} = b.personBase;
+        b.personRect = {x:x-19, y:y-94, w:38, h:96};
+        b.bubble = b.busy ? {x, y:y-100, text:active.text, color:roleOf(b.room).color} : null;
+      }
+    } else for (const b of state.layout) drawRoom(b, t);
     for (const b of state.layout) drawLabel(b, t);
   }
+
+  function adjustView(turn, factor) {
+    angle = Math.max(.32, Math.min(1.25, angle + turn));
+    zoom = Math.max(.72, Math.min(2.4, zoom * factor));
+    fit();
+    lastStatic = -Infinity;
+    if (pop.key) requestAnimationFrame(placeAgentPop);
+  }
+  function toggleScene(enabled) {
+    use3D = enabled;
+    scene.layer.hidden = !enabled;
+    $('sceneMode').textContent = enabled ? 'Ver 2D' : 'Ver 3D';
+    $('turnLeft').hidden = $('turnRight').hidden = !enabled;
+    angle = Math.PI/4;
+    adjustView(0,1/zoom);
+  }
+  import('./office-scene.js?v=1').then(({createOffice}) => {
+    scene = createOffice(canvas);
+    $('sceneTools').hidden = false;
+    $('turnLeft').onclick = () => adjustView(-.15,1);
+    $('turnRight').onclick = () => adjustView(.15,1);
+    $('zoomIn').onclick = () => adjustView(0,1.2);
+    $('zoomOut').onclick = () => adjustView(0,1/1.2);
+    $('fitOffice').onclick = () => toggleScene(use3D);
+    $('sceneMode').onclick = () => toggleScene(!use3D);
+    scene.layer.addEventListener('webglcontextlost', () => {
+      toggleScene(false);
+      $('sceneTools').hidden = true;
+    });
+    toggleScene(true);
+  }).catch(error => console.warn('Se mantiene la vista 2D.', error));
 
   let lastStatic = 0;
   function loop(t) {
@@ -284,35 +394,113 @@
     }
     return null;
   }
+  const inside = (r, p) => r && p.sx >= r.x && p.sx <= r.x + r.w && p.sy >= r.y && p.sy <= r.y + r.h;
+  function agentAt(clientX, clientY) {
+    const p = toWorld(clientX, clientY);
+    for (let i = state.layout.length - 1; i >= 0; i--) {
+      const b = state.layout[i];
+      if (inside(b.tagRect, p) || inside(b.personRect, p)) return b;
+    }
+    return null;
+  }
   function roomAt(clientX, clientY) {
     const { sx, sy } = toWorld(clientX, clientY);
+    if (use3D) {
+      const gx = (sx*Math.cos(angle)+2*sy*Math.sin(angle))/unit;
+      const gy = (-sx*Math.sin(angle)+2*sy*Math.cos(angle))/unit;
+      return state.layout.find(b => gx >= b.x0 && gx <= b.x1 && gy >= b.y0 && gy <= b.y1);
+    }
     const gx = (sy / (TH / 2) + sx / (TW / 2)) / 2, gy = (sy / (TH / 2) - sx / (TW / 2)) / 2;
     return state.layout.find(b => gx >= b.x0 && gx <= b.x1 && gy >= b.y0 && gy <= b.y1);
   }
   canvas.tabIndex = 0;
   canvas.addEventListener('click', e => {
     const chat = chatAt(e.clientX, e.clientY);
-    if (chat) { select(chat.room.key); openPc(chat.room.key); return; }
+    if (chat) { closeAgentPop(); select(chat.room.key); openPc(chat.room.key); return; }
+    const agent = agentAt(e.clientX, e.clientY);
+    if (agent) { select(agent.room.key); openAgentPop(agent.room.key); return; }
+    closeAgentPop();
     const b = roomAt(e.clientX, e.clientY); select(b ? b.room.key : null);
   });
   canvas.addEventListener('mousemove', e => {
     const chat = chatAt(e.clientX, e.clientY);
+    const agent = chat ? null : agentAt(e.clientX, e.clientY);
     state.hoverChat = chat ? chat.room.key : null;
-    canvas.style.cursor = chat || roomAt(e.clientX, e.clientY) ? 'pointer' : 'default';
-    canvas.title = chat ? 'Abrir la computadora de ' + chat.room.name : '';
+    state.hoverTag = agent ? agent.room.key : null;
+    canvas.style.cursor = chat || agent || roomAt(e.clientX, e.clientY) ? 'pointer' : 'default';
+    canvas.title = chat ? 'Abrir la computadora de ' + chat.room.name : agent ? agentName(agent.room) + ' · tocá para cambiarle el nombre' : '';
   });
-  canvas.addEventListener('mouseleave', () => { state.hoverChat = null; });
+  canvas.addEventListener('mouseleave', () => { state.hoverChat = null; state.hoverTag = null; });
   canvas.addEventListener('keydown', e => {
     if (!state.layout.length) return;
     if (['ArrowRight', 'ArrowDown'].includes(e.key)) state.focusIndex = (state.focusIndex + 1) % state.layout.length;
     else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) state.focusIndex = (state.focusIndex - 1 + state.layout.length) % state.layout.length;
     else if (e.key === 'Enter' || e.key === ' ') select(state.layout[state.focusIndex].room.key);
     else if (e.key === 'c' || e.key === 'C') openPc(state.layout[state.focusIndex].room.key);
+    else if (e.key === 'n' || e.key === 'N') openAgentPop(state.layout[state.focusIndex].room.key);
     else if (e.key === 'Escape') select(null);
     else return;
     e.preventDefault();
   });
-  new ResizeObserver(() => computeLayout()).observe(canvas);
+  new ResizeObserver(() => { computeLayout(); if (pop.key) requestAnimationFrame(placeAgentPop); }).observe(canvas);
+
+  // --- Renombrar agente (popover sobre el muñeco) ----------------------------
+  const pop = { key: null, timer: null };
+  function placeAgentPop() {
+    const b = state.layout.find(x => x.room.key === pop.key);
+    if (!b || !b.personBase) return;
+    const rect = canvas.getBoundingClientRect(), dpr = canvas.width / rect.width, box = $('agentPop');
+    const px = (b.personBase.x * state.view.scale + state.view.ox) / dpr + canvas.offsetLeft;
+    const py = (b.personRect.y * state.view.scale + state.view.oy) / dpr + canvas.offsetTop;
+    const stage = canvas.parentElement.getBoundingClientRect();
+    const left = Math.max(8, Math.min(stage.width - box.offsetWidth - 8, px - box.offsetWidth / 2));
+    let top = py - box.offsetHeight - 10;
+    if (top < 8) top = (b.personBase.y * state.view.scale + state.view.oy) / dpr + canvas.offsetTop + 24;
+    box.style.left = left + 'px'; box.style.top = top + 'px';
+  }
+  function openAgentPop(key) {
+    const room = state.office.rooms.find(r => r.key === key);
+    if (!room) return;
+    clearTimeout(pop.timer);
+    pop.key = key;
+    state.hoverTag = key;
+    $('agentPopName').textContent = agentName(room);
+    $('agentPopRole').textContent = roleOf(room).label + ' · sala ' + room.name;
+    const input = $('agentPopInput');
+    input.value = room.agent || ''; input.placeholder = agentName(room);
+    input.maxLength = (state.catalog.limits && state.catalog.limits.agent_name) || 24;
+    $('agentPopStatus').textContent = '';
+    $('agentPop').hidden = false;
+    placeAgentPop();
+    input.focus({ preventScroll: true });
+  }
+  function closeAgentPop(refocus) {
+    if ($('agentPop').hidden) return;
+    clearTimeout(pop.timer);
+    $('agentPop').hidden = true;
+    pop.key = null; state.hoverTag = null;
+    if (refocus) canvas.focus();
+  }
+  $('agentPopCancel').addEventListener('click', () => closeAgentPop(true));
+  $('agentPop').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeAgentPop(true); } });
+  $('agentPop').addEventListener('submit', async e => {
+    e.preventDefault();
+    const room = state.office.rooms.find(r => r.key === pop.key);
+    if (!room) return closeAgentPop();
+    const value = $('agentPopInput').value.replace(/[\u0000-\u001f]/g, '').trim();
+    if (value) room.agent = value; else delete room.agent;
+    refreshAgentName(room);
+    const report = (text, kind) => { $('agentPopStatus').textContent = text; $('agentPopStatus').dataset.kind = kind || ''; };
+    if (!state.authed) { report('Listo. Iniciá sesión en DPIA para que quede guardado.', 'ok'); pop.timer = setTimeout(() => closeAgentPop(true), 1800); return; }
+    const ok = await saveOffice(report, $('agentPopSave'));
+    if (ok) { report('Nombre guardado.', 'ok'); pop.timer = setTimeout(() => closeAgentPop(true), 900); }
+  });
+  function refreshAgentName(room) {
+    $('agentPopName').textContent = agentName(room);
+    renderEditor();
+    if (state.selected) select(state.selected);
+    if (pc.dialog.open) { pcRenderHead(); if (pc.view === 'chat') pcRender(); }
+  }
 
   function select(key) {
     state.selected = key;
@@ -323,6 +511,7 @@
     const role = roleOf(room);
     $('roomName').textContent = room.name;
     $('roomDot').style.background = role.color;
+    $('roomAgent').textContent = agentName(room);
     $('roomRole').textContent = role.label + ' · ' + role.desc;
     $('roomSkills').replaceChildren(...(room.skills.length ? room.skills : ['sin skills']).map(skill => {
       const chip = document.createElement('span');
@@ -472,6 +661,15 @@
       for (const [value, info] of Object.entries(roles)) role.add(new Option(info.label, value, false, value === room.role));
       role.addEventListener('change', () => { room.role = role.value; renderEditor(); computeLayout(); });
       row.append(nameLabel, role);
+      const agent = document.createElement('input');
+      agent.className = 'agent'; agent.value = room.agent || ''; agent.placeholder = 'Agente: ' + agentName(room);
+      agent.maxLength = limits.agent_name || 24; agent.setAttribute('aria-label', 'Nombre del agente de la sala ' + (index + 1));
+      agent.addEventListener('change', () => {
+        const value = agent.value.trim();
+        if (value) room.agent = value; else delete room.agent;
+        if (state.selected) select(state.selected);
+        if (pc.key === room.key && pc.dialog.open) pcRenderHead();
+      });
       const list = document.createElement('div'); list.className = 'skills';
       for (const [value, info] of Object.entries(skills)) {
         const label = document.createElement('label');
@@ -489,7 +687,7 @@
       remove.type = 'button'; remove.className = 'remove'; remove.textContent = 'Quitar sala';
       remove.disabled = state.office.rooms.length <= 1;
       remove.addEventListener('click', () => { state.office.rooms.splice(index, 1); renderEditor(); computeLayout(); select(null); });
-      fs.append(legend, row, list, remove);
+      fs.append(legend, row, agent, list, remove);
       return fs;
     }));
     $('addRoom').disabled = state.office.rooms.length >= limits.rooms;
@@ -523,7 +721,8 @@
       if (!response.ok || !data.success) throw new Error(data.error || 'No se pudo guardar.');
       state.office = data.office; computeLayout(); renderEditor();
       report('Oficina guardada.', 'ok');
-    } catch (error) { report(error.message, 'error'); }
+      return true;
+    } catch (error) { report(error.message, 'error'); return false; }
     finally { button.disabled = false; }
   }
   $('saveOffice').addEventListener('click', () => saveOffice(status, $('saveOffice')));
@@ -573,7 +772,7 @@
     const role = roleOf(room);
     pc.dialog.style.setProperty('--room', role.color);
     $('pcTitle').textContent = room.name;
-    $('pcSubtitle').textContent = 'Agente de ' + role.label + ' · ' + (state.demo ? 'demostración' : 'en vivo');
+    $('pcSubtitle').textContent = agentName(room) + ' · agente de ' + role.label + ' · ' + (state.demo ? 'demostración' : 'en vivo');
     const busy = state.active[room.key] && state.active[room.key].until > performance.now();
     $('pcStatus').textContent = busy ? 'Trabajando' : 'Esperando';
     $('pcStatus').dataset.busy = String(!!busy);
@@ -713,8 +912,8 @@
   function pcChatView(room) {
     const wrap = el('div', 'pc-chat');
     const head = el('div', 'pc-chat-head');
-    head.append(el('span', 'pc-avatar', room.name.slice(0, 1).toUpperCase()), el('div', null));
-    head.lastChild.append(el('strong', null, room.name), el('small', null, state.demo ? 'WhatsApp · conversación de ejemplo' : 'Resúmenes que reporta el agente'));
+    head.append(el('span', 'pc-avatar', agentName(room).slice(0, 1).toUpperCase()), el('div', null));
+    head.lastChild.append(el('strong', null, agentName(room) + ' · ' + room.name), el('small', null, state.demo ? 'WhatsApp · conversación de ejemplo' : 'Resúmenes que reporta el agente'));
     const list = el('div', 'pc-msgs'); list.id = 'pcMsgs'; list.setAttribute('aria-live', 'polite');
     const foot = el('p', 'pc-chat-foot', state.demo
       ? 'Ejemplo ilustrativo. Con WhatsApp conectado vas a ver acá las conversaciones reales de tus clientes.'
@@ -732,11 +931,12 @@
       items = pc.chat.map(([who, text, name, time]) => {
         if (who === 'sep' || who === 'h') return el('div', 'pc-sep', text);
         const msg = el('div', 'pc-msg ' + (who === 'a' ? 'agent' : 'client'));
-        if (name) msg.append(el('b', null, name));
+        const author = who === 'a' ? agentName(room) : name;
+        if (author) msg.append(el('b', null, author));
         msg.append(document.createTextNode(text), el('time', null, time));
         return msg;
       });
-      if (pc.typing) { const t = el('div', 'pc-msg agent typing'); t.setAttribute('aria-label', 'El agente está escribiendo'); t.append(el('i'), el('i'), el('i')); items.push(t); }
+      if (pc.typing) { const t = el('div', 'pc-msg agent typing'); t.setAttribute('aria-label', agentName(room) + ' está escribiendo'); t.append(el('i'), el('i'), el('i')); items.push(t); }
     } else {
       items = state.events.filter(e => e.room_key === room.key).slice(-20).map(event => {
         const msg = el('div', 'pc-msg agent', event.summary);
@@ -796,7 +996,17 @@
     for (const [value, info] of Object.entries(roles)) role.add(new Option(info.label, value, false, value === room.role));
     role.addEventListener('change', () => { room.role = role.value; computeLayout(); renderEditor(); openPc(room.key, 'config'); });
     roleLabel.append(role);
-    grid.append(nameLabel, roleLabel);
+    const agentLabel = el('label', 'wide', 'Nombre del agente');
+    const agent = el('input'); agent.value = room.agent || ''; agent.placeholder = agentName(room);
+    agent.maxLength = limits.agent_name || 24;
+    agent.addEventListener('change', () => {
+      const value = agent.value.trim();
+      if (value) room.agent = value; else delete room.agent;
+      agent.placeholder = agentName(room); renderEditor(); pcRenderHead();
+      if (state.selected) select(state.selected);
+    });
+    agentLabel.append(agent);
+    grid.append(agentLabel, nameLabel, roleLabel);
     id.append(grid, el('p', 'pc-desc', roleOf(room).desc));
 
     const sk = sec(2, 'Skills', 'Activá lo que este agente puede hacer. Los recomendados para su rol aparecen primero.');

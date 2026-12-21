@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=3">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=10">
 </head>
 <body>
 <header class="of-top">
@@ -20,7 +20,23 @@
 
 <main class="of-layout">
   <section class="of-stage" aria-label="Vista isométrica de la oficina">
+    <div class="scene-tools" id="sceneTools" hidden role="group" aria-label="Vista de la oficina">
+      <button id="sceneMode" type="button">Ver 2D</button>
+      <button id="turnLeft" type="button" aria-label="Girar a la izquierda"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 9"/></svg></button>
+      <button id="turnRight" type="button" aria-label="Girar a la derecha"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="translate(24 0) scale(-1 1)" d="M3 4v6h6M3 10a9 9 0 1 1 2 9"/></svg></button>
+      <button id="zoomOut" type="button" aria-label="Alejar">−</button>
+      <button id="zoomIn" type="button" aria-label="Acercar">+</button>
+      <button id="fitOffice" type="button">Centrar</button>
+    </div>
     <canvas id="officeCanvas" role="img" aria-label="Oficina con una sala por agente. Tocá una sala para ver su detalle."></canvas>
+    <form id="agentPop" class="of-agent-pop" hidden aria-labelledby="agentPopName">
+      <div class="of-agent-head"><svg class="of-agent-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><div><strong id="agentPopName"></strong><small id="agentPopRole"></small></div></div>
+      <label for="agentPopInput">Cambiar el nombre</label>
+      <input id="agentPopInput" autocomplete="off" spellcheck="false">
+      <p class="of-agent-hint">Dejalo vacío para usar el nombre sugerido.</p>
+      <div class="of-agent-acts"><button id="agentPopCancel" type="button" class="of-ghost">Cancelar</button><button id="agentPopSave" type="submit">Guardar</button></div>
+      <p id="agentPopStatus" class="of-status" role="status" aria-live="polite"></p>
+    </form>
     <div id="officeHint" class="of-hint">Tocá una sala para ver qué hace su agente.</div>
   </section>
 
@@ -43,6 +59,7 @@
     <section id="paneLive" role="tabpanel" aria-labelledby="tabLive">
       <div id="roomDetail" class="of-room" hidden>
         <div class="of-room-head"><span id="roomDot" class="of-dot"></span><h3 id="roomName"></h3><button id="closeRoom" type="button" class="of-ghost" aria-label="Cerrar detalle">×</button></div>
+        <p class="of-agent-line">Agente: <b id="roomAgent"></b></p>
         <p id="roomRole" class="of-muted"></p>
         <div id="roomSkills" class="of-chips"></div>
         <button id="openPc" type="button" class="of-open-pc">🖥 Abrir la computadora del agente</button>
@@ -107,6 +124,6 @@
     button.onclick = () => location.assign('/#' + button.dataset.page);
   });
 </script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=10"></script>
 </body>
 </html>

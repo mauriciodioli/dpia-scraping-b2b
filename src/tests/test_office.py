@@ -70,10 +70,22 @@ def test_presets_are_valid():
     {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': ['hackear']}]},
     {'rooms': [{'key': 'ventas', 'name': 'V', 'role': 'ventas', 'skills': []}] * 2},
     {'rooms': [{'key': f'sala_{i}', 'name': 'S', 'role': 'ventas', 'skills': []} for i in range(7)]},
+    {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': 'x' * 25}]},
+    {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': 'Ana\nB'}]},
+    {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': 7}]},
 ])
 def test_invalid_layouts(changes):
     with pytest.raises(OfficeError):
         validate_layout(layout(**changes))
+
+
+def test_agent_name_is_optional_and_trimmed():
+    rooms = validate_layout(layout(rooms=[
+        {'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': [], 'agent': '  Bruno  '},
+        {'key': 'cobros', 'name': 'Cobros', 'role': 'cobranzas', 'skills': [], 'agent': '   '},
+        {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': []},
+    ]))['rooms']
+    assert rooms[0]['agent'] == 'Bruno' and 'agent' not in rooms[1] and 'agent' not in rooms[2]
 
 
 def test_configuration_requires_session_and_action(client):
@@ -91,8 +103,10 @@ def test_save_and_revision_conflict(client):
     login(client)
     rooms = layout()['rooms'][:2]
     rooms[0]['name'] = 'Mesa de entrada'
+    rooms[0]['agent'] = 'Ana'
     saved = put(client, {'business_type': 'call_center', 'rooms': rooms, 'expected_revision': 0}).get_json()['office']
     assert saved['revision'] == 1 and saved['rooms'][0]['name'] == 'Mesa de entrada'
+    assert client.get('/api/oficina/configuracion').get_json()['office']['rooms'][0]['agent'] == 'Ana'
     assert client.get('/api/oficina/configuracion').get_json()['office']['saved'] is True
     stale = put(client, {**layout(), 'expected_revision': 0})
     assert stale.status_code == 409

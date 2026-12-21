@@ -9,6 +9,7 @@ from utils.db import db
 
 MAX_ROOMS = 6
 MAX_SKILLS_PER_ROOM = 6
+MAX_AGENT_NAME = 24
 
 BUSINESS_TYPES = {
     'call_center': 'Call center',
@@ -91,7 +92,7 @@ def catalog():
         'skills': SKILLS,
         'presets': PRESETS,
         'event_kinds': EVENT_KINDS,
-        'limits': {'rooms': MAX_ROOMS, 'skills_per_room': MAX_SKILLS_PER_ROOM},
+        'limits': {'rooms': MAX_ROOMS, 'skills_per_room': MAX_SKILLS_PER_ROOM, 'agent_name': MAX_AGENT_NAME},
     }
 
 
@@ -123,8 +124,16 @@ def validate_layout(body):
         if (not isinstance(skills, list) or len(skills) > MAX_SKILLS_PER_ROOM
                 or any(not isinstance(skill, str) or skill not in SKILLS for skill in skills)):
             raise OfficeError('Revisá los skills de cada sala.')
+        agent = room.get('agent', '')
+        if agent is None:
+            agent = ''
+        if not isinstance(agent, str) or len(agent.strip()) > MAX_AGENT_NAME or any(ord(ch) < 32 for ch in agent):
+            raise OfficeError(f'El nombre del agente puede tener hasta {MAX_AGENT_NAME} caracteres.')
         keys.add(key)
-        clean.append({'key': key, 'name': name.strip(), 'role': role, 'skills': list(dict.fromkeys(skills))})
+        item = {'key': key, 'name': name.strip(), 'role': role, 'skills': list(dict.fromkeys(skills))}
+        if agent.strip():
+            item['agent'] = agent.strip()
+        clean.append(item)
     return {'business_type': business_type, 'rooms': clean}
 
 
