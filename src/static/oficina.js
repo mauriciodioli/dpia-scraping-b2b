@@ -394,7 +394,33 @@
     }
   }
 
-  let walk, walking = false;
+  let walk, walking = false, walkChat = null;
+  // Mini chat de operaciones sobre el monitor también dentro de la sala (vista en primera persona).
+  const chatPx = () => (canvas.width / Math.max(1, canvas.getBoundingClientRect().width)) * (canvas.getBoundingClientRect().width < 600 ? 2.1 : 2.5);
+  function insideChat(inside, t) {
+    const world = scene.chatWorld;
+    if (!world) { walkChat = null; return; }
+    const p = world.clone().project(inside.camera);
+    if (p.z > 1) { walkChat = null; return; }
+    const k = chatPx();
+    const room = inside.room, active = state.active[room.key];
+    walkChat = walkChat && walkChat.room.key === room.key ? walkChat : { room };
+    walkChat.busy = active?.until > t;
+    walkChat.k = k;
+    // Se mantiene dentro de la pantalla aunque el monitor quede en el borde.
+    const x = Math.max(24, Math.min(canvas.width / k - 46, (p.x + 1) / 2 * canvas.width / k));
+    const y = Math.max(70, (1 - p.y) / 2 * canvas.height / k);
+    walkChat.chatAnchor = { x, y };
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    miniChat(walkChat, roleOf(room).color, t);
+    if (walkChat.busy) bubble(x, y - 52, active.text, active.color || roleOf(room).color, Infinity);
+  }
+  function overWalkChat(e) {
+    if (!walkChat || !walkChat.chatRect) return false;
+    const rect = canvas.getBoundingClientRect(), dpr = canvas.width / rect.width;
+    const sx = (e.clientX - rect.left) * dpr / walkChat.k, sy = (e.clientY - rect.top) * dpr / walkChat.k, r = walkChat.chatRect;
+    return sx >= r.x && sx <= r.x + r.w && sy >= r.y && sy <= r.y + r.h;
+  }
   function setWalk(on) {
     closeAgentPop();
     walking = on;
@@ -408,6 +434,8 @@
       select(null);
       walk.sync(state.office.rooms);
       $('walkPanel').focus({preventScroll:true});
+      // En el celular la visita ocupa la pantalla: se lleva el escenario arriba.
+      if (window.innerWidth <= 980) canvas.parentElement.scrollIntoView({ block: 'start', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
     }
     lastStatic = -Infinity;
   }
@@ -420,7 +448,10 @@
       if (state.mode === 'armado') buildDrawCouriers(t, false);
       walk.sync(state.office.rooms);
       const inside = walk.render(canvas,t);
-      if (inside) scene.render(state,canvas,angle,roleOf,t,reduceMotion.matches,paintWallBoard,inside);
+      if (inside) {
+        scene.render(state,canvas,angle,roleOf,t,reduceMotion.matches,paintWallBoard,inside);
+        insideChat(inside, t);
+      } else walkChat = null;
       return;
     }
     if (use3D) {
@@ -461,10 +492,18 @@
     angle = Math.PI/4;
     adjustView(0,1/zoom);
   }
-  import('./office-scene.js?v=4').then(({createOffice}) => {
+  import('./office-scene.js?v=5').then(({createOffice}) => {
     scene = createOffice(canvas, paintSign);
-    import('./office-walk.js?v=1').then(({createWalk}) => {
-      walk = createWalk(scene.renderer,roleOf,select,openPc,reduceMotion);
+    import('./office-walk.js?v=2').then(({createWalk}) => {
+      walk = createWalk(scene.renderer,roleOf,select,openPc,reduceMotion,{
+        hits: () => scene.hits,
+        overChat: overWalkChat,
+        onTap: (e, room) => { if (!overWalkChat(e)) return false; closeAgentPop(); openPc(room.key, 'live'); return true; },
+        onHit: (kind, room) => {
+          if (kind === 'person') openAgentPop(room.key);
+          else { closeAgentPop(); openPc(room.key, kind === 'board' ? 'board' : undefined); }
+        },
+      });
       $('walkStart').hidden = false;
       $('walkStart').onclick = () => setWalk(true);
       $('walkMap').onclick = () => setWalk(false);
@@ -570,9 +609,17 @@
   // --- Renombrar agente (popover sobre el muñeco) ----------------------------
   const pop = { key: null, timer: null };
   function placeAgentPop() {
+    const box = $('agentPop');
+    if (walking) {
+      // En la visita a la sala el globo queda centrado arriba, sin tapar los controles.
+      const stage = canvas.parentElement.getBoundingClientRect();
+      box.style.left = Math.max(8, (stage.width - box.offsetWidth) / 2) + 'px';
+      box.style.top = '64px';
+      return;
+    }
     const b = state.layout.find(x => x.room.key === pop.key);
     if (!b || !b.personBase) return;
-    const rect = canvas.getBoundingClientRect(), dpr = canvas.width / rect.width, box = $('agentPop');
+    const rect = canvas.getBoundingClientRect(), dpr = canvas.width / rect.width;
     const px = (b.personBase.x * state.view.scale + state.view.ox) / dpr + canvas.offsetLeft;
     const py = (b.personRect.y * state.view.scale + state.view.oy) / dpr + canvas.offsetTop;
     const stage = canvas.parentElement.getBoundingClientRect();
@@ -603,7 +650,7 @@
     clearTimeout(pop.timer);
     $('agentPop').hidden = true;
     pop.key = null; state.hoverTag = null;
-    if (refocus) canvas.focus();
+    if (refocus) (walking ? $('walkPanel') : canvas).focus({ preventScroll: true });
   }
   $('agentPopCancel').addEventListener('click', () => closeAgentPop(true));
   $('agentPop').addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); closeAgentPop(true); } });

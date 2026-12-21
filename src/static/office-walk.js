@@ -128,7 +128,7 @@ function corridor(rooms,roleOf) {
   }};
 }
 
-export function createWalk(renderer,roleOf,select,openPc,reduced) {
+export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
   const camera=new T.PerspectiveCamera(64,1,.04,150);
   const ray=new T.Raycaster(), panel=$('walkPanel'), area=$('walkArea');
   let hall, signature, current=null, row=0, position=0, yaw=0, start, dirty=true, lastTime=0, lastWidth=0;
@@ -142,7 +142,7 @@ export function createWalk(renderer,roleOf,select,openPc,reduced) {
     $('walkNext').disabled=row>=maxRow();
     $('walkLevel').textContent=(row+1)+' / '+(maxRow()+1);
     area.value=current?.key||'';
-    $('walkHint').textContent=current?'Arrastrá para mirar alrededor':'Tocá una puerta o elegí un área';
+    $('walkHint').textContent=current?'Tocá al agente para cambiarle el nombre, o la pizarra, la computadora o su chat. Arrastrá para mirar.':'Tocá una puerta o elegí un área';
   }
   function move(delta){
     row=clamp(row+delta,0,maxRow());refresh();
@@ -162,10 +162,20 @@ export function createWalk(renderer,roleOf,select,openPc,reduced) {
     current=rooms.find(r=>r.key===current?.key)||null;
     refresh();
   }
-  function hit(e){
+  function aim(e){
     const r=panel.getBoundingClientRect();
     ray.setFromCamera({x:2*(e.clientX-r.left)/r.width-1,y:1-2*(e.clientY-r.top)/r.height},camera);
+  }
+  function hit(e){
+    aim(e);
     return ray.intersectObjects(hall.targets,false)[0]?.object.userData.room;
+  }
+  // Dentro de una sala: qué se tocó (agente, pizarra o computadora).
+  function hitInside(e){
+    const targets=room3d.hits?.()||[];
+    if(!targets.length)return null;
+    aim(e);
+    return ray.intersectObjects(targets,false)[0]?.object.userData.hit||null;
   }
   $('walkPrev').onclick=()=>move(-1);
   $('walkNext').onclick=()=>move(1);
@@ -176,6 +186,10 @@ export function createWalk(renderer,roleOf,select,openPc,reduced) {
   panel.onkeydown=e=>{
     if(e.target!==panel)return;
     if(e.key==='Escape'){current?enter(null):$('walkMap').click();return;}
+    if(current&&['c','C','p','P','n','N'].includes(e.key)){
+      const kind={c:'pc',p:'board',n:'person'}[e.key.toLowerCase()];
+      room3d.onHit?.(kind,current);e.preventDefault();return;
+    }
     if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))return;
     e.preventDefault();
     if(current){yaw=clamp(yaw+(e.key==='ArrowRight' ? .2 : -.2),-1.25,1.25);dirty=true;}
@@ -195,13 +209,21 @@ export function createWalk(renderer,roleOf,select,openPc,reduced) {
   };
   panel.onpointermove=e=>{
     if(current&&start){yaw=clamp(start.yaw+(start.x-e.clientX)*.004,-1.25,1.25);dirty=true;}
-    panel.style.cursor=current?'grab':e.target===panel&&hit(e)?'pointer':'default';
+    if(e.target!==panel)return;
+    if(current)panel.style.cursor=start?'grabbing':(room3d.overChat?.(e)||hitInside(e))?'pointer':'grab';
+    else panel.style.cursor=hit(e)?'pointer':'default';
   };
   panel.onpointercancel=()=>{start=null;};
   panel.onpointerup=e=>{
     if(!start)return;
     const dx=e.clientX-start.x,dy=e.clientY-start.y;start=null;
-    if(current)return;
+    if(current){
+      if(Math.hypot(dx,dy)>12)return;
+      if(room3d.onTap?.(e,current))return;
+      const target=hitInside(e);
+      if(target)room3d.onHit?.(target.kind,current);
+      return;
+    }
     if(Math.abs(dy)>36)move(dy<0?1:-1);
     else if(Math.abs(dx)<12){const room=hit(e);if(room)enter(room);}
   };
