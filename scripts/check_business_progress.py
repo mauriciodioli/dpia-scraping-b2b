@@ -760,3 +760,43 @@ def test_budget_operation_18_uses_the_same_continue_retry_and_spinner_controls()
         expect(row.get_by_text('Ganancia mensual (escenario medio)')).to_be_visible()
         expect(row.get_by_text('6750.00').first).to_be_visible()
         browser.close()
+
+
+def test_completed_budget_can_be_generated_again():
+    from pathlib import Path
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    root = Path(__file__).resolve().parents[1]
+    fixture = """
+    <select id="languageSelect"><option value="es">ES</option></select>
+    <div id="agentPage"><div class="page-head"></div></div>
+    <button id="preparePrompt"></button><textarea id="promptText"></textarea>
+    <div id="queryConversation"></div><div id="intentPromptSection"></div>
+    <div id="intentPromptDisplay"></div><div id="intentChatMessages"></div>
+    <div id="intentTaskPreview"></div><textarea id="intentChatInput"></textarea><label id="intentChatInputLabel"></label>
+    """
+    schedule = '57a74b01-8e37-4153-b76d-9aa6c3d42be2'
+    plan = {'schedule': {'id': schedule}, 'job': {'state': 'DELIVERED'}, 'operations': {
+        '18': {'state': 'COMPLETED', 'continuation_supported': True, 'can_continue': True, 'can_regenerate': True,
+               'budget_persisted': {'publication_id': 1521}, 'waiting_for': [],
+               'text': json.dumps({'publication_id': 1521, 'productos': 4})}}, 'tasks': []}
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'))
+        page = browser.new_page()
+        page.route('http://b2b.test/**', lambda route: route.fulfill(content_type='text/html', body=fixture))
+        page.goto('http://b2b.test/?business_schedule=' + schedule)
+        page.evaluate("""() => {
+          window.queryJourney='start'; window.queryMode='buscar'; window.currentEmail='owner@example.test';
+          window.calls=[]; window.fetch=(url,options)=>new Promise(resolve=>calls.push({url,options,resolve}));
+          window.reply=(index,body)=>calls[index].resolve({ok:true,json:async()=>({business:body})});
+        }""")
+        page.add_script_tag(path=root / 'src/static/i18n.js')
+        page.add_script_tag(path=root / 'src/static/intent-chat-gate.js')
+        page.get_by_role('button', name='Preparando tu negocio').click()
+        page.evaluate('(plan) => reply(0,plan)', plan)
+        row = page.locator('#businessPrototype [data-business-operation="18"]')
+        expect(row.locator('[data-state=done]')).to_be_visible()
+        row.get_by_role('button', name='Generar de nuevo').click()
+        assert page.evaluate('JSON.parse(calls[1].options.body)') == {'schedule_id': schedule, 'operation_id': 18}
+        browser.close()

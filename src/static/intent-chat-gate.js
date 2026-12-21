@@ -450,7 +450,8 @@
      badge.setAttribute('role','status');
      if(showContinue&&!submitting){
       const needsConfirmation=operation===10&&evidence?.needs_confirmation;
-      const next=action((operation===36 ? mayRetry : status==='error'&&!needsConfirmation)?'Reintentar':'Continuar',
+      const next=action(evidence?.can_regenerate===true&&mayContinue?'Generar de nuevo'
+       :(operation===36 ? mayRetry : status==='error'&&!needsConfirmation)?'Reintentar':'Continuar',
        ()=>needsConfirmation?confirmMicrosite(plan):continueOperation(operation),controls);
       next.disabled=(!mayContinue&&!mayRetry)||(operation===11&&catalog&&!catalog.ready);
      }
