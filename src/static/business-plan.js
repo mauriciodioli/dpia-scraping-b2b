@@ -89,6 +89,8 @@
   // modal deja en «Continuar» o un dato que solo el dueño puede dar.
   function needsUser(info, operation) {
     const evidence = info.evidence || {}, kind = group(info.status);
+    // Carrito (12): solo el dueño puede configurar el medio de pago en su micrositio.
+    if (operation === 12 && evidence.needs_payment_setup === true && kind !== 'done') return true;
     if (kind === 'done' || kind === 'active') return false;
     if (kind === 'error') return true;
     if (operation === 10 && evidence.needs_confirmation) return true;

@@ -385,7 +385,7 @@
         ctx.fillText(counter,front.x,front.y+17);
       }
     }
-    const keyboardFocus = focused && document.activeElement === canvas;
+    const keyboardFocus = focused && state.keyNav && document.activeElement === canvas;
     if (selected || keyboardFocus) {
       ctx.strokeStyle = keyboardFocus ? '#ffbb29' : color; ctx.lineWidth = 3;
       ctx.beginPath();
@@ -496,6 +496,8 @@
     return state.layout.find(b => inside(b.wallBoard, p)) || null;
   }
   canvas.tabIndex = 0;
+  // El marco amarillo es el foco del teclado: se muestra solo al navegar con flechas.
+  canvas.addEventListener('pointerdown', () => { state.keyNav = false; });
   canvas.addEventListener('click', e => {
     const board = boardAt(e.clientX, e.clientY);
     if (board) { closeAgentPop(); select(board.room.key); openPc(board.room.key, 'board'); return; }
@@ -520,6 +522,7 @@
   canvas.addEventListener('mouseleave', () => { state.hoverChat = null; state.hoverTag = null; });
   canvas.addEventListener('keydown', e => {
     if (!state.layout.length) return;
+    state.keyNav = true;
     if (['ArrowRight', 'ArrowDown'].includes(e.key)) state.focusIndex = (state.focusIndex + 1) % state.layout.length;
     else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) state.focusIndex = (state.focusIndex - 1 + state.layout.length) % state.layout.length;
     else if (e.key === 'Enter' || e.key === ' ') select(state.layout[state.focusIndex].room.key);
@@ -593,6 +596,8 @@
 
   function select(key) {
     state.selected = key;
+    const index = state.layout.findIndex(b => b.room.key === key);
+    if (index >= 0) state.focusIndex = index;
     const room = state.office.rooms.find(r => r.key === key);
     $('roomDetail').hidden = !room;
     if (!room) return;
@@ -1880,8 +1885,44 @@
     return card;
   }
 
+  // Carrito (12): el mismo aviso que el modal «Preparando tu negocio». Las claves de
+  // pago se cargan en el micrositio (Bot 421), nunca en B2B.
+  const paymentsUrl = url => typeof url === 'string' &&
+    /^https:\/\/dpia\.site\/(p\/[a-z0-9]+(?:-[a-z0-9]+)*\/administrar#micro-payment-editor|publicacion\/[1-9]\d*)$/.test(url) ? url : null;
+  function paymentsDialog(evidence) {
+    if (document.querySelector('.of-pay')) return;
+    const dialog = el('dialog', 'of-pay');
+    dialog.setAttribute('aria-labelledby', 'ofPayTitle');
+    const title = el('h2', null, 'Configurá el tipo de pago'); title.id = 'ofPayTitle';
+    dialog.append(title,
+      el('p', null, 'Para habilitar el carrito, configurá el tipo de pago desde tu micrositio. Las claves se cargan ahí, no en B2B.'),
+      el('p', null, 'La tarea se completa sola cuando Bot421 confirma el pago activo.'));
+    const actions = el('div', 'of-pay-actions');
+    const url = paymentsUrl(evidence.configure_url);
+    if (url) {
+      const open = el('a', 'pc-site-button primary', 'Abrir medios de pago del micrositio');
+      open.href = url; open.target = '_blank'; open.rel = 'noopener noreferrer';
+      actions.append(open);
+    }
+    const close = el('button', 'pc-site-button', 'Cerrar'); close.type = 'button';
+    close.addEventListener('click', () => dialog.close());
+    actions.append(close);
+    dialog.append(actions);
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   function buildActions(op) {
     const evidence = op.evidence || {};
+    if (op.id === 12 && evidence.needs_payment_setup === true && !build.preview) {
+      const actions = el('div', 'pc-task-actions');
+      const button = el('button', 'pc-task-button', 'Configurar pagos');
+      button.type = 'button';
+      button.addEventListener('click', () => paymentsDialog(evidence));
+      actions.append(button);
+      return actions;
+    }
     const may = (evidence.can_continue ?? (op.content && op.content.can_continue) ?? (op.task && op.task.can_continue)) === true;
     const actions = el('div', 'pc-task-actions');
     if (build.submissions.has(op.id)) {

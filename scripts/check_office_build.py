@@ -70,6 +70,8 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         '2': {'state': 'RUNNING'},
         '13': {'state': 'COMPLETED', 'text': '{"publication_id":1521}'},
         '18': {'state': 'FAILED', 'error': 'business_budget_unverified', 'can_continue': True, 'continuation_supported': True},
+        '12': {'state': 'REVIEWING', 'needs_payment_setup': True,
+               'configure_url': 'https://dpia.site/p/empanadas-del-horno/administrar#micro-payment-editor'},
         '10': {'state': 'PENDING', 'can_continue': True,
                'publication': {'publication_id': 1521, 'url': 'https://dpia.site/publicacion/1521'}},
     }}
@@ -119,17 +121,17 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(page.locator('#modeBadge')).to_have_text('En vivo')
         expect(page.locator('#demoToggle')).to_be_hidden()
         expect(page.locator('#tabSetup')).to_be_hidden()
-        # Pizarra: 2 listas, 1 en curso, 1 con error y 2 esperan una acción del usuario
+        # Pizarra: 2 listas, 2 en curso, 1 con error y 3 esperan una acción del usuario
         # (reintentar la 18 y confirmar el micrositio, la 10).
         expect(page.locator('#mContacts')).to_have_text('2')
-        expect(page.locator('#mSales')).to_have_text('1')
+        expect(page.locator('#mSales')).to_have_text('2')
         expect(page.locator('#mPayments')).to_have_text('1')
-        expect(page.locator('#mAlerts')).to_have_text('2')
+        expect(page.locator('#mAlerts')).to_have_text('3')
         expect(page.locator('#feed')).to_contain_text('2 de 36 tareas listas')
         page.locator('#showBoard').click()
         board = page.locator('#taskBoard')
         expect(board.locator('.kan-card')).to_have_count(36)
-        expect(board.locator('[data-group="pending"] .kan-card')).to_have_count(32)
+        expect(board.locator('[data-group="pending"] .kan-card')).to_have_count(31)
         expect(board.locator('[data-group="error"] [data-id="18"]')).to_be_visible()
         page.screenshot(path='/tmp/office-kanban.png')
         page.locator('#boardRoom').select_option('presupuestos')
@@ -155,8 +157,15 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         # Recepción: solo lo que necesita al usuario, con su botón; la cola aparte.
         open_pc('Recepción')
         expect(pc.locator('#pcTitle')).to_have_text('Recepción — lo que necesita de vos')
-        expect(pc.locator('.pc-task')).to_have_count(2)
-        assert pc.locator('.pc-task').evaluate_all('n => n.map(x => x.dataset.operation)') == ['10', '18']
+        expect(pc.locator('.pc-task')).to_have_count(3)
+        assert pc.locator('.pc-task').evaluate_all('n => n.map(x => x.dataset.operation)') == ['10', '12', '18']
+        # El carrito abre el mismo aviso de medios de pago que el modal de creación.
+        pc.locator('.pc-task[data-operation="12"]').get_by_role('button', name='Configurar pagos').click()
+        pay = page.locator('dialog.of-pay')
+        expect(pay.get_by_role('heading', name='Configurá el tipo de pago')).to_be_visible()
+        expect(pay.get_by_role('link', name='Abrir medios de pago del micrositio')).to_have_attribute('href', 'https://dpia.site/p/empanadas-del-horno/administrar#micro-payment-editor')
+        pay.get_by_role('button', name='Cerrar').click()
+        expect(pay).to_have_count(0)
         expect(pc.locator('.pc-task[data-operation="18"]').get_by_role('button', name='Reintentar')).to_be_visible()
         expect(pc.locator('.pc-queue summary')).to_contain_text('tareas esperan turno')
         page.locator('#pcClose').click()
@@ -176,6 +185,11 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         assert posts == [('continue-operation', {'schedule_id': SCHEDULE, 'operation_id': 18})]
         expect(page.locator('#feed')).to_contain_text('#18 Preparar presupuestos comerciales y ganancias estimadas')
         page.screenshot(path='/tmp/office-build-pc.png')
+        page.locator('#pcClose').click()
+
+        # Ventas: el carrito muestra el mismo botón de medios de pago.
+        open_pc('Ventas y cobros')
+        expect(pc.locator('.pc-lane [data-operation="12"]').get_by_role('button', name='Configurar pagos')).to_be_visible()
         page.locator('#pcClose').click()
 
         # Compras: lo de proveedores e insumos, con el resultado de la 13.
