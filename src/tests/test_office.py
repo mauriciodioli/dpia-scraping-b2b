@@ -242,3 +242,20 @@ def test_daily_sales_boxes_and_audit(client):
     login(client, 9)
     assert client.get(url).get_json()['boxes'] == []
     assert client.get(url+'?box='+key).status_code == 404
+
+
+def test_sales_schedule(client):
+    login(client)
+    url = '/api/oficina/ventas'
+    response = client.post(url, json=dict(point='Centro', seller='Ana'),
+                           headers={'X-DPIA-Action': 'create-sales-box'})
+    box = response.get_json()['box']
+    headers = {'X-DPIA-Action': 'rename-sales-box'}
+    schedule = dict(zone='America/Argentina/Buenos_Aires', days=[['22:00', '02:00']] + [None]*6)
+    assert client.patch(url, json=dict(box, schedule=schedule), headers=headers).status_code == 200
+    for invalid in [dict(schedule, zone='bad-zone'), dict(schedule, days=[]),
+                    dict(schedule, days=[['09:00', '25:00']]*7)]:
+        assert client.patch(url, json=dict(box, schedule=invalid), headers=headers).status_code == 400
+    assert client.get(url).get_json()['boxes'][0]['schedule'] == schedule
+    assert client.patch(url, json=dict(box, schedule=None), headers=headers).status_code == 200
+    assert 'schedule' not in client.get(url).get_json()['boxes'][0]

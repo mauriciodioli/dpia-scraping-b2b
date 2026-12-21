@@ -1,4 +1,5 @@
 """Resumen diario y auditoría de eventos de ventas, aislados por dueño."""
+import re
 from datetime import datetime, time, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -6,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
-from model.office import OfficeEvent as Event, SalesBox
+from model.office import OfficeEvent as Event, SalesBox, SalesHours
 from services.office import OfficeError
 
 
@@ -28,6 +29,31 @@ def create_box(session, owner, body):
     return dict(key=key, **values)
 
 
+def validate_schedule(schedule):
+    if schedule is None:
+        return None
+    if not isinstance(schedule, dict):
+        raise OfficeError('Horario inválido.')
+    zone, days = schedule.get('zone'), schedule.get('days')
+    if not isinstance(zone, str) or len(zone) > 100:
+        raise OfficeError('Zona horaria inválida.')
+    try:
+        ZoneInfo(zone)
+    except (ValueError, ZoneInfoNotFoundError):
+        raise OfficeError('Zona horaria inválida.')
+    if not isinstance(days, list) or len(days) != 7:
+        raise OfficeError('Completá la semana de lunes a domingo.')
+    for shift in days:
+        if shift is None:
+            continue
+        if not isinstance(shift, list) or len(shift) != 2 or not all(
+            isinstance(t, str) and re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', t)
+            for t in shift
+        ) or shift[0] == shift[1]:
+            raise OfficeError('Revisá la hora de apertura y cierre.')
+    return dict(zone=zone, days=days)
+
+
 def rename_box(session, owner, body):
     key, name = body.get('key'), body.get('seller')
     if not isinstance(key, str) or not isinstance(name, str):
@@ -38,6 +64,13 @@ def rename_box(session, owner, body):
     box = session.scalar(select(SalesBox).where(SalesBox.owner_id == owner, SalesBox.key == key))
     if box is None:
         raise OfficeError('Box no encontrado.', 404)
+    if 'schedule' in body:
+        schedule = validate_schedule(body['schedule'])
+        hours = session.get(SalesHours, key)
+        if schedule is not None:
+            session.merge(SalesHours(box_key=key, schedule=schedule))
+        elif hours is not None:
+            session.delete(hours)
     box.seller = name
     try:
         session.commit()
@@ -71,6 +104,12 @@ def daily_sales(session, owner, zone, key=None, before=None):
              for room, n, sales, amount, priced in rows}
     empty = dict(actions=0, sales=0, amount=0, priced=0)
     roster = [dict(key=b.key, point=b.point, seller=b.seller, **stats.get(b.key, empty)) for b in boxes]
+    schedules = dict(session.execute(select(SalesHours.box_key, SalesHours.schedule)
+                     .join(SalesBox, SalesBox.key == SalesHours.box_key)
+                     .where(SalesBox.owner_id == owner)).all())
+    for item in roster:
+        if item['key'] in schedules:
+            item['schedule'] = schedules[item['key']]
     totals = {k: sum(row[k] for row in stats.values()) for k in ('sales','amount','priced')}
     totals['unassigned'] = totals['sales'] - sum(b['sales'] for b in roster)
     if key:

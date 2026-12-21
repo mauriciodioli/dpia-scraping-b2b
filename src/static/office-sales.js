@@ -12,6 +12,23 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
   let report, selected = '', room = null, version = 0, timer, example;
   const labels = {venta:'Venta', cobro:'Cobro', pedido:'Pedido', atencion:'Atención',
     derivacion:'Derivación', calificacion:'Calificación', alerta:'Alerta', auditoria:'Auditoría'};
+  const weekdays=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
+  const clocks=new Map();
+  function availability(schedule, now=new Date()){
+    if(!schedule)return {status:'Sin horario',detail:'Definir horario',active:false};
+    const {zone,days}=schedule;
+    if(!clocks.has(zone))clocks.set(zone,new Intl.DateTimeFormat('en-GB',{
+      timeZone:zone,weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'
+    }));
+    const parts=Object.fromEntries(clocks.get(zone).formatToParts(now).map(p=>[p.type,p.value]));
+    const i=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(parts.weekday);
+    const time=parts.hour+':'+parts.minute;
+    const prev=days[(i+6)%7], today=days[i];
+    const carry=prev && prev[0]>prev[1] && time<prev[1];
+    const active=!!(carry || (today && time>=today[0] && (today[0]>today[1] || time<today[1])));
+    const detail=carry?'Hasta '+prev[1]:weekdays[i].slice(0,3)+' · '+(today?today.join('–'):'Cerrado');
+    return {active,status:active?'En horario':'Fuera de horario',detail};
+  }
   function preview(key) {
     if (!example) {
       const now = new Date();
@@ -24,7 +41,8 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
           kind:n?'venta':'atencion',summary:n?'Venta confirmada':'Consulta de disponibilidad',
           at:new Date(Math.max(new Date(now).setHours(0,0,0,0),now-(i+1+n*5)*60000)).toISOString(),
           amount:n?price:null});
-        return {key,point,seller,sales,actions:sales+1,amount:sales*price,priced:sales};
+        const schedule={zone,days:weekdays.map((_,d)=>d<5?[i%2?'14:00':'09:00',i%2?'22:00':'17:00']:null)};
+        return {key,point,seller,schedule,sales,actions:sales+1,amount:sales*price,priced:sales};
       });
       const totals = {sales:10,priced:10,amount:boxes.reduce((sum,b)=>sum+b.amount,0),unassigned:0};
       example = {boxes,totals,events:events.sort((a,b)=>b.at.localeCompare(a.at)),zone,
@@ -47,7 +65,7 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
     badge.hidden=!room;
     const box=lookup(room?.key);
     const data=box||report?.totals;
-    badge.textContent=data ? (isDemo()?'Demo · ':'')+(box?box.seller:'Hoy')+' · '+data.sales+' ventas · '+amount(data)+' ↗' : 'Resumen de ventas ↗';
+    badge.textContent=data ? (isDemo()?'Demo · ':'')+(box?box.seller+' · '+availability(box.schedule).status:'Hoy')+' · '+data.sales+' ventas · '+amount(data)+' ↗' : 'Resumen de ventas ↗';
   }
   function render(){
     const box=lookup(selected), summary=box||report.totals;
@@ -72,7 +90,7 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
     ].filter(Boolean).join(' ');
     $('salesRoster').replaceChildren(...report.boxes.map(b=>{
       const btn=document.createElement('button');
-      btn.append(text('strong',b.seller),text('span',b.point),text('b',b.sales+' ventas · '+amount(b)+' ›'));
+      btn.append(text('strong',b.seller),text('span',b.point+' · '+availability(b.schedule).status),text('b',b.sales+' ventas · '+amount(b)+' ›'));
       btn.onclick=()=>open(b.key);
       return btn;
     }));
@@ -161,9 +179,35 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
   }
   const editor=$('sellerEdit'), input=$('sellerName');
   $('sellerCancel').onclick=()=>editor.close();
+  const zoneSelect=$('sellerZone');
+  const zones=Intl.supportedValuesOf?.('timeZone')||[];
+  const shifts=weekdays.map(day=>{
+    const row=document.createElement('div'), label=document.createElement('label');
+    const check=document.createElement('input');
+    check.type='checkbox';
+    label.append(check,day);
+    row.append(label);
+    const times=['Apertura','Cierre'].map(title=>{
+      const field=document.createElement('input');
+      field.type='time';field.required=true;field.setAttribute('aria-label',title+' · '+day);
+      row.append(field);return field;
+    });
+    check.onchange=()=>times.forEach(t=>t.disabled=!check.checked);
+    $('sellerDays').append(row);
+    return {check,times};
+  });
   function rename(target){
     const demo=isDemo();
     input.value=target.seller;
+    const local=target.schedule?.zone||zone;
+    zoneSelect.replaceChildren(...Array.from(new Set([local,zone,'UTC',...zones]),z=>new Option(z.replaceAll('_',' '),z)));
+    shifts.forEach(({check,times},i)=>{
+      const shift=target.schedule?.days[i];
+      check.checked=!!shift;
+      check.onchange();
+      times[0].value=shift?.[0]||'09:00';
+      times[1].value=shift?.[1]||'18:00';
+    });
     $('sellerPoint').textContent=target.point+(demo?' · Demo. El cambio dura hasta recargar la página.':'');
     $('sellerError').textContent='';
     editor.showModal();
@@ -172,16 +216,21 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
       e.preventDefault();
       let seller=input.value.trim().replace(/\s+/g,' ');
       if(!seller){$('sellerError').textContent='Ingresá un nombre.';return;}
+      const days=shifts.map(({check,times})=>check.checked?times.map(t=>t.value):null);
+      if(days.some(d=>d && d[0]===d[1])){
+        $('sellerError').textContent='La apertura y el cierre deben ser diferentes.';return;
+      }
+      const schedule=days.some(Boolean)?{zone:zoneSelect.value,days}:null;
       const save=e.target.querySelector('[type=submit]');
       save.disabled=$('sellerCancel').disabled=true;
       editor.oncancel=event=>event.preventDefault();
       try {
         if(demo){
-          example.boxes.find(b=>b.key===target.key).seller=seller;
+          Object.assign(example.boxes.find(b=>b.key===target.key),{seller,schedule});
         }else{
           const response=await fetch('/api/oficina/ventas',{method:'PATCH',
             headers:{'Content-Type':'application/json','X-DPIA-Action':'rename-sales-box'},
-            body:JSON.stringify({key:target.key,seller}),signal:AbortSignal.timeout(10000)});
+            body:JSON.stringify({key:target.key,seller,schedule}),signal:AbortSignal.timeout(10000)});
           if(!response.ok){
             $('sellerError').textContent=(await response.json()).error||'No se pudo guardar el nombre.';
             return;
@@ -189,9 +238,9 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
           seller=(await response.json()).box.seller;
         }
         version++;
-        target.name=target.seller=seller;
+        Object.assign(target,{name:seller,seller,schedule});
         const row=lookup(target.key);
-        if(row)row.seller=seller;
+        if(row)Object.assign(row,{seller,schedule});
         paintBadge();
         editor.close();
       }catch{
@@ -202,7 +251,7 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
       }
     };
   }
-  return {open,boxes,paint,rename,show(next){
+  return {open,boxes,paint,rename,availability,show(next){
     room=next;
     clearInterval(timer);version++;
     report=null;paintBadge();

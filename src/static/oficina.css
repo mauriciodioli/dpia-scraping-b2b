@@ -397,3 +397,12 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 #sellerEdit::backdrop{background:#100d29a6}
 #sellerEdit form{position:static;width:100%;padding:20px}
 #walkTitle button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#sellerEdit{width:min(440px,96vw);max-height:92dvh;overflow:auto}
+#sellerHours{border:0;border-top:1px solid #ded9f3;margin:18px 0 0;padding:8px 0;min-width:0}
+#sellerHours legend{font-weight:700;font-size:14px;padding-right:10px}
+#sellerZone{display:block;width:100%;margin:5px 0 10px;padding:8px;border:1px solid #cfc7ea;border-radius:8px;background:white}
+#sellerDays>div{display:grid;grid-template-columns:1fr 30% 30%;gap:5px;align-items:center;margin-bottom:5px}
+#sellerDays label{display:flex;align-items:center;gap:5px;color:var(--ink)}
+#sellerDays input{margin:0;min-width:0;min-height:34px;padding:3px;font-size:13px}
+#sellerDays input[type=checkbox]{width:16px;accent-color:var(--violet)}
+#sellerDays input:disabled{opacity:.45}

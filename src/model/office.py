@@ -43,6 +43,13 @@ class SalesBox(db.Model):
     seller = db.Column(String(60), nullable=False)
 
 
+class SalesHours(db.Model):
+    """Configuración opcional para boxes nuevos y existentes."""
+    __tablename__ = 'oficina_horarios_ventas'
+    box_key = db.Column(String(40), primary_key=True)
+    schedule = db.Column(JSON, nullable=False)
+
+
 _READY = set()
 
 
@@ -55,4 +62,5 @@ def ensure_tables(engine=None):
     OfficeLayout.__table__.create(bind=bind, checkfirst=True)
     OfficeEvent.__table__.create(bind=bind, checkfirst=True)
     SalesBox.__table__.create(bind=bind, checkfirst=True)
+    SalesHours.__table__.create(bind=bind, checkfirst=True)
     _READY.add(marker)

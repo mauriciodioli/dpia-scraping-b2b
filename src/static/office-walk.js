@@ -107,6 +107,18 @@ function corridor(rooms,roleOf) {
       const blade=face(root,side*.8,2.25,.84,1.20,.375,plaque,side*Math.PI/2);
       box(root,side*.8,2.47,.73,.045,.07,1.46,dark);
       box(root,side*.8,2.48,1.43,.045,.08,.04,gold);
+      if(room.hours){
+        const {status,detail,active}=room.hours;
+        const hours=surface(800,224,(c,w,h)=>{
+          c.fillStyle='#192334';c.fillRect(0,0,w,h);
+          c.textAlign='center';c.font='bold 86px Arial';
+          c.fillStyle=active?'#80efc0':'#ffce87';c.fillText(status,400,93,750);
+          c.fillStyle='white';c.font='72px Arial';c.fillText(detail,400,186,754);
+        });
+        face(root,0,1.22,.19,1.14,.32,hours);
+        const info=face(root,side*.8,1.89,.84,1.2,.336,hours,side*Math.PI/2);
+        info.userData.room=room;targets.push(info);
+      }
       const target=box(root,0,1.22,.31,1.68,2.48,.01,dark);
       target.material=new T.MeshBasicMaterial({visible:false});
       for(const m of [target,blade]){m.userData.room=room;targets.push(m);}
@@ -144,7 +156,8 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
       const name=document.createElement('button');
       name.type='button';
       name.textContent=current.point+' · '+current.seller;
-      name.title='Cambiar nombre del vendedor';
+      name.textContent+=' · '+current.hours.status+' · '+current.hours.detail;
+      name.title='Editar nombre y horarios';
       name.onclick=()=>room3d.sales.rename(current);
       $('walkTitle').replaceChildren(name);
     }
@@ -182,13 +195,24 @@ export function createWalk(renderer,roleOf,select,openPc,reduced,room3d={}) {
     select(sellers?parentRoom.key:room?.key||null);
     room3d.sales.show(isSales()||room?.role==='sales-box'?room:null);
     refresh();
-    if(sellers)$('walkHint').textContent=room?'Tocá el monitor para abrir la computadora de Ventas o al vendedor para auditar su actividad.':'Elegí un punto de venta para ver su actividad.';
+    if(sellers)$('walkHint').textContent=room?'Tocá el nombre para editar horarios, el monitor para abrir Ventas o al vendedor para auditar.':'Elegí un punto de venta para ver su actividad.';
     panel.focus({preventScroll:true});
   }
+  let lastMinute=-1;
   function sync(rooms){
     mainRooms=rooms;
-    if(sellers)rooms=sellers;
-    const key=JSON.stringify(rooms.map(r=>[r.key,r.name,r.role,r.color]));
+    if(sellers){
+      rooms=sellers;
+      const minute=Math.floor(Date.now()/60000);
+      if(minute!==lastMinute || rooms.some(r=>r.hoursFor!==r.schedule || !r.hours)){
+        lastMinute=minute;
+        for(const r of rooms){
+          r.hours=room3d.sales.availability(r.schedule);
+          r.hoursFor=r.schedule;
+        }
+      }
+    }
+    const key=JSON.stringify(rooms.map(r=>[r.key,r.name,r.role,r.color,r.hours]));
     if(signature===key)return;
     signature=key;hall?.dispose();hall=corridor(rooms,roleOf);
     area.replaceChildren(new Option(sellers?'Elegir vendedor…':'Ir a un área…',''),...rooms.map(r=>new Option(r.point?r.point+' · '+r.seller:r.name,r.key)));

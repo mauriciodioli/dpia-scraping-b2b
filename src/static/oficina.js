@@ -506,7 +506,7 @@
   }
   import('./office-scene.js?v=7').then(({createOffice}) => {
     scene = createOffice(canvas, paintSign);
-    import('./office-walk.js?v=5').then(({createWalk}) => {
+    import('./office-walk.js?v=6').then(({createWalk}) => {
       walk = createWalk(scene.renderer,roleOf,select,openPc,reduceMotion,{
         hits: () => scene.hits,
         sales,
