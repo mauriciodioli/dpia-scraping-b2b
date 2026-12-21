@@ -498,7 +498,7 @@
   canvas.tabIndex = 0;
   canvas.addEventListener('click', e => {
     const board = boardAt(e.clientX, e.clientY);
-    if (board) { closeAgentPop(); select(board.room.key); openPc(board.room.key, state.mode === 'armado' ? 'board' : 'live'); return; }
+    if (board) { closeAgentPop(); select(board.room.key); openPc(board.room.key, 'board'); return; }
     const chat = chatAt(e.clientX, e.clientY);
     if (chat) { closeAgentPop(); select(chat.room.key); openPc(chat.room.key); return; }
     const agent = agentAt(e.clientX, e.clientY);
@@ -524,7 +524,7 @@
     else if (['ArrowLeft', 'ArrowUp'].includes(e.key)) state.focusIndex = (state.focusIndex - 1 + state.layout.length) % state.layout.length;
     else if (e.key === 'Enter' || e.key === ' ') select(state.layout[state.focusIndex].room.key);
     else if (e.key === 'c' || e.key === 'C') openPc(state.layout[state.focusIndex].room.key);
-    else if (e.key === 'p' || e.key === 'P') openPc(state.layout[state.focusIndex].room.key, state.mode === 'armado' ? 'board' : 'live');
+    else if (e.key === 'p' || e.key === 'P') openPc(state.layout[state.focusIndex].room.key, 'board');
     else if (e.key === 'n' || e.key === 'N') openAgentPop(state.layout[state.focusIndex].room.key);
     else if (e.key === 'Escape') select(null);
     else return;
@@ -663,7 +663,7 @@
       state.active[event.room_key] = { text: SHORT[event.kind] || 'Trabajando…', until: now + 5000 };
       if (pc.key !== event.room_key || !pc.dialog.open) state.unread[event.room_key] = (state.unread[event.room_key] || 0) + 1;
       const ops = state.ops[event.room_key] = state.ops[event.room_key] || [];
-      ops.unshift({ kind: event.kind, summary: event.summary, start: now, dur: event.demo ? 3500 + Math.random() * 3500 : 0 });
+      ops.unshift({ kind: event.kind, summary: event.summary, room: event.room_key, start: now, dur: event.demo ? 3500 + Math.random() * 3500 : 0 });
       ops.length = Math.min(ops.length, 5);
     }
     pcOnEvents(events);
@@ -777,7 +777,7 @@
       const remove = document.createElement('button');
       remove.type = 'button'; remove.className = 'remove'; remove.textContent = 'Quitar sala';
       remove.disabled = state.office.rooms.length <= 1;
-      remove.addEventListener('click', () => { state.office.rooms.splice(index, 1); renderEditor(); computeLayout(); select(null); });
+      remove.addEventListener('click', () => { if (room.role === 'diseno') state.office.designDismissed = true; state.office.rooms.splice(index, 1); renderEditor(); computeLayout(); select(null); });
       fs.append(legend, row, agent, list, remove);
       return fs;
     }));
@@ -848,10 +848,11 @@
     live: '<circle cx="12" cy="12" r="3.5"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z"/>',
     results: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
+    board: '<rect x="3" y="4" width="18" height="15" rx="2"/><path d="M8 4v15M13 4v15M5 8h1.5M10 8h1.5M15 8h3"/>',
     site: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
     config: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
   };
-  const APPS = [['live', 'En vivo'], ['chat', 'Conversación'], ['results', 'Resultados'], ['config', 'Configuración']];
+  const APPS = [['board', 'Pizarra'], ['live', 'En vivo'], ['chat', 'Conversación'], ['results', 'Resultados'], ['config', 'Configuración']];
   const pc = { dialog: $('pcModal'), key: null, view: 'live', chat: [], queue: [], typing: false, timer: null, chatTimer: null };
 
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -918,6 +919,7 @@
     else if (pc.view === 'chat') view.replaceChildren(...pcChatView(room));
     else if (pc.view === 'results') view.replaceChildren(...pcResults(room));
     else if (pc.view === 'site') view.replaceChildren(...siteView());
+    else if (pc.view === 'board') view.replaceChildren(...dayBoard(room));
     else view.replaceChildren(...pcConfig(room));
     pcTick();
   }
@@ -1141,6 +1143,80 @@
     return [id, sk, ch, sv];
   }
 
+  // --- Pizarra de la operación diaria ----------------------------------------
+  // Lo que hace el agente de la sala (entra → en proceso → alerta / resuelto) y,
+  // debajo, las tareas del armado de su área, para que la sala no arranque vacía.
+  const DAY_LANES = [['Entra', '#b9b2d6'], ['En proceso', '#40b7d8'], ['Alerta', '#e5527a'], ['Resuelto', '#2fb67c']];
+  const DAY_AREA = { ventas: 'ventas', cobranzas: 'ventas', pedidos: 'ventas', gerencia: 'gerencia', diseno: 'diseno',
+    compras: 'compras', presupuestos: 'presupuestos', marketing: 'marketing' };
+  let daySignature = '';
+  function dayLanes() {
+    const box = $('pcDayLanes'), room = pcRoom();
+    if (!box || !room) return;
+    const entries = boardEntries(room);
+    const signature = JSON.stringify(entries.map(e => [e.id, e.lane]));
+    if (signature === daySignature && box.childElementCount) return;
+    daySignature = signature;
+    box.replaceChildren(...DAY_LANES.map(([title, color], lane) => {
+      const items = entries.filter(e => e.lane === lane).reverse();
+      const column = el('section', 'pc-lane');
+      column.style.borderTopColor = color;
+      const head = el('h4', null, title);
+      head.append(el('span', null, String(items.length)));
+      column.append(head);
+      for (const { obj } of items) {
+        const card = el('article', 'pc-mini' + (lane === 1 ? ' working' : ''));
+        const who = state.office.rooms.find(r => r.key === obj.room);
+        card.append(el('strong', null, obj.summary));
+        card.append(el('small', 'pc-mini-meta', (room.role === 'gerencia' && who ? who.name + ' · ' : '') + (SHORT[obj.kind] || obj.kind)));
+        column.append(card);
+      }
+      if (!items.length) column.append(el('p', 'pc-lane-empty', '—'));
+      return column;
+    }));
+  }
+  function dayBoard(room) {
+    daySignature = '';
+    const parts = [el('p', 'pc-desc', 'Lo que hace ' + agentName(room) + ' en esta sala. Cada tarjeta se mueve de columna a medida que avanza.')];
+    const lanes = el('div', 'pc-lanes pc-day-lanes'); lanes.id = 'pcDayLanes';
+    parts.push(lanes);
+    const empty = !Object.values(state.ops).some(list => list.length);
+    if (!state.demo && empty) {
+      const note = el('div', 'pc-day-empty');
+      note.append(el('p', null, 'Todavía no llegan datos reales a la oficina. Los pedidos, cobros y presupuestos van a aparecer acá cuando conectemos Bot 421 y Business.'));
+      const demo = el('button', 'pc-task-button', 'Ver la demostración');
+      demo.type = 'button';
+      demo.addEventListener('click', () => { setDemo(true); pcRender(); });
+      note.append(demo);
+      parts.push(note);
+    }
+    // Tareas del armado de esta área (Recepción: lo que necesita de vos).
+    if (build.loaded && !build.preview) {
+      const area = room.role === 'recepcion' ? null : ROOMS.find(a => a.key === DAY_AREA[room.role]);
+      const ops = room.role === 'recepcion' ? needsYou() : area ? area.operations.map(([id]) => build.ops[id]).filter(Boolean) : [];
+      if (room.role === 'recepcion' || area) {
+        parts.push(el('h3', null, room.role === 'recepcion' ? 'Del armado: lo que necesita de vos' : 'Del armado: tareas de ' + area.name.toLowerCase()));
+        const list = el('div', 'pc-tasks pc-day-build');
+        if (!ops.length) list.append(el('p', 'pc-note', room.role === 'recepcion' ? 'Nada pendiente de tu parte.' : 'Sin tareas.'));
+        for (const op of ops) {
+          const card = el('article', 'pc-mini');
+          card.dataset.operation = String(op.id);
+          card.dataset.group = op.group;
+          const head = el('div', 'pc-task-head');
+          head.append(el('span', 'pc-task-id', '#' + op.id), el('strong', null, op.label), el('span', 'pc-task-state', PLAN.labels[op.status] || op.status));
+          card.append(head);
+          const error = build.errors.get(op.id) || op.error;
+          if (error) card.append(el('small', 'pc-mini-error', error));
+          const actions = buildActions(op);
+          if (actions.childNodes.length) card.append(actions);
+          list.append(card);
+        }
+        parts.push(list);
+      }
+    }
+    return parts;
+  }
+
   function pcTick() {
     if (!pc.dialog.open) return;
     $('pcClock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -1148,6 +1224,7 @@
     if (state.mode === 'armado') return;
     pcRenderHead();
     if (pc.view === 'live') pcRenderOps();
+    if (pc.view === 'board') dayLanes();
   }
 
   function pcOnEvents(events) {
@@ -1573,7 +1650,7 @@
     if (state.mode === 'armado') {
       if (state.selected) select(state.selected);
       if (pc.dialog.open) buildPcRender(pcRoom());
-    }
+    } else if (pc.dialog.open && pc.view === 'board') pcRender();
   }
 
   // Vista de ejemplo aislada. Solo se crea al abrir el armado sin un plan real.
@@ -1621,7 +1698,7 @@
   async function buildContinue(op) {
     if (build.preview || !build.schedule || build.submissions.has(op.id)) return;
     build.submissions.add(op.id); build.errors.delete(op.id);
-    buildPcRender(pcRoom());
+    pcRender();
     try {
       const response = await fetch('/api/consultas/negocio/progreso', {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
@@ -1635,7 +1712,7 @@
       build.errors.set(op.id, 'No se confirmó la solicitud. Consultá el estado.');
     }
     build.submissions.delete(op.id);
-    if (pc.dialog.open) buildPcRender(pcRoom());
+    if (pc.dialog.open) pcRender();
     buildPoll();
   }
 
@@ -1932,6 +2009,7 @@
       $('officeHint').textContent = 'Cada sala es un área de tu negocio. Recepción te muestra lo que necesita de vos; tocá la computadora de una sala para ver sus tareas.';
     } else {
       state.office = state.realOffice;
+      ensureDesignRoom(state.office);
       build.couriers = [];
       spans.forEach((span, i) => { span.textContent = build.metricLabels[i]; });
       document.querySelector('.of-board h2').firstChild.textContent = 'Pizarra de gerencia ';
@@ -1959,6 +2037,16 @@
     }
   }
 
+  // Si el usuario ya tiene un negocio, su oficina del día a día incluye la sala de
+  // Diseño con el micrositio. Se agrega en pantalla; queda guardada cuando el
+  // usuario guarda su oficina (o la puede quitar en «Armar oficina»).
+  function ensureDesignRoom(office) {
+    if (!office || !build.available || build.preview || office.rooms.some(r => r.role === 'diseno')) return;
+    if (office.rooms.length >= state.catalog.limits.rooms || office.designDismissed) return;
+    office.rooms.push({ key: uniqueKey('diseno'), name: 'Diseño', role: 'diseno', skills: ['editar_micrositio'] });
+    computeLayout(); renderEditor();
+  }
+
   function buildStart() {
     if (!PLAN) return;
     initBoard();
@@ -1975,6 +2063,7 @@
     initial.then(() => {
       button.disabled = false;
       buildRenderSwitch();
+      ensureDesignRoom(state.office);
       if (build.available && !build.userChose) setMode('armado');
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.mode === 'armado') buildPoll(); });

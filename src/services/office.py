@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from model.office import OfficeEvent, OfficeLayout, ensure_tables
 from utils.db import db
 
-MAX_ROOMS = 6
+MAX_ROOMS = 8
 MAX_SKILLS_PER_ROOM = 6
 MAX_AGENT_NAME = 24
 
