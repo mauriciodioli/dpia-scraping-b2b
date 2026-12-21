@@ -394,10 +394,35 @@
     }
   }
 
+  let walk, walking = false;
+  function setWalk(on) {
+    closeAgentPop();
+    walking = on;
+    if (on && !use3D) toggleScene(true);
+    $('sceneTools').hidden = on;
+    $('walkPanel').hidden = !on;
+    $('officeHint').hidden = on;
+    canvas.inert = on;
+    walk.reset();
+    if (on) {
+      select(null);
+      walk.sync(state.office.rooms);
+      $('walkPanel').focus({preventScroll:true});
+    }
+    lastStatic = -Infinity;
+  }
+
   function draw(t) {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(state.view.scale, 0, 0, state.view.scale, state.view.ox, state.view.oy);
+    if (walking) {
+      if (state.mode === 'armado') buildDrawCouriers(t, false);
+      walk.sync(state.office.rooms);
+      const inside = walk.render(canvas,t);
+      if (inside) scene.render(state,canvas,angle,roleOf,t,reduceMotion.matches,paintWallBoard,inside);
+      return;
+    }
     if (use3D) {
       scene.render(state, canvas, angle, roleOf, t, reduceMotion.matches, paintWallBoard);
       for (const b of state.layout) {
@@ -436,8 +461,14 @@
     angle = Math.PI/4;
     adjustView(0,1/zoom);
   }
-  import('./office-scene.js?v=3').then(({createOffice}) => {
+  import('./office-scene.js?v=4').then(({createOffice}) => {
     scene = createOffice(canvas, paintSign);
+    import('./office-walk.js?v=1').then(({createWalk}) => {
+      walk = createWalk(scene.renderer,roleOf,select,openPc,reduceMotion);
+      $('walkStart').hidden = false;
+      $('walkStart').onclick = () => setWalk(true);
+      $('walkMap').onclick = () => setWalk(false);
+    }).catch(error => console.warn('Pasillo 3D no disponible.',error));
     $('sceneTools').hidden = false;
     $('turnLeft').onclick = () => adjustView(-.15,1);
     $('turnRight').onclick = () => adjustView(.15,1);
@@ -446,6 +477,7 @@
     $('fitOffice').onclick = () => toggleScene(use3D);
     $('sceneMode').onclick = () => toggleScene(!use3D);
     scene.layer.addEventListener('webglcontextlost', () => {
+      if (walking) setWalk(false);
       toggleScene(false);
       $('sceneTools').hidden = true;
     });
@@ -454,7 +486,7 @@
 
   let lastStatic = 0;
   function loop(t) {
-    if (!reduceMotion.matches || t - lastStatic > 1000) { draw(t); lastStatic = t; }
+    if (walking || !reduceMotion.matches || t - lastStatic > 1000) { draw(t); lastStatic = t; }
     requestAnimationFrame(loop);
   }
 
@@ -798,6 +830,7 @@
     const type = $('businessType').value;
     state.office.business_type = type;
     state.office.rooms = state.catalog.presets[type].map(r => ({ ...r, skills: [...r.skills] }));
+    ensureDesignRoom();
     renderEditor(); computeLayout(); select(null);
   });
   $('businessType').addEventListener('change', () => { state.office.business_type = $('businessType').value; });
@@ -908,7 +941,7 @@
     clearInterval(pc.timer); clearInterval(pc.chatTimer);
     if (pc.dialog.open) pc.dialog.close();
   }
-  pc.dialog.addEventListener('close', () => { clearInterval(pc.timer); clearInterval(pc.chatTimer); if ($('taskBoard').hidden) canvas.focus(); });
+  pc.dialog.addEventListener('close', () => { clearInterval(pc.timer); clearInterval(pc.chatTimer); if ($('taskBoard').hidden) (walking ? $('walkPanel') : canvas).focus({preventScroll:true}); });
   pc.dialog.addEventListener('click', e => { if (e.target === pc.dialog) closePc(); });
   $('pcClose').addEventListener('click', closePc);
 
@@ -1451,12 +1484,12 @@
     }
   }
 
-  function buildDrawCouriers(t) {
+  function buildDrawCouriers(t, visible = true) {
     const now = performance.now();
     build.couriers = build.couriers.filter(c => {
       const p = (now - c.start) / c.dur;
       if (p >= 1) { buildArrive(c.op); return false; }
-      if (p < 0) return true;
+      if (p < 0 || !visible) return true;
       const [gx, gy] = along(c.path, p);
       const head = person(gx, gy, c.color, t, true);
       // La ficha que lleva, con el número de operación.
@@ -1535,6 +1568,7 @@
   }
 
   function showBoard(key, trigger) {
+    if (walking) setWalk(false);
     boardTrigger = trigger;
     $('boardRoom').value = key;
     $('boardNotice').textContent = build.preview ? 'Demostración con datos de ejemplo. No se envían acciones a Agents.' : 'Agents actualiza las tarjetas automáticamente. Tocá una para ver sus detalles.';
@@ -2008,7 +2042,16 @@
         extra.push(more);
       }
     }
+    const focusedCard = document.activeElement;
+    const focusedId = view.contains(focusedCard) && focusedCard.dataset.operation;
     view.replaceChildren(intro, list, ...extra);
+    if (focusedId) {
+      const replacement = view.querySelector('[data-operation="' + focusedId + '"]');
+      if (replacement) {
+        replacement.tabIndex = -1;
+        replacement.focus({preventScroll:true});
+      }
+    }
   }
 
   function buildRenderSwitch() {
@@ -2028,6 +2071,7 @@
     }
     closePc();
     closeAgentPop();
+    if (walking) setWalk(false);
     state.mode = mode;
     hideBoard();
     document.querySelector('.of-agent-line').hidden = mode === 'armado';
@@ -2050,7 +2094,6 @@
       $('officeHint').textContent = 'Cada sala es un área de tu negocio. Recepción te muestra lo que necesita de vos; tocá la computadora de una sala para ver sus tareas.';
     } else {
       state.office = state.realOffice;
-      ensureDesignRoom(state.office);
       build.couriers = [];
       spans.forEach((span, i) => { span.textContent = build.metricLabels[i]; });
       document.querySelector('.of-board h2').firstChild.textContent = 'Pizarra de gerencia ';
@@ -2078,14 +2121,13 @@
     }
   }
 
-  // Si el usuario ya tiene un negocio, su oficina del día a día incluye la sala de
-  // Diseño con el micrositio. Se agrega en pantalla; queda guardada cuando el
-  // usuario guarda su oficina (o la puede quitar en «Armar oficina»).
-  function ensureDesignRoom(office) {
-    if (!office || !build.available || build.preview || office.rooms.some(r => r.role === 'diseno')) return;
+  // Diseño forma parte de la oficina diaria incluso sin plan de armado.
+  // El micrositio se vincula cuando la operación 10 devuelve una publicación.
+  function ensureDesignRoom() {
+    const office = state.office;
+    if (!state.catalog.roles.diseno || office.rooms.some(r => r.role === 'diseno')) return;
     if (office.rooms.length >= state.catalog.limits.rooms || office.designDismissed) return;
     office.rooms.push({ key: uniqueKey('diseno'), name: 'Diseño', role: 'diseno', skills: ['editar_micrositio'] });
-    computeLayout(); renderEditor();
   }
 
   function buildStart() {
@@ -2104,7 +2146,6 @@
     initial.then(() => {
       button.disabled = false;
       buildRenderSwitch();
-      ensureDesignRoom(state.office);
       if (build.available && !build.userChose) setMode('armado');
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.mode === 'armado') buildPoll(); });
@@ -2120,6 +2161,7 @@
       if (response.ok) { const data = await response.json(); state.office = data.office; state.authed = true; }
     } catch (_) { /* sin sesión: modo demostración */ }
     if (!state.office) state.office = { business_type: 'call_center', rooms: state.catalog.presets.call_center.map(r => ({ ...r, skills: [...r.skills] })), revision: 0, saved: false };
+    ensureDesignRoom();
     $('businessType').value = state.office.business_type;
     $('authNotice').hidden = state.authed;
     computeLayout(); renderEditor();

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=18">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=19">
 </head>
 <body>
 <header class="of-top">
@@ -35,6 +35,7 @@
       <p id="boardNotice" role="status">Agents actualiza las tarjetas automáticamente. Tocá una para ver sus detalles.</p>
     </section>
     <div class="scene-tools" id="sceneTools" hidden role="group" aria-label="Vista de la oficina">
+      <button id="walkStart" type="button" hidden>Pasillo</button>
       <button id="sceneMode" type="button">Ver 2D</button>
       <button id="turnLeft" type="button" aria-label="Girar a la izquierda"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 9"/></svg></button>
       <button id="turnRight" type="button" aria-label="Girar a la derecha"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path transform="translate(24 0) scale(-1 1)" d="M3 4v6h6M3 10a9 9 0 1 1 2 9"/></svg></button>
@@ -42,6 +43,26 @@
       <button id="zoomIn" type="button" aria-label="Acercar">+</button>
       <button id="fitOffice" type="button">Centrar</button>
     </div>
+    <section id="walkPanel" hidden tabindex="0" aria-label="Recorrido de oficinas. Flechas arriba y abajo para avanzar y retroceder, izquierda y derecha para entrar. Escape para volver.">
+      <div class="walk-bar">
+        <button id="walkMap" type="button">Ver plano</button>
+        <select id="walkArea" aria-label="Ir a un área"></select>
+      </div>
+      <div class="walk-dock">
+        <strong id="walkTitle" aria-live="polite"></strong>
+        <div id="walkHall">
+          <button id="walkPrev" type="button">Retroceder</button>
+          <span id="walkLevel" aria-live="polite"></span>
+          <button id="walkNext" type="button">Avanzar</button>
+        </div>
+        <div id="walkInside" hidden>
+          <button id="walkExit" type="button">Volver al pasillo</button>
+          <button id="walkComputer" type="button">Computadora</button>
+          <button id="walkBoard" type="button">Pizarra</button>
+        </div>
+        <small id="walkHint"></small>
+      </div>
+    </section>
     <canvas id="officeCanvas" role="img" aria-label="Oficina con una sala por agente. Tocá una sala para ver su detalle."></canvas>
     <form id="agentPop" class="of-agent-pop" hidden aria-labelledby="agentPopName">
       <div class="of-agent-head"><svg class="of-agent-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg><div><strong id="agentPopName"></strong><small id="agentPopRole"></small></div></div>
@@ -141,6 +162,6 @@
   });
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=20"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=22"></script>
 </body>
 </html>

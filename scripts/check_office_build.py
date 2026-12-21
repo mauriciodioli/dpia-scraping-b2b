@@ -341,3 +341,64 @@ def test_without_a_business_the_office_stays_as_before():
         expect(page.locator('#showBoard')).to_be_visible()
         assert errors == []
         browser.close()
+
+
+def test_walkthrough_and_room_navigation():
+    from shutil import which
+    from playwright.sync_api import expect, sync_playwright
+
+    html, catalog = office_html()
+
+    # Oficina guardada con seis salas y sin plan de negocio disponible.
+    rooms = json.loads(catalog)['presets']['call_center']
+    rooms.append(dict(key='soporte', name='Nueva sala', role='soporte', skills=['responder_faq']))
+
+    def api(route):
+        url = route.request.url
+        if url.endswith('/oficina'):
+            return route.fulfill(content_type='text/html', body=html)
+        if '/static/' in url:
+            return route.fulfill(path=str(STATIC / url.split('/static/')[1].split('?')[0]))
+        if '/api/oficina/configuracion' in url:
+            return route.fulfill(json={'office': dict(business_type='call_center', rooms=rooms, revision=1, saved=True)})
+        if '/api/oficina/catalogo' in url:
+            return route.fulfill(content_type='application/json', body=catalog)
+        return route.fulfill(status=401, content_type='application/json', body='{}')
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=which('chromium'), args=['--enable-unsafe-swiftshader'])
+        page = browser.new_page(viewport={'width': 1400, 'height': 910}, reduced_motion='reduce')
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.route('http://b2b.test/**', api)
+        page.goto('http://b2b.test/oficina')
+        page.locator('#walkStart').click()
+        expect(page.locator('#walkArea option')).to_have_count(8)
+        expect(page.locator('#walkArea option[value="diseno"]')).to_have_text('Diseño')
+        expect(page.locator('#walkArea option[value="soporte"]')).to_have_text('Nueva sala')
+        panel = page.locator('#walkPanel')
+        expect(panel).to_be_visible()
+        panel.click(position={'x': 155, 'y': 355})
+        expect(page.locator('#walkTitle')).to_have_text('Recepción')
+        page.locator('#walkBoard').click()
+        expect(page.locator('#pcApps [aria-selected="true"]')).to_have_text('Pizarra')
+        page.locator('#pcClose').click()
+        page.locator('#walkExit').click()
+        page.locator('#walkNext').click()
+        expect(page.locator('#walkLevel')).to_contain_text('2 /')
+        page.set_viewport_size({'width': 390, 'height': 820})
+        page.locator('#walkArea').select_option(index=2)
+        expect(page.locator('#walkTitle')).to_have_text('Ventas')
+        page.locator('#walkExit').click()
+        expect(page.locator('#walkLevel')).to_contain_text('1 /')
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('#walkArea').select_option('diseno')
+        page.locator('#walkComputer').click()
+        expect(page.locator('#pcTitle')).to_have_text('Diseño')
+        page.locator('#pcApps [data-view="site"]').click()
+        expect(page.locator('#pcView')).to_contain_text('Cuando crees tu negocio')
+        page.locator('#pcClose').click()
+        page.locator('#walkMap').click()
+        expect(panel).to_be_hidden()
+        assert errors == []
+        browser.close()
