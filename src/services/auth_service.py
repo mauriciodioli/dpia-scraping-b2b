@@ -6,10 +6,13 @@ from functools import partial
 import requests
 import logging
 
+from typing import NamedTuple
+
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from model.usuario import Usuario
 from utils.db import db
+from utils.db_session import get_db_session
 
 logger = logging.getLogger(__name__)
 
@@ -73,29 +76,39 @@ def _google_user(info):
     return user
 
 
+class GoogleUser(NamedTuple):
+    """Copia de los datos del usuario que el login necesita. No es un objeto ORM: no depende de la sesión."""
+    id: int
+    correo_electronico: str
+    auth_provider: str
+    google_id: str
+
+
 def persist_google_user(info):
-    """Persist in the existing usuarios table before opening a login session."""
+    """Guarda el usuario de Google en usuarios y devuelve una copia simple de sus datos.
+
+    Cada intento corre dentro de get_db_session(): commit y rollback son del gestor.
+    Un error de conexión se reintenta una vez con una conexión nueva.
+    """
     for attempt in range(2):
         try:
-            user = _google_user(info)
-            db.session.commit()
-            db.session.refresh(user)
-            return user
+            with get_db_session() as session:
+                user = _google_user(info)
+                session.flush()
+                snapshot = GoogleUser(id=user.id, correo_electronico=user.correo_electronico,
+                                      auth_provider=user.auth_provider, google_id=user.google_id)
+            return snapshot
         except IntegrityError:
-            db.session.rollback()
             if attempt:
                 raise AuthError("No se pudo guardar el usuario. Reintentá.", 503) from None
         except DBAPIError as exc:
-            db.session.rollback()
             # Conexión caída (MySQL la cerró por inactividad): se reintenta una vez con una conexión nueva.
             if exc.connection_invalidated and not attempt:
                 continue
             logger.warning("Google login: no se pudo guardar el usuario (%s)", type(exc.orig or exc).__name__)
             raise AuthError("No se pudo guardar el usuario. Reintentá.", 503) from None
         except SQLAlchemyError as exc:
-            db.session.rollback()
             logger.warning("Google login: no se pudo guardar el usuario (%s)", type(exc).__name__)
             raise AuthError("No se pudo guardar el usuario. Reintentá.", 503) from None
         except AuthError:
-            db.session.rollback()
             raise

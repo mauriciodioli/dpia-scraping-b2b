@@ -7,6 +7,7 @@ from services.dpia_client import DPIAClient
 from services.query_preparation import PreparationError
 from services.query_sources import EXTERNAL, search_terms
 from services.result_generation import sheet_rows
+from utils.db_session import get_db_session
 
 COUNTRY_KEYS={'Argentina':'argentina','Italia':'italia','España':'espana','Polonia':'polonia','México':'mexico','Uruguay':'uruguay'}
 
@@ -156,9 +157,12 @@ def execute_sources(prepared,result,config,*,quota=None,operation_id=None):
         if source=='historial':
             outcomes[source]={'status':'failed','error':'El historial no tiene almacenamiento configurado.','data':[]}
         elif source not in EXTERNAL:
-            try:outcomes[source]={'status':'complete','data':internal_results(source,retrieval)}
+            try:
+                with get_db_session():
+                    data = internal_results(source,retrieval)
+                outcomes[source]={'status':'complete','data':data}
             except SQLAlchemyError:
-                db.session.rollback();outcomes[source]={'status':'failed','error':'No se pudieron consultar las publicaciones.'}
+                outcomes[source]={'status':'failed','error':'No se pudieron consultar las publicaciones.'}
     for source in selected:
         outcomes[source]=dispatch_external(source,result,config,quota=quota,operation_id=operation_id,**({'base44':True} if source=='amazon' and prepared.get('image_pipeline')=='base44' else {}))
     return outcomes

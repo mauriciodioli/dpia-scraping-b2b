@@ -4,6 +4,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from services.dpia_client import CatalogError
 from services.query_preparation import PreparationError, prepare_context, public_summary, build_private_prompt
 from utils.db import db
+from utils.db_session import get_db_session
 from services.scraping_quota import self_topup_allowed
 from services.result_generation import generate, sheet_rows
 
@@ -21,18 +22,18 @@ def prepare():
     if type(session.get('user_id')) is not int:
         return jsonify(success=False, error='Iniciá sesión para preparar la consulta.'), 401
     try:
-        prepared = prepare_context(request.get_json(silent=True), session['user_id'])
-        # Construct only on the server. It is neither returned nor stored in a session cookie.
-        build_private_prompt(prepared)
-        return jsonify(success=True, summary=public_summary(prepared), context=prepared['context'],
-                       generation_available=bool(prepared['mode'] in ('novedades','explorar') and current_app.config.get('OPENAI_API_KEY') and current_app.config.get('LIVE_PROVIDER_CALLS_ENABLED') and (prepared['mode']=='explorar' or current_app.extensions.get('scraping_quota'))),
-                       external_execution_available=bool(current_app.config.get('LIVE_PROVIDER_CALLS_ENABLED') and current_app.extensions.get('scraping_quota')),history_available=bool(current_app.extensions.get('scraping_quota')))
+        with get_db_session():
+            prepared = prepare_context(request.get_json(silent=True), session['user_id'])
+            # Construct only on the server. It is neither returned nor stored in a session cookie.
+            build_private_prompt(prepared)
+            return jsonify(success=True, summary=public_summary(prepared), context=prepared['context'],
+                           generation_available=bool(prepared['mode'] in ('novedades','explorar') and current_app.config.get('OPENAI_API_KEY') and current_app.config.get('LIVE_PROVIDER_CALLS_ENABLED') and (prepared['mode']=='explorar' or current_app.extensions.get('scraping_quota'))),
+                           external_execution_available=bool(current_app.config.get('LIVE_PROVIDER_CALLS_ENABLED') and current_app.extensions.get('scraping_quota')),history_available=bool(current_app.extensions.get('scraping_quota')))
     except PreparationError as exc:
         return jsonify(success=False, error=str(exc)), exc.status
     except CatalogError:
         return jsonify(success=False, error='No se pudo verificar el catálogo. Reintentá.'), 502
     except SQLAlchemyError:
-        db.session.rollback()
         return jsonify(success=False, error='No se pudo verificar el contexto de la consulta.'), 503
 
 
@@ -152,38 +153,39 @@ def generate_query():
     from services.query_execution import execute_sources
     from services.query_preparation import result_template
     try:
-        body=request.get_json(silent=True)
-        from services.query_sources import require_enabled_marketplaces
-        if isinstance(body,dict) and body.get('mode')!='explorar':require_enabled_marketplaces(body.get('sources'))
-        prepared=prepare_context(body,session['user_id'])
-        if prepared['mode']=='explorar':
-            if not current_app.config.get('LIVE_PROVIDER_CALLS_ENABLED'):
-                raise PreparationError('Las llamadas reales están deshabilitadas.',503)
-            result=generate(prepared,current_app.config)
-            return jsonify(success=True,flow='explorar',result=result,rows=sheet_rows(result),sources={},
-                           context_ids=prepared['ids'])
-        external=[source for source in prepared['sources'] if source in EXTERNAL]
-        if len(external)>1:
-            raise PreparationError('Elegí un solo marketplace por ejecución.')
-        if prepared['mode']=='novedades' and external:
-            quota=current_app.extensions.get('scraping_quota')
-            if quota is None:return persistence_unavailable()
-            from services.novel_query import run_novelties, validate_configuration
-            validate_configuration(current_app.config)
-            try:operation_id=str(uuid.UUID(body.get('request_id','')))
-            except (ValueError,TypeError,AttributeError):raise PreparationError('Identificador de consulta inválido.') from None
-            return jsonify(run_novelties(prepared,current_app.config,quota,operation_id,generate))
-        # No replacement persistence is installed implicitly. Paid execution stays
-        # blocked until its server-side counter and replay protection are configured.
-        if external or prepared.get('attachments'):
-            return persistence_unavailable()
-        request_id=body.get('request_id') or str(uuid.uuid4())
-        if not isinstance(request_id,str) or not re.fullmatch(r'[a-zA-Z0-9-]{16,80}',request_id):
-            raise PreparationError('Identificador de consulta inválido.')
-        result=result_template(prepared)
-        outcomes=execute_sources(prepared,result,current_app.config)
-        return jsonify(success=True,result=result,rows=sheet_rows(result),sources=outcomes,
-                       request_id=request_id,internal_only=True,context_ids=prepared['ids'])
+        with get_db_session():
+            body=request.get_json(silent=True)
+            from services.query_sources import require_enabled_marketplaces
+            if isinstance(body,dict) and body.get('mode')!='explorar':require_enabled_marketplaces(body.get('sources'))
+            prepared=prepare_context(body,session['user_id'])
+            if prepared['mode']=='explorar':
+                if not current_app.config.get('LIVE_PROVIDER_CALLS_ENABLED'):
+                    raise PreparationError('Las llamadas reales están deshabilitadas.',503)
+                result=generate(prepared,current_app.config)
+                return jsonify(success=True,flow='explorar',result=result,rows=sheet_rows(result),sources={},
+                               context_ids=prepared['ids'])
+            external=[source for source in prepared['sources'] if source in EXTERNAL]
+            if len(external)>1:
+                raise PreparationError('Elegí un solo marketplace por ejecución.')
+            if prepared['mode']=='novedades' and external:
+                quota=current_app.extensions.get('scraping_quota')
+                if quota is None:return persistence_unavailable()
+                from services.novel_query import run_novelties, validate_configuration
+                validate_configuration(current_app.config)
+                try:operation_id=str(uuid.UUID(body.get('request_id','')))
+                except (ValueError,TypeError,AttributeError):raise PreparationError('Identificador de consulta inválido.') from None
+                return jsonify(run_novelties(prepared,current_app.config,quota,operation_id,generate))
+            # No replacement persistence is installed implicitly. Paid execution stays
+            # blocked until its server-side counter and replay protection are configured.
+            if external or prepared.get('attachments'):
+                return persistence_unavailable()
+            request_id=body.get('request_id') or str(uuid.uuid4())
+            if not isinstance(request_id,str) or not re.fullmatch(r'[a-zA-Z0-9-]{16,80}',request_id):
+                raise PreparationError('Identificador de consulta inválido.')
+            result=result_template(prepared)
+            outcomes=execute_sources(prepared,result,current_app.config)
+            return jsonify(success=True,result=result,rows=sheet_rows(result),sources=outcomes,
+                           request_id=request_id,internal_only=True,context_ids=prepared['ids'])
     except PreparationError as exc:
         if exc.status==402:
             return jsonify(success=False,code='insufficient_credit',error=str(exc),required=1,missing=1,
@@ -192,7 +194,6 @@ def generate_query():
     except CatalogError:
         return jsonify(success=False,error='No se pudo verificar el catálogo.'),502
     except SQLAlchemyError:
-        db.session.rollback()
         return jsonify(success=False,error='No se pudo verificar la consulta.'),503
 
 
@@ -206,38 +207,39 @@ def direct_scraping():
     if type(session.get('user_id')) is not int:
         return jsonify(success=False,error='Iniciá sesión para buscar.'),401
     try:
-        body=request.get_json(silent=True)
-        if not isinstance(body,dict) or not isinstance(body.get('sources'),list):
-            raise PreparationError('Elegí expresamente un marketplace para iniciar scraping.')
-        if len(body['sources'])!=1 or body['sources'][0] not in EXTERNAL:
-            raise PreparationError('Elegí un solo marketplace para scraping directo.')
-        from services.query_sources import require_enabled_marketplaces
-        require_enabled_marketplaces(body['sources'])
-        if body.get('attachments') or body.get('mode')!='buscar':
-            raise PreparationError('El scraping directo admite únicamente texto de búsqueda.')
-        try:
-            operation_id=str(uuid.UUID(body.get('request_id','')))
-        except (ValueError,TypeError,AttributeError):
-            raise PreparationError('Identificador de consulta inválido.') from None
-        pipeline=body.get('image_pipeline')
-        if pipeline is not None and (pipeline!='base44' or body['sources']!=['amazon']):
-            raise PreparationError('Esta preparación de imágenes solo admite Amazon.')
-        prepared=prepare_context({k:v for k,v in body.items() if k!='image_pipeline'},session['user_id'])
-        if pipeline:prepared['image_pipeline']=pipeline
-        if len(prepared['user_message'])>500:
-            raise PreparationError('La búsqueda directa admite hasta 500 caracteres.')
-        # The durable repository must reserve atomically and enforce per-user
-        # idempotency, payload identity and the six-execution limit. No memory store.
-        quota=current_app.extensions.get('scraping_quota')
-        if quota is None:
-            return persistence_unavailable()
-        quota.reserve_direct(operation_id,session['user_id'],prepared)
-        result=result_template(prepared)
-        for plan in result['scrape_plan']:
-            plan['search_query']=prepared['user_message']
-        outcomes=execute_sources(prepared,result,current_app.config,quota=quota,operation_id=operation_id)
-        return jsonify(success=True,result=result,rows=[],sources=outcomes,
-                       request_id=operation_id,flow='direct_scraping')
+        with get_db_session():
+            body=request.get_json(silent=True)
+            if not isinstance(body,dict) or not isinstance(body.get('sources'),list):
+                raise PreparationError('Elegí expresamente un marketplace para iniciar scraping.')
+            if len(body['sources'])!=1 or body['sources'][0] not in EXTERNAL:
+                raise PreparationError('Elegí un solo marketplace para scraping directo.')
+            from services.query_sources import require_enabled_marketplaces
+            require_enabled_marketplaces(body['sources'])
+            if body.get('attachments') or body.get('mode')!='buscar':
+                raise PreparationError('El scraping directo admite únicamente texto de búsqueda.')
+            try:
+                operation_id=str(uuid.UUID(body.get('request_id','')))
+            except (ValueError,TypeError,AttributeError):
+                raise PreparationError('Identificador de consulta inválido.') from None
+            pipeline=body.get('image_pipeline')
+            if pipeline is not None and (pipeline!='base44' or body['sources']!=['amazon']):
+                raise PreparationError('Esta preparación de imágenes solo admite Amazon.')
+            prepared=prepare_context({k:v for k,v in body.items() if k!='image_pipeline'},session['user_id'])
+            if pipeline:prepared['image_pipeline']=pipeline
+            if len(prepared['user_message'])>500:
+                raise PreparationError('La búsqueda directa admite hasta 500 caracteres.')
+            # The durable repository must reserve atomically and enforce per-user
+            # idempotency, payload identity and the six-execution limit. No memory store.
+            quota=current_app.extensions.get('scraping_quota')
+            if quota is None:
+                return persistence_unavailable()
+            quota.reserve_direct(operation_id,session['user_id'],prepared)
+            result=result_template(prepared)
+            for plan in result['scrape_plan']:
+                plan['search_query']=prepared['user_message']
+            outcomes=execute_sources(prepared,result,current_app.config,quota=quota,operation_id=operation_id)
+            return jsonify(success=True,result=result,rows=[],sources=outcomes,
+                           request_id=operation_id,flow='direct_scraping')
     except PreparationError as exc:
         if exc.status==402:
             return jsonify(success=False,code='insufficient_credit',error=str(exc),required=1,missing=1,
@@ -246,7 +248,6 @@ def direct_scraping():
     except CatalogError:
         return jsonify(success=False,error='No se pudo verificar el catálogo.'),502
     except SQLAlchemyError:
-        db.session.rollback()
         return jsonify(success=False,error='No se pudo verificar la consulta.'),503
 
 
@@ -260,14 +261,14 @@ def query_history():
     if not offset.isdecimal() or len(offset)>6:
         return jsonify(success=False,error='Página inválida.'),400
     try:
-        from model.usuario import Usuario
-        user=db.session.get(Usuario,session['user_id'])
-        if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
-        return jsonify(success=True,**quota.history(session['user_id'],int(offset)))
+        with get_db_session():
+            from model.usuario import Usuario
+            user=db.session.get(Usuario,session['user_id'])
+            if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
+            return jsonify(success=True,**quota.history(session['user_id'],int(offset)))
     except PreparationError as exc:
         return jsonify(success=False,error=str(exc)),exc.status
     except SQLAlchemyError as exc:
-        db.session.rollback()
         # Driver messages/SQL parameters may contain private data. Log only type and numeric code.
         args=getattr(getattr(exc,'orig',None),'args',())
         sql_code=args[0] if args and type(args[0]) is int else None
@@ -392,23 +393,23 @@ def agent_response_history(job_id=None):
     from services.agent_history import read_agent_history
     from model.usuario import Usuario
     try:
-        user=db.session.get(Usuario,user_id)
-        if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
-        if set(request.args)-({'offset'} if job_id is None else set()):
-            raise PreparationError('Parámetros inválidos.')
-        offset=request.args.get('offset','0')
-        if not offset.isdecimal() or len(offset)>6:raise PreparationError('Página inválida.')
-        if job_id is not None:
-            from uuid import UUID
-            try:
-                if str(UUID(job_id))!=job_id:raise ValueError()
-            except ValueError:raise PreparationError('Trabajo inválido.')
-        data=read_agent_history(user_id,offset=int(offset),job_id=job_id)
-        # Owner identity always comes from the authenticated session, never the browser.
-        return jsonify(success=True,**{k:v for k,v in data.items() if k not in ('owner_id','api_version')})
+        with get_db_session():
+            user=db.session.get(Usuario,user_id)
+            if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
+            if set(request.args)-({'offset'} if job_id is None else set()):
+                raise PreparationError('Parámetros inválidos.')
+            offset=request.args.get('offset','0')
+            if not offset.isdecimal() or len(offset)>6:raise PreparationError('Página inválida.')
+            if job_id is not None:
+                from uuid import UUID
+                try:
+                    if str(UUID(job_id))!=job_id:raise ValueError()
+                except ValueError:raise PreparationError('Trabajo inválido.')
+            data=read_agent_history(user_id,offset=int(offset),job_id=job_id)
+            # Owner identity always comes from the authenticated session, never the browser.
+            return jsonify(success=True,**{k:v for k,v in data.items() if k not in ('owner_id','api_version')})
     except PreparationError as exc:return jsonify(success=False,error=str(exc)),exc.status
     except SQLAlchemyError:
-        db.session.rollback()
         return jsonify(success=False,error='No se pudo verificar el acceso al historial.'),503
 
 
@@ -428,8 +429,9 @@ def agent_result_interaction(job_id):
     owner=session.get('user_id')
     if type(owner) is not int:return jsonify(success=False,error='Iniciá sesión.'),401
     try:
-        if str(UUID(job_id))!=job_id:raise ValueError()
-        if request.args:raise ValueError()
+        with get_db_session():
+            if str(UUID(job_id))!=job_id:raise ValueError()
+            if request.args:raise ValueError()
     except (ValueError,TypeError):return jsonify(success=False,error='Trabajo inválido.'),400
     if request.method!='GET':
         origin=request.headers.get('Origin')
@@ -454,4 +456,4 @@ def agent_result_interaction(job_id):
         return jsonify(success=True,**{k:v for k,v in data.items() if k not in ('owner_id','api_version')})
     except PreparationError as exc:return jsonify(success=False,error=str(exc)),exc.status
     except SQLAlchemyError:
-        db.session.rollback();return jsonify(success=False,error='No se pudo verificar la sesión.'),503
+        return jsonify(success=False,error='No se pudo verificar la sesión.'),503

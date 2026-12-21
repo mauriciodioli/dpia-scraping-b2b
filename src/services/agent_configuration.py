@@ -150,7 +150,8 @@ class AgentConfigurationStore:
         if type(points) is not int or not 0 <= points <= 1000000 or type(expected_revision) is not int or expected_revision < 1:
             bad('Revisá el presupuesto de puntos.')
         from services.agent_point_status import locked_balance, cost
-        with self._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             self._user(conn, user_id, lock=True)
             row = conn.execute(select(agentes).where(agentes.c.usuario_id == user_id).with_for_update()).mappings().first()
             if not row or (row['configuracion'] or {}).get('_deleted_at'):
@@ -227,7 +228,8 @@ class AgentConfigurationStore:
         return {'id':row['id'],'revision':row['version_config'],'state':'active' if row['estado']=='ACTIVO' else 'inactive','configuration':config}
 
     def get(self,user_id):
-        with self._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             # A common user lock serializes reads and writes, including first creation.
             self._user(conn,user_id,lock=True)
             row=self._existing(conn,user_id)
@@ -235,7 +237,8 @@ class AgentConfigurationStore:
 
     def save(self,user_id,config,expected_revision,*,initial_request_id=None):
         now=datetime.now(timezone.utc).replace(tzinfo=None)
-        with self._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             self._user(conn,user_id,lock=True)
             previous=self._existing(conn,user_id)
             if previous and (previous['configuracion'] or {}).get('_deleted_at'):
@@ -323,7 +326,8 @@ class AgentConfigurationStore:
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         from model.agent_tasks import AgentTaskRepository
         repo = AgentTaskRepository()
-        with self._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             self._user(conn, user_id, lock=True)
             agent = self._existing(conn, user_id)
             if not agent or (agent['configuracion'] or {}).get('_deleted_at'):
@@ -517,7 +521,8 @@ class AgentConfigurationStore:
 
     def activate(self,user_id,expected_revision):
         from services.agent_activation import translate, provision
-        with self._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             self._user(conn,user_id,lock=True)
             row=self._existing(conn,user_id)
             if row is None or (row['configuracion'] or {}).get('_deleted_at'):bad('Guardá la configuración antes de activar el agente.',409)

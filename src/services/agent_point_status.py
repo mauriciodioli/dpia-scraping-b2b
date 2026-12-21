@@ -4,6 +4,7 @@ from datetime import datetime,timedelta,time,timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from services.scraping_quota import cupos,operaciones,HELD
+from utils.db_session import get_db_session
 
 
 def period_window(period,zone,now):
@@ -54,8 +55,8 @@ def for_agent(user_id,agent):
     from flask import current_app
     config=agent['configuration'];binding=config.get('engine_binding') or {}
     try:
-        with db.engine.begin() as conn:
-            return point_status(conn,user_id,binding.get('id'),config['points'],config['period'],config['timezone'],datetime.now(timezone.utc))
+        with get_db_session() as session:
+            return point_status(session.connection(),user_id,binding.get('id'),config['points'],config['period'],config['timezone'],datetime.now(timezone.utc))
     except (SQLAlchemyError,ValueError,KeyError):
         current_app.logger.warning('Agent point summary unavailable')
         return None

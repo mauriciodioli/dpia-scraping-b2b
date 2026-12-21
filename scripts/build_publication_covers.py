@@ -86,10 +86,11 @@ def main():
     target=ROOT/'src/static/images/publication-covers'
     manifest_path=target/'manifest.json'
     previous=json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
-    with app.app_context(), db.engine.connect() as connection:
+    from utils.db_session import get_db_session
+    with app.app_context(), get_db_session() as session:
+        connection = session.connection()
         connection.exec_driver_sql('START TRANSACTION READ ONLY')
-        try:snapshot=read_snapshot(connection)
-        finally:connection.rollback()
+        snapshot=read_snapshot(connection)
     resolved=resolve_snapshot(snapshot)
     loader=BucketImages(target)
     try:

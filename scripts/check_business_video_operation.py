@@ -122,19 +122,28 @@ def test_delivered_result_and_assessment_come_from_agents():
     assert 'tasks' not in video
 
 
-def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
+def _sqlite_app():
+    """App mínima ligada a SQLite en memoria: el gestor autorizado administra sus transacciones."""
+    from utils.db import db
+    app = Flask(__name__)
+    app.config.update(SQLALCHEMY_DATABASE_URI='sqlite://', SQLALCHEMY_TRACK_MODIFICATIONS=False)
+    db.init_app(app)
+    return app
+
+
+def _persisted_schedule_body(engine, app_db):
     import json
     from types import SimpleNamespace
     from uuid import NAMESPACE_URL, uuid5
 
-    from sqlalchemy import create_engine, event, text
+    from sqlalchemy import event, text
 
     from services.business_video_preparation import business_video_request_id
+    from utils.db_session import get_db_session
 
     business = project()
     key = business_video_request_id(42, business['schedule']['id'], 17)
     schedule = str(uuid5(NAMESPACE_URL, f'immediate-task:42:{key}'))
-    engine = create_engine('sqlite://')
 
     @event.listens_for(engine, 'connect')
     def sql_fixture(connection, _):
@@ -152,7 +161,8 @@ def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
         'CREATE TABLE ae_tasks (id TEXT, owner_id INTEGER, job_id TEXT, position INTEGER, tool_id TEXT, state TEXT)',
         'CREATE TABLE ae_attempts (id TEXT, owner_id INTEGER, task_id TEXT, number INTEGER, worker_id TEXT, provider_id TEXT, state TEXT, error_code TEXT, started_at TEXT, finished_at TEXT)',
     )
-    with engine.begin() as conn:
+    with get_db_session() as _tx:
+        conn = _tx.connection()
         for ddl in schema:
             conn.exec_driver_sql(ddl)
         conn.execute(text('INSERT INTO agentes VALUES (25, 42)'))
@@ -165,12 +175,13 @@ def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
         conn.execute(text("INSERT INTO ae_agent_events VALUES (42, 'agent', 'TASK_SCHEDULE_CREATED', :event, '2026-01-01')"),
                      {'event': json.dumps({'immediate': True, 'schedule_id': schedule})})
     url = 'https://storage.example/cover.mp4'
-    with patch('utils.db.db', SimpleNamespace(engine=engine)):
-        with Flask(__name__).app_context():
+    if True:
+        with app_db.app_context():
             project_business_video(42, business)
             assert business['operations']['36']['state'] == 'SCHEDULED'
         # No request from the panel drives these persisted Agents transitions.
-        with engine.begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             conn.execute(text("INSERT INTO ae_jobs VALUES ('job', 42, 'agent', :schedule, 59, 'RUNNING', NULL, '2026-01-01', NULL)"),
                          {'schedule': schedule})
             conn.execute(text("INSERT INTO ae_tasks VALUES ('task', 42, 'job', 0, 'dpia.video.produce', 'RUNNING')"))
@@ -180,7 +191,8 @@ def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
         assert running['state'] == 'RUNNING'
         assert [row['id'] for row in running['tasks'][0]['attempts']] == ['attempt']
         assert bot421_video.generation_notifications(publications=[17, 18]) == {}
-        with engine.begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             conn.execute(text("UPDATE ae_jobs SET state='DELIVERED', finished_at='2026-01-01 10:00:15' WHERE id='job'"))
             conn.execute(text("UPDATE ae_tasks SET state='COMPLETED' WHERE id='task'"))
             conn.execute(text("UPDATE ae_attempts SET state='COMPLETED', finished_at='2026-01-01 10:00:15' WHERE id='attempt'"))
@@ -192,13 +204,20 @@ def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
         terminal = bot421_video.generation_status(42, 17, request_id=key)
         assert terminal['state'] == 'COMPLETED'
         assert terminal['tasks'][0]['attempts'][0]['duration_seconds'] == 15
-        with Flask(__name__).app_context(), patch(
+        with app_db.app_context(), patch(
                 'services.business_video_operation.read_agent_history', return_value={
                     'result': {'video': {'url': url}}, 'manager_decision': 'ACCEPT'}):
             project_business_video(42, business)
         assert business['operations']['36']['text'] == url
         assert business['operations']['36']['assessment'] == {'manager_decision': 'ACCEPT'}
         assert business['tasks'][0]['attempts'][0]['id'] == 'attempt'
+
+
+def test_persisted_schedule_tracks_attempts_and_serves_cover_without_panel():
+    app_db = _sqlite_app()
+    with app_db.app_context():
+        from utils.db import db
+        _persisted_schedule_body(db.engine, app_db)
 
 
 def test_continue_reports_the_actual_unsupported_language():

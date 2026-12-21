@@ -86,7 +86,6 @@ def app(tmp_path):
     app.register_blueprint(office_bp)
     with app.app_context():
         yield app
-        db.session.remove()
         db.engine.dispose()
 
 

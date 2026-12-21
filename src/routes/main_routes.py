@@ -1,5 +1,6 @@
 """Rutas de las páginas principales de la aplicación."""
 from flask import Blueprint, render_template
+from utils.db_session import get_db_session
 
 main_bp = Blueprint("main", __name__)
 
@@ -45,25 +46,25 @@ def local_publications():
             return jsonify(success=False, error='Categorías inválidas.'), 400
         category_ids = list({int(value) for value in values})
     try:
-        from services.query_sources import search_terms
-        if include_promotions=='solo':
-            items,more=[],False
-        else:
-            items, more = publications_for_city(country, city, int(offset),
-                                            int(category) if category is not None else None, terms=search_terms(search), category_ids=category_ids, rotate=rotation=='1', **({'scope':scope} if scope!='local' else {}))
-        if include_promotions in ('1','solo') and scope == 'local':
-            viewer_id=session.get('user_id') if type(session.get('user_id')) is int else None
-            featured, featured_more=publications_for_city(country, city, rotate=True, promoted_only=True, viewer_id=viewer_id)
-            for item in featured:item['destacado']=True
-            featured_ids={item['id'] for item in featured}
-            combined=featured+[item for item in items if item['id'] not in featured_ids]
-            more=more or featured_more or len(combined)>24
-            items=combined[:24]
-        response = jsonify(success=True, publicaciones=items, has_more=more)
-        response.headers['Cache-Control'] = 'no-store'
-        return response
+        with get_db_session():
+            from services.query_sources import search_terms
+            if include_promotions=='solo':
+                items,more=[],False
+            else:
+                items, more = publications_for_city(country, city, int(offset),
+                                                int(category) if category is not None else None, terms=search_terms(search), category_ids=category_ids, rotate=rotation=='1', **({'scope':scope} if scope!='local' else {}))
+            if include_promotions in ('1','solo') and scope == 'local':
+                viewer_id=session.get('user_id') if type(session.get('user_id')) is int else None
+                featured, featured_more=publications_for_city(country, city, rotate=True, promoted_only=True, viewer_id=viewer_id)
+                for item in featured:item['destacado']=True
+                featured_ids={item['id'] for item in featured}
+                combined=featured+[item for item in items if item['id'] not in featured_ids]
+                more=more or featured_more or len(combined)>24
+                items=combined[:24]
+            response = jsonify(success=True, publicaciones=items, has_more=more)
+            response.headers['Cache-Control'] = 'no-store'
+            return response
     except SQLAlchemyError:
-        db.session.rollback()
         current_app.logger.warning('Local publications query failed')
         return jsonify(success=False, error='No se pudieron cargar las publicaciones locales.'), 503
 
