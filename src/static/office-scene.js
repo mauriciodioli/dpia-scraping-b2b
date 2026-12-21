@@ -20,7 +20,8 @@ export function createOffice(canvas) {
   const matte = new T.MeshStandardMaterial({roughness:.72});
   const luminous = new T.MeshBasicMaterial();
   const glass = new T.MeshPhongMaterial({transparent:true,opacity:.32,depthWrite:false,shininess:90});
-  const batches = new Map(), actors = [];
+  const batches = new Map(), actors = [], boards = [];
+  const boardPlane = new T.PlaneGeometry(1,1);
   let signature, origin, last = -Infinity;
   const ink='#293040', brass='#c18a48', oak='#bf8659', white='#f6efe3';
   function part(geometry,x,y,z,w,h,d,color,rx=0,ry=0,rz=0,material=matte) {
@@ -74,8 +75,21 @@ export function createOffice(canvas) {
       box(.88,.68,.94+j*.8,.04,.035,.23,brass);
     }
     box(.19,1.66,2,.1,1.23,2.45,ink);
-    box(.25,1.66,2,.04,1.1,2.31,'#eef5fa',0,0,0,luminous);
-    for(let j=0;j<8;j++){
+    if(withBoards){
+      // Pizarra de la etapa: una textura que pinta oficina.js con las tareas de la sala.
+      const paper=document.createElement('canvas');
+      paper.width=512; paper.height=244;
+      const texture=new T.CanvasTexture(paper);
+      texture.colorSpace=T.SRGBColorSpace;
+      texture.anisotropy=4;
+      const mesh=new T.Mesh(boardPlane,new T.MeshBasicMaterial({map:texture}));
+      mesh.position.set(b.x0+.255,1.66,b.y0+2);
+      mesh.rotation.y=Math.PI/2;
+      mesh.scale.set(2.31,1.1,1);
+      scene.add(mesh);
+      boards.push({room:b.room,paper,ctx:paper.getContext('2d'),texture,mesh});
+    } else box(.25,1.66,2,.04,1.1,2.31,'#eef5fa',0,0,0,luminous);
+    for(let j=0;j<8&&!withBoards;j++){
       const h=.14+((j*7+i)%5)*.11+j*.036;
       box(.28,1.23+h/2,1.12+j*.245,.02,h,.145,j%3?accent:brass);
     }
@@ -148,9 +162,11 @@ export function createOffice(canvas) {
     }
     actors.push({hands,led,accent,key:b.room.key});
   }
+  let withBoards=false;
   function rebuild(layout,roleOf) {
     for(const batch of batches.values()){scene.remove(batch.mesh);batch.mesh.dispose();}
-    batches.clear(); actors.length=0;
+    for(const board of boards){scene.remove(board.mesh);board.texture.dispose();board.mesh.material.dispose();}
+    batches.clear(); actors.length=0; boards.length=0;
     layout.forEach((b,i)=>room(b,i,roleOf(b.room).color));
     for(const batch of batches.values()){
       const mesh=batch.mesh=new T.InstancedMesh(batch.geometry,batch.material,batch.items.length);
@@ -167,9 +183,10 @@ export function createOffice(canvas) {
     Object.assign(sun.shadow.camera,{left:-r,right:r,top:r,bottom:-r,far:65});
     sun.shadow.camera.updateProjectionMatrix();
   }
-  return {layer,render(state,canvas,angle,roleOf,t,reduced){
+  return {layer,render(state,canvas,angle,roleOf,t,reduced,paintBoard){
     if(!state.layout.length)return;
-    const key=JSON.stringify(state.layout.map(b=>[b.room.key,b.room.role,b.x0,b.y0]));
+    withBoards=Boolean(paintBoard);
+    const key=JSON.stringify([withBoards,state.layout.map(b=>[b.room.key,b.room.role,b.room.stage,b.x0,b.y0])]);
     const changed=key!==signature;
     if(changed){rebuild(state.layout,roleOf);signature=key;}
     const {scale,ox,oy}=state.view, unit=scale*32*Math.SQRT2;
@@ -191,6 +208,10 @@ export function createOffice(canvas) {
       });
       const {mesh,j}=actor.led.userData;
       mesh.setColorAt(j,new T.Color(busy?'#53ffd4':actor.accent));mesh.instanceColor.needsUpdate=true;
+    }
+    if(paintBoard) for(const board of boards){
+      paintBoard(board.room,board.ctx,board.paper.width,board.paper.height,t);
+      board.texture.needsUpdate=true;
     }
     renderer.render(scene,camera);
   }};
