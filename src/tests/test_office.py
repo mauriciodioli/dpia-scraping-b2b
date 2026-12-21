@@ -160,3 +160,45 @@ def test_microsite_for_the_design_room_is_owner_scoped(client):
     assert data['embed_url'] == 'https://dpia.site/p/empanadas-del-horno?embed=1'
     assert data['editor_url'] == 'https://dpia.site/p/empanadas-del-horno/administrar'
     assert data['public_url'] == 'https://dpia.site/p/empanadas-del-horno'
+
+
+def test_recent_visits_for_the_sales_room_count_only_real_recent_visitors(client):
+    from datetime import datetime, timedelta
+
+    from sqlalchemy import text
+
+    from model.logs import Logs
+    from model.publicaciones.publicaciones import Publicacion
+
+    Publicacion.__table__.create(db.engine, checkfirst=True)
+    db.session.execute(text(
+        "INSERT INTO publicacion (id, user_id, titulo, texto, correo_electronico, descripcion, color_texto, color_titulo, estado) "
+        "VALUES (1521, 7, 'Empanadas', '-', 'a@b.c', '-', '#000', '#000', 'activo')"))
+    db.session.execute(text('CREATE TABLE micrositio_perfil (publicacion_id INTEGER PRIMARY KEY, slug VARCHAR(80))'))
+    db.session.execute(text("INSERT INTO micrositio_perfil VALUES (1521, 'empanadas-del-horno')"))
+    db.session.commit()
+    Logs.__table__.create(db.engine, checkfirst=True)
+    now = datetime.utcnow()
+
+    def log(ip, path, minutes_ago=1, **extra):
+        values = dict(user_id=None, path=path, fecha_log=now - timedelta(minutes=minutes_ago),
+                      ip=ip, es_bot=False, trafico_sospechoso=False, status_code=200)
+        values.update(extra)
+        db.session.add(Logs(**values))
+
+    log('10.0.0.1', '/publicacion/1521')  # visitante real, dentro de la ventana
+    log('10.0.0.2', '/p/empanadas-del-horno')  # mismo micrositio, otra ruta pública
+    log('10.0.0.1', '/p/empanadas-del-horno/item/9')  # misma IP otra vez: no suma de nuevo
+    log('10.0.0.9', '/p/empanadas-del-horno', minutes_ago=30)  # fuera de la ventana de 5 min
+    log('10.0.0.8', '/api/micrositios/mios', user_id=7)  # el dueño navegando su panel
+    log('10.0.0.7', '/p/empanadas-del-horno', es_bot=True)  # bot
+    log('10.0.0.6', '/p/empanadas-del-horno', trafico_sospechoso=True)  # tráfico sospechoso
+    log('10.0.0.5', '/p/empanadas-del-horno', status_code=500)  # respuesta con error
+    db.session.commit()
+
+    assert client.get('/api/oficina/visitas?publicacion_id=1521').status_code == 401
+    login(client)
+    assert client.get('/api/oficina/visitas?publicacion_id=abc').status_code == 400
+    assert client.get('/api/oficina/visitas?publicacion_id=1600').status_code == 404
+    data = client.get('/api/oficina/visitas?publicacion_id=1521').get_json()
+    assert data == {'success': True, 'publicacion_id': 1521, 'visitas_recientes': 2, 'ventana_minutos': 5}
