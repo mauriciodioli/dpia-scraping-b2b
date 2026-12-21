@@ -1,0 +1,119 @@
+import hashlib
+import hmac
+import json
+import time
+
+import pytest
+from flask import Flask
+
+from routes.office_routes import EVENTS_PATH, office_bp
+from services.office import PRESETS, OfficeError, validate_layout
+from utils.db import db
+
+SECRET = 'office-test-key'
+
+
+@pytest.fixture()
+def client(tmp_path):
+    app = Flask(__name__, template_folder='../templates', static_folder='../static')
+    app.config.update(TESTING=True, SECRET_KEY='test-session', PWA_ACTIVATION_SECRET=SECRET,
+                      SQLALCHEMY_DATABASE_URI='sqlite:///' + str(tmp_path / 'office.sqlite'))
+    db.init_app(app)
+    app.register_blueprint(office_bp)
+    with app.app_context():
+        yield app.test_client()
+        db.session.remove()
+        db.engine.dispose()
+
+
+def login(client, user_id=7):
+    with client.session_transaction() as state:
+        state['user_id'] = user_id
+
+
+def put(client, body, action='configure-office'):
+    return client.put('/api/oficina/configuracion', json=body, headers={'X-DPIA-Action': action})
+
+
+def signed(client, body, secret=SECRET, stamp=None):
+    raw = json.dumps(body).encode()
+    stamp = str(int(time.time())) if stamp is None else stamp
+    signature = hmac.new(secret.encode(), stamp.encode() + b'\n' + EVENTS_PATH.encode() + b'\n' + raw, hashlib.sha256).hexdigest()
+    return client.post(EVENTS_PATH, data=raw, headers={'Content-Type': 'application/json',
+                                                        'X-DPIA-Timestamp': stamp, 'X-DPIA-Signature': signature})
+
+
+def layout(**changes):
+    body = {'business_type': 'call_center', 'rooms': [dict(r, skills=list(r['skills'])) for r in PRESETS['call_center']]}
+    body.update(changes)
+    return body
+
+
+def test_page_and_catalog_are_public(client):
+    assert client.get('/oficina').status_code == 200
+    data = client.get('/api/oficina/catalogo').get_json()
+    assert set(data['presets']) == {'call_center', 'tienda', 'servicios'}
+    assert 'link_pago' in data['skills'] and data['limits']['rooms'] == 6
+
+
+def test_presets_are_valid():
+    for business_type, rooms in PRESETS.items():
+        assert validate_layout({'business_type': business_type, 'rooms': rooms})['rooms']
+
+
+@pytest.mark.parametrize('changes', [
+    {'business_type': 'casino'},
+    {'rooms': []},
+    {'rooms': [{'key': 'a', 'name': 'x', 'role': 'ventas', 'skills': []}]},
+    {'rooms': [{'key': 'ventas', 'name': '', 'role': 'ventas', 'skills': []}]},
+    {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'pirata', 'skills': []}]},
+    {'rooms': [{'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': ['hackear']}]},
+    {'rooms': [{'key': 'ventas', 'name': 'V', 'role': 'ventas', 'skills': []}] * 2},
+    {'rooms': [{'key': f'sala_{i}', 'name': 'S', 'role': 'ventas', 'skills': []} for i in range(7)]},
+])
+def test_invalid_layouts(changes):
+    with pytest.raises(OfficeError):
+        validate_layout(layout(**changes))
+
+
+def test_configuration_requires_session_and_action(client):
+    assert client.get('/api/oficina/configuracion').status_code == 401
+    login(client)
+    office = client.get('/api/oficina/configuracion').get_json()['office']
+    assert office['saved'] is False and office['revision'] == 0 and len(office['rooms']) == 5
+    assert put(client, {**layout(), 'expected_revision': 0}, action='other').status_code == 403
+    response = client.put('/api/oficina/configuracion', json={**layout(), 'expected_revision': 0},
+                          headers={'X-DPIA-Action': 'configure-office', 'Origin': 'https://evil.example'})
+    assert response.status_code == 403
+
+
+def test_save_and_revision_conflict(client):
+    login(client)
+    rooms = layout()['rooms'][:2]
+    rooms[0]['name'] = 'Mesa de entrada'
+    saved = put(client, {'business_type': 'call_center', 'rooms': rooms, 'expected_revision': 0}).get_json()['office']
+    assert saved['revision'] == 1 and saved['rooms'][0]['name'] == 'Mesa de entrada'
+    assert client.get('/api/oficina/configuracion').get_json()['office']['saved'] is True
+    stale = put(client, {**layout(), 'expected_revision': 0})
+    assert stale.status_code == 409
+    assert put(client, {**layout(), 'expected_revision': 1}).get_json()['office']['revision'] == 2
+    login(client, 8)
+    assert client.get('/api/oficina/configuracion').get_json()['office']['saved'] is False
+
+
+def test_signed_events_feed_only_their_owner(client):
+    event = {'owner_id': 7, 'room_key': 'cobranzas', 'kind': 'cobro', 'summary': 'Se acreditó un pago', 'amount': 1500}
+    assert signed(client, event, secret='wrong').status_code == 403
+    assert signed(client, event, stamp=str(int(time.time()) - 900)).status_code == 400
+    assert signed(client, {**event, 'kind': 'robo'}).status_code == 400
+    assert signed(client, event).status_code == 201
+    assert signed(client, {**event, 'owner_id': 8, 'kind': 'venta', 'summary': 'Otra cuenta'}).status_code == 201
+
+    assert client.get('/api/oficina/actividad').status_code == 401
+    login(client)
+    data = client.get('/api/oficina/actividad').get_json()
+    assert [e['summary'] for e in data['events']] == ['Se acreditó un pago']
+    assert data['totals_24h']['cobro'] == 1 and data['totals_24h']['venta'] == 0
+    last = data['events'][-1]['id']
+    assert client.get(f'/api/oficina/actividad?after={last}').get_json()['events'] == []
+    assert client.get('/api/oficina/actividad?after=abc').status_code == 400
