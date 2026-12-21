@@ -35,6 +35,8 @@ def create_app():
     app.register_blueprint(task_bp)
     from routes.agent_delete_routes import delete_bp
     app.register_blueprint(delete_bp)
+    from routes.office_routes import office_bp
+    app.register_blueprint(office_bp)
     from controllers.publicaciones import publicaciones
     app.register_blueprint(publicaciones)
 

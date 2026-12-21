@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17132e">
+<title>DPIA · Oficina IA</title>
+<link rel="icon" type="image/png" href="/static/branding/favicon.png">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=1">
+</head>
+<body>
+<header class="of-top">
+  <a class="of-brand" href="/"><img src="/static/branding/logo-dark.png" alt="DPIA"></a>
+  <div class="of-title"><h1>Oficina IA</h1><p>Tu operación de ventas con agentes, funcionando a la vista.</p></div>
+  <div class="of-mode">
+    <span id="modeBadge" class="of-badge">Demostración</span>
+    <button id="demoToggle" type="button" class="of-ghost" aria-pressed="true">Pausar demo</button>
+  </div>
+</header>
+
+<main class="of-layout">
+  <section class="of-stage" aria-label="Vista isométrica de la oficina">
+    <canvas id="officeCanvas" role="img" aria-label="Oficina con una sala por agente. Tocá una sala para ver su detalle."></canvas>
+    <div id="officeHint" class="of-hint">Tocá una sala para ver qué hace su agente.</div>
+  </section>
+
+  <aside class="of-panel">
+    <div class="of-board" aria-label="Números de las últimas 24 horas">
+      <h2>Pizarra de gerencia <small>últimas 24 h</small></h2>
+      <div class="of-metrics">
+        <div><strong id="mContacts">0</strong><span>Contactos atendidos</span></div>
+        <div><strong id="mSales">0</strong><span>Ventas y pedidos</span></div>
+        <div><strong id="mPayments">0</strong><span>Cobros</span></div>
+        <div><strong id="mAlerts">0</strong><span>Alertas de auditoría</span></div>
+      </div>
+    </div>
+
+    <div class="of-tabs" role="tablist">
+      <button role="tab" id="tabLive" aria-selected="true" aria-controls="paneLive">En vivo</button>
+      <button role="tab" id="tabSetup" aria-selected="false" aria-controls="paneSetup">Armar oficina</button>
+    </div>
+
+    <section id="paneLive" role="tabpanel" aria-labelledby="tabLive">
+      <div id="roomDetail" class="of-room" hidden>
+        <div class="of-room-head"><span id="roomDot" class="of-dot"></span><h3 id="roomName"></h3><button id="closeRoom" type="button" class="of-ghost" aria-label="Cerrar detalle">×</button></div>
+        <p id="roomRole" class="of-muted"></p>
+        <div id="roomSkills" class="of-chips"></div>
+        <h4>Actividad reciente</h4>
+        <ul id="roomEvents" class="of-feed"></ul>
+      </div>
+      <h3 class="of-feed-title">Actividad de la oficina</h3>
+      <ul id="feed" class="of-feed" aria-live="polite"></ul>
+    </section>
+
+    <section id="paneSetup" role="tabpanel" aria-labelledby="tabSetup" hidden>
+      <p id="authNotice" class="of-notice" hidden>Para guardar tu oficina, <a href="/">iniciá sesión en DPIA</a>. Mientras tanto podés probar la configuración.</p>
+      <ol class="of-steps">
+        <li>
+          <h3>1. Tipo de negocio</h3>
+          <select id="businessType" aria-label="Tipo de negocio"></select>
+          <button id="applyPreset" type="button" class="of-ghost">Cargar salas sugeridas</button>
+        </li>
+        <li>
+          <h3>2. Salas y skills</h3>
+          <p class="of-muted">Cada sala es un agente de DPIA Agents. Ponele nombre, elegí su rol y activá sus skills del catálogo.</p>
+          <div id="roomsEditor" class="of-editor"></div>
+          <button id="addRoom" type="button" class="of-ghost">+ Agregar sala</button>
+          <p class="of-muted">¿Necesitás un skill conectado a tu propio sistema? Lo desarrolla el equipo DPIA a medida.</p>
+        </li>
+        <li>
+          <h3>3. Canales</h3>
+          <ul class="of-channels">
+            <li><span>WhatsApp</span><b>Sin conectar</b></li>
+            <li><span>PagueloFacil / pasarela de pago</span><b>Sin conectar</b></li>
+          </ul>
+          <p class="of-muted">La conexión de canales la activa el equipo DPIA. Hasta entonces la oficina muestra la actividad que reportan tus agentes.</p>
+        </li>
+      </ol>
+      <p id="saveStatus" class="of-status" role="status" aria-live="polite"></p>
+      <button id="saveOffice" type="button" class="of-primary">Guardar oficina</button>
+    </section>
+  </aside>
+</main>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=1"></script>
+</body>
+</html>
