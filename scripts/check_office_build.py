@@ -127,6 +127,11 @@ def test_build_mode_shows_the_real_plan_and_continues_operations():
         expect(page.locator('#mSales')).to_have_text('2')
         expect(page.locator('#mPayments')).to_have_text('1')
         expect(page.locator('#mAlerts')).to_have_text('3')
+        # La misma barra de completitud del modal «Preparando tu negocio», ahora en la Oficina IA.
+        expect(page.locator('#buildProgress')).to_be_visible()
+        expect(page.locator('#buildProgressText')).to_have_text(
+            '2/36 listas (6%) · 2 en curso · 1 con error · 3 esperan tu acción')
+        assert page.locator('#buildProgressFill').evaluate('node => node.style.width') == '6%'
         expect(page.locator('#feed')).to_contain_text('2 de 36 tareas listas')
         page.locator('#showBoard').click()
         board = page.locator('#taskBoard')

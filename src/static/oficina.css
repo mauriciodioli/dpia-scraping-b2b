@@ -20,6 +20,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visib
 .of-panel{background:var(--mist);padding:20px;overflow-y:auto;min-height:0;overscroll-behavior:contain;overflow-anchor:none}
 .of-board{background:#17132e;color:#fff;border-radius:18px;padding:18px}
 .of-board h2{font-size:16px;margin:0 0 14px}.of-board h2 small{color:#a79fd0;font-weight:500;font-size:12px}
+.of-progress{margin:-2px 0 14px}
+.of-progress-bar{height:10px;border-radius:6px;background:#0000003a;overflow:hidden}
+.of-progress-bar span{display:block;height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,#8b5cf6,var(--gold));transition:width .35s ease-out}
+.of-progress-text{margin:6px 0 0;font-size:12px;color:#cfc8ee}
 .of-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .of-metrics div{background:#251e48;border-radius:12px;padding:12px}
 .of-metrics strong{display:block;font-size:28px;line-height:1.1;color:var(--gold)}

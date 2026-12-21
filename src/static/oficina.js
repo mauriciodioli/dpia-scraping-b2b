@@ -1714,7 +1714,24 @@
     for (const {count,list} of columns.values()) count.textContent = list.childElementCount;
   }
 
+  // Barra de armado: el mismo porcentaje de completitud que el modal
+  // «Preparando tu negocio», visible en la Oficina IA en cualquier modo.
+  function updateBuildProgress() {
+    const wrap = $('buildProgress');
+    if (!build.loaded) { wrap.hidden = true; return; }
+    const ops = orderedOps(), total = ops.length || 1, count = g => ops.filter(op => op.group === g).length;
+    const done = count('done'), active = count('active'), error = count('error'), needs = needsYou().length;
+    const pct = Math.round((done / total) * 100);
+    wrap.hidden = false;
+    $('buildProgressFill').style.width = pct + '%';
+    $('buildProgressText').textContent = done + '/' + total + ' listas (' + pct + '%)'
+      + (active ? ' · ' + active + ' en curso' : '')
+      + (error ? ' · ' + error + ' con error' : '')
+      + (needs ? ' · ' + needs + (needs === 1 ? ' espera tu acción' : ' esperan tu acción') : '');
+  }
+
   function buildMetrics() {
+    updateBuildProgress();
     if (state.mode !== 'armado') return;
     const ops = orderedOps(), count = g => ops.filter(op => op.group === g).length;
     $('mContacts').textContent = count('done'); $('mSales').textContent = count('active');
