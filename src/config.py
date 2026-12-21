@@ -68,9 +68,14 @@ SQLALCHEMY_DATABASE_URI = DATABASE_CONNECTION_URI
 SQLALCHEMY_TRACK_MODIFICATIONS = False
 # MySQL corta las conexiones que quedan inactivas. Sin verificarlas, la primera consulta después
 # de un rato sin uso falla (por ejemplo, al guardar el usuario en el login con Google).
+# Presupuesto de conexiones: procesos x (DB_POOL_SIZE + DB_MAX_OVERFLOW) debe quedar holgado
+# frente a max_connections de MySQL. Los valores por defecto son los de Flask-SQLAlchemy (5 + 10, 30 s).
 SQLALCHEMY_ENGINE_OPTIONS = {
     "pool_pre_ping": True,
     "pool_recycle": int(os.environ.get("DB_POOL_RECYCLE", "280")),
+    "pool_size": int(os.environ.get("DB_POOL_SIZE", "5")),
+    "max_overflow": int(os.environ.get("DB_MAX_OVERFLOW", "10")),
+    "pool_timeout": int(os.environ.get("DB_POOL_TIMEOUT", "30")),
 }
 
 # Server-side DPIA catalogs (never rendered into templates).

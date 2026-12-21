@@ -3,6 +3,7 @@ from sqlalchemy import select, update, MetaData, Table
 from services.agent_configuration import AgentConfigurationStore, bad, TASKS
 from services.agent_activation import schedule_immediate_task
 from services.query_preparation import PreparationError
+from utils.db_session import get_db_session
 
 
 class ImmediateTaskService:
@@ -25,7 +26,8 @@ class ImmediateTaskService:
                 if exc.status!=409:raise
                 agent=self.store.get(owner)
                 if agent is None:raise
-        with self.store._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             self.store._user(conn,owner,lock=True)
             row=self.store._existing(conn,owner)
             table=Table('agente_tareas',MetaData(),autoload_with=conn,resolve_fks=False)
@@ -47,7 +49,8 @@ class ImmediateTaskService:
             task=self.store.add_task_to_existing_agent(owner,config,immediate_request_id=request_id)
         # The local agent and task have committed before this authenticated HTTP call.
         remote=schedule_immediate_task(owner,task['agent_id'],task['id'],request_id)
-        with self.store._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             self.store._user(conn,owner,lock=True)
             row=self.store._existing(conn,owner)
             configuration=dict(row['configuracion'])

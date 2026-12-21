@@ -19,7 +19,6 @@ def app(tmp_path):
     with app.app_context():
         Usuario.__table__.create(db.engine)
         yield app
-        db.session.remove()
         db.engine.dispose()
 
 

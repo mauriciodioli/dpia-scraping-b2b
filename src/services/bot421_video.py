@@ -15,6 +15,7 @@ from services.agent_configuration import AgentConfigurationStore
 from services.query_preparation import PreparationError
 from services.scraping_quota import MySQLScrapingQuota
 from services.video_task_preferences import VideoTaskPreferences
+from utils.db_session import get_db_session
 
 
 def monetary_balance(user_id):
@@ -227,7 +228,8 @@ def generation_status(owner, publication_id, *, request_id=None):
     from uuid import uuid5, NAMESPACE_URL
     from sqlalchemy import DateTime, text
     from utils.db import db
-    with db.engine.connect() as conn:
+    with get_db_session() as session:
+        conn = session.connection()
         scope = ("JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$._publication_execution.key'))=:request_id"
                  if request_id else "JSON_UNQUOTE(JSON_EXTRACT(t.parametros,'$.source.publication_id'))=:publication")
         row = conn.execute(text(f"""
@@ -290,7 +292,8 @@ def generation_notifications(owner=None, publications=None):
     scope = """p.id IN :publications AND LOWER(p.estado)='activo' AND j.state='DELIVERED'
         AND NOT EXISTS (SELECT 1 FROM estado_publi_usu e
                         WHERE e.publicacion_id=p.id AND e.estado='eliminado')""" if public else 'j.owner_id=:owner'
-    with db.engine.connect() as conn:
+    with get_db_session() as session:
+        conn = session.connection()
         statement = text(f"""
             SELECT j.id, j.state, j.error_code, j.finished_at, p.id AS publication_id,
                    CASE WHEN j.state = 'DELIVERED' THEN (

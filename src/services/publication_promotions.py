@@ -8,6 +8,7 @@ from werkzeug.exceptions import BadRequest, Conflict, NotFound, HTTPException, S
 from model.publicaciones.publicaciones import Publicacion
 from utils.db import db
 from services.scraping_quota import MySQLScrapingQuota, operaciones, used_points
+from utils.db_session import get_db_session
 
 class PaymentRequired(HTTPException):
     code = 402
@@ -51,7 +52,8 @@ def activate(publication_id, user_id, operation_id):
         operation_id = str(UUID(operation_id))
     except (ValueError, TypeError, AttributeError):
         raise BadRequest('Identificador de promoción inválido.') from None
-    with _engine().begin() as conn:
+    with get_db_session() as _tx:
+        conn = _tx.connection()
         total = MySQLScrapingQuota()._lock(conn, user_id)
         balance = max(0, total-used_points(conn, user_id))
         previous = conn.execute(select(promotions).where(promotions.c.promocion_id==operation_id)).mappings().first()

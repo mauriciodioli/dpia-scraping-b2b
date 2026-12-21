@@ -9,6 +9,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from dotenv import dotenv_values
 from flask import current_app
+from utils.db_session import get_db_session
 
 
 def _load_key_from_known_env_files():
@@ -143,14 +144,12 @@ def get_decrypted_content(msg, session=None):
 
                 if session:
                     try:
-                        session.add(msg)
-                        session.flush()
+                        # El gestor revierte si falla; no se usa la sesión recibida después de un error.
+                        with get_db_session() as managed:
+                            managed.add(msg)
+                            managed.flush()
                     except Exception as db_error:
                         print(f"[ENC] ⚠️ Mensaje {msg.id}: error guardando encriptación: {db_error}")
-                        try:
-                            session.rollback()
-                        except Exception:
-                            pass
 
                 return original_content
             except Exception as encrypt_error:

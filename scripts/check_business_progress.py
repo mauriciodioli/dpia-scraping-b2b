@@ -7,6 +7,13 @@ from flask import Flask
 from routes.intent_routes import intent_bp
 from services.agent_activation import PATH
 
+
+def persist_fixture():
+    """Confirma lo escrito por el fixture a través del gestor autorizado (sin commit directo)."""
+    from utils.db_session import get_db_session
+    with get_db_session():
+        pass
+
 OBJECTIVE = 'Crear un negocio de elaboración y venta de empanadas en Córdoba, Argentina.'
 SECRET = 'business-integration-test-key'
 
@@ -415,7 +422,7 @@ def test_microsite_confirmation_reuses_bot_locations_and_validates_catalog_ids()
                             GeoCiudad(id=1, nombre='Wrocław', pais_id=1),
                             CodigoPostal(id=42, codigoPostal='52-200', pais_id=1),
                             GeoCiudadCodigoPostal(ciudad_id=1, codigo_postal_id=42, pais_id=1)])
-        db.session.commit()
+        persist_fixture()
         verified = confirm_publication(payload, 7)
         assert verified['country'] == 'Polonia' and verified['postal_code'] == '52-200'
         path = '/api/consultas/negocio/catalogo-micrositio'

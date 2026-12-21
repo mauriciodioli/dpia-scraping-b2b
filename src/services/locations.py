@@ -1,6 +1,7 @@
 """Read cities and postal IDs from the existing codigo_postal table."""
 from sqlalchemy import text
 from utils.db import db
+from utils.db_session import get_db_session
 import unicodedata
 
 
@@ -11,7 +12,9 @@ def city_key(value):
 
 
 def cities_for_country(country, *, session=None):
-    session = db.session if session is None else session
+    if session is None:
+        with get_db_session() as managed:
+            return cities_for_country(country, session=managed)
     rows = session.execute(text("""
             SELECT DISTINCT cp.id, c.nombre AS ciudad
             FROM codigo_postal cp

@@ -7,11 +7,22 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
-from model.office import OfficeEvent as Event, SalesBox, SalesHours
+from model.office import OfficeEvent as Event, SalesBox, SalesHours, ensure_tables
 from services.office import OfficeError
+from utils.db_session import get_db_session
 
 
-def create_box(session, owner, body):
+def create_box(owner, body):
+    """Crea un box. El gestor confirma o revierte; un vendedor repetido en el punto responde 409."""
+    ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
+    try:
+        with get_db_session() as session:
+            return _create_box(session, owner, body)
+    except IntegrityError:
+        raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409) from None
+
+
+def _create_box(session, owner, body):
     values = {}
     for field in ('point', 'seller'):
         raw = body.get(field)
@@ -21,11 +32,7 @@ def create_box(session, owner, body):
         values[field] = name
     key = 'box_' + uuid4().hex
     session.add(SalesBox(key=key, owner_id=owner, **values))
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409)
+    session.flush()
     return dict(key=key, **values)
 
 
@@ -54,7 +61,17 @@ def validate_schedule(schedule):
     return dict(zone=zone, days=days)
 
 
-def rename_box(session, owner, body):
+def rename_box(owner, body):
+    """Renombra un box y guarda su horario. Todo ocurre en una transacción del gestor."""
+    ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
+    try:
+        with get_db_session() as session:
+            return _rename_box(session, owner, body)
+    except IntegrityError:
+        raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409) from None
+
+
+def _rename_box(session, owner, body):
     key, name = body.get('key'), body.get('seller')
     if not isinstance(key, str) or not isinstance(name, str):
         raise OfficeError('Revisá el box y el nombre.')
@@ -72,15 +89,18 @@ def rename_box(session, owner, body):
         elif hours is not None:
             session.delete(hours)
     box.seller = name
-    try:
-        session.commit()
-    except IntegrityError:
-        session.rollback()
-        raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409)
+    session.flush()
     return dict(key=key, seller=name)
 
 
-def daily_sales(session, owner, zone, key=None, before=None):
+def daily_sales(owner, zone, key=None, before=None):
+    """Resumen del día en una sola lectura consistente; la sesión la abre y cierra el gestor."""
+    ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
+    with get_db_session() as session:
+        return _daily_sales(session, owner, zone, key=key, before=before)
+
+
+def _daily_sales(session, owner, zone, key=None, before=None):
     try:
         tz = ZoneInfo(zone)
     except (ValueError, ZoneInfoNotFoundError):

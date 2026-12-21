@@ -10,6 +10,13 @@ from routes.office_routes import EVENTS_PATH, office_bp
 from services.office import PRESETS, OfficeError, validate_layout
 from utils.db import db
 
+
+def persist_fixture():
+    """Confirma lo escrito por el fixture a través del gestor autorizado (sin commit directo)."""
+    from utils.db_session import get_db_session
+    with get_db_session():
+        pass
+
 SECRET = 'office-test-key'
 
 
@@ -22,7 +29,6 @@ def client(tmp_path):
     app.register_blueprint(office_bp)
     with app.app_context():
         yield app.test_client()
-        db.session.remove()
         db.engine.dispose()
 
 
@@ -143,7 +149,7 @@ def test_microsite_for_the_design_room_is_owner_scoped(client):
         db.session.execute(text(
             "INSERT INTO publicacion (id, user_id, titulo, texto, correo_electronico, descripcion, color_texto, color_titulo, estado) "
             "VALUES (:id, :owner, 'Empanadas', '-', 'a@b.c', '-', '#000', '#000', 'activo')"), {'id': pid, 'owner': owner})
-    db.session.commit()
+    persist_fixture()
     url = '/api/oficina/micrositio?publicacion_id=1521'
     assert client.get(url).status_code == 401
     login(client)
@@ -155,7 +161,7 @@ def test_microsite_for_the_design_room_is_owner_scoped(client):
     assert data['public_url'] == 'https://dpia.site/publicacion/1521'
     db.session.execute(text('CREATE TABLE micrositio_perfil (publicacion_id INTEGER PRIMARY KEY, slug VARCHAR(80))'))
     db.session.execute(text("INSERT INTO micrositio_perfil VALUES (1521, 'empanadas-del-horno')"))
-    db.session.commit()
+    persist_fixture()
     data = client.get(url).get_json()
     assert data['embed_url'] == 'https://dpia.site/p/empanadas-del-horno?embed=1'
     assert data['editor_url'] == 'https://dpia.site/p/empanadas-del-horno/administrar'
@@ -176,7 +182,7 @@ def test_recent_visits_for_the_sales_room_count_only_real_recent_visitors(client
         "VALUES (1521, 7, 'Empanadas', '-', 'a@b.c', '-', '#000', '#000', 'activo')"))
     db.session.execute(text('CREATE TABLE micrositio_perfil (publicacion_id INTEGER PRIMARY KEY, slug VARCHAR(80))'))
     db.session.execute(text("INSERT INTO micrositio_perfil VALUES (1521, 'empanadas-del-horno')"))
-    db.session.commit()
+    persist_fixture()
     Logs.__table__.create(db.engine, checkfirst=True)
     now = datetime.utcnow()
 
@@ -194,7 +200,7 @@ def test_recent_visits_for_the_sales_room_count_only_real_recent_visitors(client
     log('10.0.0.7', '/p/empanadas-del-horno', es_bot=True)  # bot
     log('10.0.0.6', '/p/empanadas-del-horno', trafico_sospechoso=True)  # tráfico sospechoso
     log('10.0.0.5', '/p/empanadas-del-horno', status_code=500)  # respuesta con error
-    db.session.commit()
+    persist_fixture()
 
     assert client.get('/api/oficina/visitas?publicacion_id=1521').status_code == 401
     login(client)
@@ -223,7 +229,7 @@ def test_daily_sales_boxes_and_audit(client):
                                    summary='Actividad de prueba', amount=value)).status_code == 201
     db.session.add(OfficeEvent(owner_id=7, room_key=key, kind='venta', summary='Ayer',
                                amount=400, created_at=datetime.now(timezone.utc).replace(tzinfo=None)-timedelta(days=1)))
-    db.session.commit()
+    persist_fixture()
     report = client.get(url).get_json()
     assert report['totals'] == dict(sales=2, amount=1200, priced=1, unassigned=1)
     assert report['boxes'] == [dict(**data, key=key, sales=1, amount=1200, priced=1, actions=3)]

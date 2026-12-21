@@ -16,6 +16,7 @@ from services.scraping_quota import MySQLScrapingQuota, operaciones, decode, fin
 from services.novel_query import run_novelties
 from services.result_generation import generate
 from services.query_sources import require_enabled_marketplaces
+from utils.db_session import get_db_session
 
 PATH = '/api/consultas/internal/agents-commercial'
 
@@ -30,7 +31,8 @@ class AdoptedQuota(MySQLScrapingQuota):
     def reserve_direct(self, operation_id, user_id, prepared):
         # The existing Agents reserve() enforces wallet and agent-period limits.
         # Never call the public reserve_direct(), which could create a new hold.
-        with self._engine().begin() as conn:
+        with get_db_session() as _tx:
+            conn = _tx.connection()
             row=conn.execute(select(operaciones).where(operaciones.c.operacion_id==operation_id,
                 operaciones.c.usuario_id==user_id).with_for_update()).mappings().first()
             metadata=decode(row['contexto_json']) if row else {}

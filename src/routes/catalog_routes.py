@@ -7,6 +7,7 @@ from utils.db import db
 from model.codigoPostal import CodigoPostal
 
 from services.dpia_client import CatalogError, CatalogFiltersError, DPIAClient, catalog_filters
+from utils.db_session import get_db_session
 
 catalog_bp = Blueprint("catalog", __name__, url_prefix="/api/catalogos")
 
@@ -60,12 +61,12 @@ def location_args(with_city=False):
 @catalog_bp.get('/ciudades')
 def ciudades():
     try:
-        args = location_args()
-        return jsonify(success=True, ciudades=cities_for_country(args['pais']))
+        with get_db_session():
+            args = location_args()
+            return jsonify(success=True, ciudades=cities_for_country(args['pais']))
     except CatalogFiltersError:
         return jsonify(success=False, error='País inválido.'), 400
     except SQLAlchemyError:
-        db.session.rollback()
         return jsonify(success=False, error='No se pudieron cargar las ciudades.'), 503
 
 
@@ -95,16 +96,16 @@ def ubicacion():
                         existing['ambito_ids'] = sorted(set(existing['ambito_ids'] + record['ambito_ids']))
                     else:
                         combined[name][record[key]] = record
-        postal_records=[{'id': row.id, 'codigoPostal':row.codigoPostal} for row in
-                        CodigoPostal.query.with_entities(CodigoPostal.id, CodigoPostal.codigoPostal)
-                        .filter(CodigoPostal.id.in_(postal_ids)).order_by(CodigoPostal.id).all()]
+        with get_db_session():
+            postal_records=[{'id': row.id, 'codigoPostal':row.codigoPostal} for row in
+                            CodigoPostal.query.with_entities(CodigoPostal.id, CodigoPostal.codigoPostal)
+                            .filter(CodigoPostal.id.in_(postal_ids)).order_by(CodigoPostal.id).all()]
         return jsonify(success=True, codigo_postal_ids=postal_ids, codigos_postales=postal_records, **{
             name: sorted(records.values(), key=lambda item: (item['nombre'].casefold(), item[
                 'ambito_id' if name == 'ambitos' else 'categoria_id'])) for name, records in combined.items()})
     except CatalogFiltersError:
         return jsonify(success=False, error='Ubicación o idioma inválidos.'), 400
     except SQLAlchemyError:
-        db.session.rollback()
         return jsonify(success=False, error='No se pudo cargar la ubicación.'), 503
     except CatalogError as exc:
         return jsonify(success=False, error='No se pudo cargar el catálogo de esta ciudad.'), exc.status

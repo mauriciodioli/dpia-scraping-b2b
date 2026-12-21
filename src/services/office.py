@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 
 from model.office import OfficeEvent, OfficeLayout, ensure_tables
 from utils.db import db
+from utils.db_session import get_db_session
 
 MAX_ROOMS = 8
 MAX_SKILLS_PER_ROOM = 6
@@ -142,31 +143,35 @@ def validate_layout(body):
 
 
 class OfficeStore:
-    def __init__(self, session=None):
-        self.session = session or db.session
-        ensure_tables(self.session.get_bind())
+    """Acceso a oficinas y eventos. Cada método abre su transacción con get_db_session()."""
+
+    def __init__(self):
+        ensure_tables()
 
     def get(self, user_id):
-        row = self.session.get(OfficeLayout, user_id)
-        if row is None:
-            return default_layout()
-        return {'business_type': row.business_type, 'rooms': row.rooms, 'revision': row.revision, 'saved': True}
+        with get_db_session() as session:
+            row = session.get(OfficeLayout, user_id)
+            if row is None:
+                return default_layout()
+            return {'business_type': row.business_type, 'rooms': row.rooms, 'revision': row.revision, 'saved': True}
 
     def save(self, user_id, layout, expected_revision):
         if type(expected_revision) is not int or expected_revision < 0:
             raise OfficeError('Revisá la versión de la oficina.')
-        row = self.session.get(OfficeLayout, user_id, with_for_update=True)
-        current = row.revision if row else 0
-        if current != expected_revision:
-            self.session.rollback()
-            raise OfficeError('La oficina cambió en otra pestaña. Recargala antes de guardar.', 409)
-        if row is None:
-            row = OfficeLayout(user_id=user_id, revision=1, **layout)
-            self.session.add(row)
-        else:
-            row.business_type, row.rooms, row.revision = layout['business_type'], layout['rooms'], current + 1
-        self.session.commit()
-        return {**layout, 'revision': row.revision, 'saved': True}
+        with get_db_session() as session:
+            row = session.get(OfficeLayout, user_id, with_for_update=True)
+            current = row.revision if row else 0
+            if current != expected_revision:
+                # Lanzar la excepción hace que el gestor revierta la transacción.
+                raise OfficeError('La oficina cambió en otra pestaña. Recargala antes de guardar.', 409)
+            if row is None:
+                row = OfficeLayout(user_id=user_id, revision=1, **layout)
+                session.add(row)
+            else:
+                row.business_type, row.rooms, row.revision = layout['business_type'], layout['rooms'], current + 1
+            session.flush()
+            revision = row.revision
+        return {**layout, 'revision': revision, 'saved': True}
 
     def add_event(self, owner_id, room_key, kind, summary, amount=None):
         if type(owner_id) is not int or owner_id <= 0:
@@ -179,21 +184,25 @@ class OfficeStore:
             raise OfficeError('El resumen tiene que tener entre 1 y 160 caracteres.')
         if amount is not None and (type(amount) is not int or not 0 <= amount <= 10**9):
             raise OfficeError('Monto inválido.')
-        event = OfficeEvent(owner_id=owner_id, room_key=room_key, kind=kind, summary=summary.strip(), amount=amount)
-        self.session.add(event)
-        self.session.commit()
-        return event.id
+        with get_db_session() as session:
+            event = OfficeEvent(owner_id=owner_id, room_key=room_key, kind=kind, summary=summary.strip(), amount=amount)
+            session.add(event)
+            session.flush()
+            event_id = event.id
+        return event_id
 
     def activity(self, owner_id, after_id=0, limit=30):
-        query = select(OfficeEvent).where(OfficeEvent.owner_id == owner_id, OfficeEvent.id > after_id)
-        rows = self.session.execute(query.order_by(OfficeEvent.id.desc()).limit(limit)).scalars().all()
-        since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)
-        totals = dict(self.session.execute(
-            select(OfficeEvent.kind, func.count()).where(OfficeEvent.owner_id == owner_id, OfficeEvent.created_at >= since)
-            .group_by(OfficeEvent.kind)).all())
+        with get_db_session() as session:
+            query = select(OfficeEvent).where(OfficeEvent.owner_id == owner_id, OfficeEvent.id > after_id)
+            rows = session.execute(query.order_by(OfficeEvent.id.desc()).limit(limit)).scalars().all()
+            since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)
+            totals = dict(session.execute(
+                select(OfficeEvent.kind, func.count()).where(OfficeEvent.owner_id == owner_id, OfficeEvent.created_at >= since)
+                .group_by(OfficeEvent.kind)).all())
+            events = [{'id': row.id, 'room_key': row.room_key, 'kind': row.kind, 'summary': row.summary,
+                       'amount': row.amount, 'created_at': row.created_at.isoformat() + 'Z' if row.created_at else None}
+                      for row in reversed(rows)]
         return {
-            'events': [{'id': row.id, 'room_key': row.room_key, 'kind': row.kind, 'summary': row.summary,
-                        'amount': row.amount, 'created_at': row.created_at.isoformat() + 'Z' if row.created_at else None}
-                       for row in reversed(rows)],
+            'events': events,
             'totals_24h': {kind: int(totals.get(kind, 0)) for kind in EVENT_KINDS},
         }

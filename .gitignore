@@ -44,3 +44,4 @@ htmlcov/
 /scripts/check_task_names_agents.py
 !/src/tests/
 !/src/tests/test_business_b2b.py
+!/src/tests/test_db_session_rules.py

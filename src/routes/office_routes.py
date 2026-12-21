@@ -238,7 +238,6 @@ def office_visitas():
 @office_bp.route('/api/oficina/ventas', methods=['GET', 'POST', 'PATCH'])
 def office_sales():
     from services.office_sales import create_box, daily_sales, rename_box
-    from utils.db import db
 
     owner = _user_id()
     if owner is None:
@@ -247,23 +246,22 @@ def office_sales():
     if action and not _same_origin_action(action):
         return jsonify(success=False, error='Solicitud no autorizada.'), 403
     try:
-        store = _store()
         if action:
             body = request.get_json(silent=True)
             if not isinstance(body, dict):
                 raise OfficeError('Revisá los datos del box.')
             if request.method == 'PATCH':
-                return jsonify(success=True, box=rename_box(store.session, owner, body))
-            return jsonify(success=True, box=create_box(store.session, owner, body)), 201
+                return jsonify(success=True, box=rename_box(owner, body))
+            return jsonify(success=True, box=create_box(owner, body)), 201
         before = request.args.get('before', '')
         if before and (not before.isascii() or not before.isdecimal() or len(before)>18):
             raise OfficeError('Cursor inválido.')
-        return jsonify(success=True, **daily_sales(store.session, owner, request.args.get('tz', 'UTC'),
+        return jsonify(success=True, **daily_sales(owner, request.args.get('tz', 'UTC'),
                                                     request.args.get('box'), int(before) if before else None))
     except OfficeError as exc:
         return jsonify(success=False, error=str(exc)), exc.status
     except SQLAlchemyError:
-        db.session.rollback()
+        # El gestor ya revirtió la transacción al propagarse el error.
         return jsonify(success=False, error='No se pudieron consultar los puntos de venta.'), 503
 
 
