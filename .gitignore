@@ -46,3 +46,4 @@ htmlcov/
 !/src/tests/test_business_b2b.py
 !/src/tests/test_db_session_rules.py
 !/src/tests/test_office_isolation.py
+!/src/tests/test_office_negocio_rutas.py

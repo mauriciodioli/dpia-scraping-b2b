@@ -43,6 +43,23 @@ def no_cache(response):
     return response
 
 
+def _publicacion_pedida(raw, owner):
+    """Negocio de la petición. Vacío o 0 = oficina sin negocio. Un negocio real debe pertenecer al usuario.
+
+    Lanza OfficeError (formato) o BusinessError (Business no disponible / no pertenece).
+    """
+    if raw is None or raw == '' or (type(raw) is int and raw == 0):
+        return 0
+    if isinstance(raw, str):
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 18:
+            raise OfficeError('Negocio inválido.', 400)
+        raw = int(raw)
+    if type(raw) is not int or raw <= 0:
+        raise OfficeError('Negocio inválido.', 400)
+    _negocio_autorizado(owner, raw)
+    return raw
+
+
 @office_bp.get('/oficina')
 def office_page():
     return render_template('oficina.html')
@@ -61,7 +78,8 @@ def office_configuration():
     try:
         store = _store()
         if request.method == 'GET':
-            return jsonify(success=True, office=store.get(user_id))
+            pid = _publicacion_pedida(request.args.get('publicacion_id'), user_id)
+            return jsonify(success=True, office=store.get(user_id, pid))
         if not _same_origin_action('configure-office'):
             return jsonify(success=False, error='Solicitud no autorizada.'), 403
         if not request.is_json or (request.content_length or 0) > 16384:
@@ -70,9 +88,12 @@ def office_configuration():
         if not isinstance(body, dict):
             return jsonify(success=False, error='Revisá la configuración de la oficina.'), 400
         layout = validate_layout(body)
-        return jsonify(success=True, office=store.save(user_id, layout, body.get('expected_revision')))
+        pid = _publicacion_pedida(body.get('publicacion_id'), user_id)
+        return jsonify(success=True, office=store.save(user_id, layout, body.get('expected_revision'), pid))
     except OfficeError as exc:
         return jsonify(success=False, error=str(exc)), exc.status
+    except BusinessError as exc:
+        return _business_error(exc)
     except SQLAlchemyError:
         current_app.logger.warning('Office configuration unavailable')
         return jsonify(success=False, error='No se pudo acceder a la oficina. Reintentá.'), 503
@@ -87,7 +108,12 @@ def office_activity():
     if not after.isdecimal() or len(after) > 18:
         return jsonify(success=False, error='Parámetro inválido.'), 400
     try:
-        return jsonify(success=True, **_store().activity(user_id, int(after)))
+        pid = _publicacion_pedida(request.args.get('publicacion_id'), user_id)
+        return jsonify(success=True, **_store().activity(user_id, int(after), publicacion_id=pid))
+    except OfficeError as exc:
+        return jsonify(success=False, error=str(exc)), exc.status
+    except BusinessError as exc:
+        return _business_error(exc)
     except SQLAlchemyError:
         current_app.logger.warning('Office activity unavailable')
         return jsonify(success=False, error='No se pudo leer la actividad.'), 503
@@ -115,7 +141,8 @@ def office_internal_event():
         if not isinstance(body, dict):
             raise ValueError()
         event_id = _store().add_event(body.get('owner_id'), body.get('room_key'), body.get('kind'),
-                                      body.get('summary'), body.get('amount'))
+                                      body.get('summary'), body.get('amount'),
+                                      publicacion_id=body.get('publicacion_id', 0))
     except (ValueError, TypeError):
         return jsonify(success=False, error='invalid_request'), 400
     except OfficeError as exc:
@@ -250,16 +277,21 @@ def office_sales():
             body = request.get_json(silent=True)
             if not isinstance(body, dict):
                 raise OfficeError('Revisá los datos del box.')
+            pid = _publicacion_pedida(body.get('publicacion_id'), owner)
             if request.method == 'PATCH':
-                return jsonify(success=True, box=rename_box(owner, body))
-            return jsonify(success=True, box=create_box(owner, body)), 201
+                return jsonify(success=True, box=rename_box(owner, body, publicacion_id=pid))
+            return jsonify(success=True, box=create_box(owner, body, publicacion_id=pid)), 201
         before = request.args.get('before', '')
         if before and (not before.isascii() or not before.isdecimal() or len(before)>18):
             raise OfficeError('Cursor inválido.')
+        pid = _publicacion_pedida(request.args.get('publicacion_id'), owner)
         return jsonify(success=True, **daily_sales(owner, request.args.get('tz', 'UTC'),
-                                                    request.args.get('box'), int(before) if before else None))
+                                                    request.args.get('box'), int(before) if before else None,
+                                                    publicacion_id=pid))
     except OfficeError as exc:
         return jsonify(success=False, error=str(exc)), exc.status
+    except BusinessError as exc:
+        return _business_error(exc)
     except SQLAlchemyError:
         # El gestor ya revirtió la transacción al propagarse el error.
         return jsonify(success=False, error='No se pudieron consultar los puntos de venta.'), 503
