@@ -999,8 +999,9 @@
   }
 
   function bizItem(text, extra) {
-    const li = el('li', null, text);
-    if (extra) li.append(el('small', 'of-muted', ' ' + extra));
+    const li = el('li', 'of-business-item');
+    li.append(el('span', null, text));
+    if (extra) li.append(el('small', 'of-muted', extra));
     return li;
   }
   function fechaCorta(iso) {

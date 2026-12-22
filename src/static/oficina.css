@@ -428,6 +428,15 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .of-business { display: grid; gap: .5rem; margin-bottom: 1rem; }
 .of-business[hidden], #businessData[hidden] { display: none; }
 .of-business select { min-height: 2.5rem; }
+/* Las filas de Business no tienen el punto de color ni la hora del feed. */
+.of-feed li.of-business-item {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 8px;
+  align-items: start;
+}
+.of-business-item > span, .of-business-item > small { overflow-wrap: anywhere; }
+.of-business-item > span:only-child { grid-column: 1 / -1; }
+.of-business-item > small { margin: 0; text-align: right; }
 
 /* Falla al cargar la oficina y acceso sin sesión */
 .of-login{background:#fff;color:var(--ink);font-weight:800;text-decoration:none;border-radius:20px;padding:8px 16px;min-height:40px;display:inline-flex;align-items:center}
