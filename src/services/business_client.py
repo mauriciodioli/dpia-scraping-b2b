@@ -19,6 +19,7 @@ import requests
 from flask import current_app
 
 BASE_PATH = '/api/internal/b2b/v1'
+CONTRATO = 'b2b.v1'
 CONNECT_TIMEOUT = 3.05
 READ_TIMEOUT = 10
 MIN_SECRET_BYTES = 32
@@ -26,11 +27,15 @@ LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
 
 
 class BusinessError(Exception):
-    """Base de los errores del cliente. El mensaje nunca expone detalles internos."""
+    """Base de los errores del cliente. El mensaje nunca expone detalles internos.
 
-    def __init__(self, code):
+    `detalle` es un código fijo para el log (qué falló), sin valores, URLs ni secretos.
+    """
+
+    def __init__(self, code, detalle=''):
         super().__init__(code)
         self.code = code
+        self.detalle = detalle or code
 
 
 class BusinessUnavailable(BusinessError):
@@ -56,27 +61,68 @@ def firma(secret, path_and_query, stamp, nonce, body=b''):
     return hmac.new(secret, payload, hashlib.sha256).hexdigest()
 
 
-def _base_url():
-    base = (current_app.config.get('BUSINESS_INTERNAL_URL') or '').strip().rstrip('/')
+def url_base(valor, codigo):
+    base = (valor or '').strip().rstrip('/')
+    if not base:
+        raise BusinessUnavailable(codigo, 'url_sin_configurar')
     parsed = urlsplit(base)
     local_http = parsed.scheme == 'http' and parsed.hostname in LOCAL_HOSTS
     if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
             or parsed.path not in ('', '/') or not (parsed.scheme == 'https' or local_http)):
-        raise BusinessUnavailable('business_integration_unavailable')
+        raise BusinessUnavailable(codigo, 'url_no_permitida')
     return base
 
 
 def _secret():
     raw = (current_app.config.get('DPIA_BUSINESS_HMAC_SECRET') or '').encode('utf-8')
     if len(raw) < MIN_SECRET_BYTES:
-        raise BusinessUnavailable('business_integration_unavailable')
+        raise BusinessUnavailable('business_integration_unavailable', 'secreto_sin_configurar')
     return raw
+
+
+def consultar(url, headers, codigo):
+    """GET entre servidores. Traduce toda falla a una clase de error, sin filtrar la respuesta ajena."""
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.get(url, headers=headers, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
+                                   allow_redirects=False)
+    except requests.Timeout:
+        raise BusinessUnavailable(codigo, 'tiempo_agotado') from None
+    except requests.RequestException:
+        raise BusinessUnavailable(codigo, 'sin_conexion') from None
+
+    if response.status_code == 200:
+        try:
+            data = response.json()
+        except ValueError:
+            raise BusinessUnavailable(codigo, 'respuesta_no_json') from None
+        if not isinstance(data, dict):
+            raise BusinessUnavailable(codigo, 'respuesta_invalida')
+        return data
+    if response.status_code == 404:
+        raise BusinessNotFound('negocio_no_encontrado')
+    if response.status_code == 403:
+        raise BusinessForbidden('forbidden')
+    if response.status_code == 400:
+        raise BusinessInvalid('invalid_request')
+    # 401: la firma no coincide (secretos distintos o reloj desfasado). 503: el otro servicio no está listo.
+    raise BusinessUnavailable(codigo, f'http_{response.status_code}')
+
+
+def validar_sobre(data, contrato, owner_id, publicacion_id, codigo):
+    """La respuesta debe declarar el contrato y el negocio pedidos: nunca se muestra la de otro."""
+    if (data.get('contrato') != contrato or data.get('owner_id') != owner_id
+            or data.get('publicacion_id') != publicacion_id
+            or data.get('disponibilidad') not in ('disponible', 'vacio') or not isinstance(data.get('datos'), dict)):
+        raise BusinessUnavailable(codigo, 'respuesta_de_otro_contrato_o_negocio')
+    return data
 
 
 def _get(path, owner_id, params=()):
     query = urlencode([('owner_id', str(owner_id))] + [(k, str(v)) for k, v in params if v not in (None, '')])
     path_and_query = f'{BASE_PATH}{path}?{query}'
-    base = _base_url()
+    base = url_base(current_app.config.get('BUSINESS_INTERNAL_URL'), 'business_integration_unavailable')
     secret = _secret()
     stamp = str(int(time.time()))
     nonce = secrets.token_hex(16)
@@ -85,30 +131,7 @@ def _get(path, owner_id, params=()):
         'X-DPIA-Nonce': nonce,
         'X-DPIA-Signature': firma(secret, path_and_query, stamp, nonce),
     }
-    try:
-        with requests.Session() as session:
-            session.trust_env = False
-            response = session.get(base + path_and_query, headers=headers,
-                                   timeout=(CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False)
-    except requests.RequestException:
-        raise BusinessUnavailable('business_unavailable') from None
-
-    if response.status_code == 200:
-        try:
-            data = response.json()
-        except ValueError:
-            raise BusinessUnavailable('business_unavailable') from None
-        if not isinstance(data, dict):
-            raise BusinessUnavailable('business_unavailable')
-        return data
-    if response.status_code == 404:
-        raise BusinessNotFound('negocio_no_encontrado')
-    if response.status_code == 403:
-        raise BusinessForbidden('forbidden')
-    if response.status_code == 400:
-        raise BusinessInvalid('invalid_request')
-    # 401 indica una firma o configuración que no coincide: no se revela al navegador.
-    raise BusinessUnavailable('business_unavailable')
+    return consultar(base + path_and_query, headers, 'business_unavailable')
 
 
 def listar_negocios(owner_id):
@@ -125,3 +148,9 @@ def alertas(owner_id, publicacion_id, **filtros):
 
 def operaciones(owner_id, publicacion_id, **filtros):
     return _get(f'/negocios/{publicacion_id}/operaciones', owner_id, filtros.items())
+
+
+def area(owner_id, publicacion_id, nombre):
+    """Resumen operativo o detalle de un área comercial, con el sobre del contrato validado."""
+    ruta = f'/negocios/{publicacion_id}/' + ('resumen' if nombre == 'resumen' else 'detalle/' + nombre)
+    return validar_sobre(_get(ruta, owner_id), CONTRATO, owner_id, publicacion_id, 'business_unavailable')

@@ -1,5 +1,7 @@
 // Cada vendedor tiene su propio room_key. Las ventas sin box solo afectan al total.
-window.createOfficeSales = function({isDemo, visit, canWalk}) {
+window.createOfficeSales = function({isDemo, visit, canWalk, publication}) {
+  // Cada negocio tiene sus propios boxes; sin negocio elegido se usa la oficina del usuario.
+  const scope = () => publication() ? {publicacion_id:publication()} : {};
   const $ = id => document.getElementById(id);
   const dialog = $('salesDialog');
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -52,7 +54,7 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
   }
   async function fetchReport(key,before) {
     if(isDemo())return preview(key);
-    const query=new URLSearchParams({tz:zone,box:key});
+    const query=new URLSearchParams({tz:zone,box:key,...scope()});
     if(before)query.set('before',before);
     const response=await fetch('/api/oficina/ventas?'+query,{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(!response.ok)throw Object.assign(new Error('Ventas'),{status:response.status});
@@ -152,7 +154,7 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
     try {
       const response=await fetch('/api/oficina/ventas',{method:'POST',
         headers:{'Content-Type':'application/json','X-DPIA-Action':'create-sales-box'},
-        body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+        body:JSON.stringify({...Object.fromEntries(new FormData(form)),...scope()})});
       const data=await response.json();
       if(!response.ok)throw Error(data.error);
       form.reset();await open(data.box.key);
@@ -231,7 +233,7 @@ window.createOfficeSales = function({isDemo, visit, canWalk}) {
         }else{
           const response=await fetch('/api/oficina/ventas',{method:'PATCH',
             headers:{'Content-Type':'application/json','X-DPIA-Action':'rename-sales-box'},
-            body:JSON.stringify({key:target.key,seller,schedule}),signal:AbortSignal.timeout(10000)});
+            body:JSON.stringify({key:target.key,seller,schedule,...scope()}),signal:AbortSignal.timeout(10000)});
           if(!response.ok){
             $('sellerError').textContent=(await response.json()).error||'No se pudo guardar el nombre.';
             return;

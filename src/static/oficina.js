@@ -17,6 +17,7 @@
   const ROLE_KINDS = {
     recepcion: ['atencion'], ventas: ['calificacion', 'derivacion', 'presupuesto', 'venta'], cobranzas: ['link_pago', 'cobro'],
     auditoria: ['auditoria', 'alerta'], pedidos: ['pedido'], soporte: ['atencion'], agenda: ['turno'], gerencia: [], diseno: [],
+    compras: [], presupuestos: [], marketing: [],
   };
   const DEMO_TEXT = {
     atencion: ['Respondió por WhatsApp a un interesado', 'Contestó dudas sobre el plan familiar', 'Dio la bienvenida a un contacto nuevo'],
@@ -53,7 +54,7 @@
     return `rgb(${r | 0},${g | 0},${b | 0})`;
   }
   // Nombre de cada agente (muñeco): el que eligió el usuario o uno sugerido según el rol.
-  const DEFAULT_AGENT = { recepcion: 'Ana', ventas: 'Bruno', cobranzas: 'Celeste', auditoria: 'Dante', pedidos: 'Elena', soporte: 'Facu', agenda: 'Gabi', gerencia: 'Hugo', diseno: 'Ivana' };
+  const DEFAULT_AGENT = { recepcion: 'Ana', ventas: 'Bruno', cobranzas: 'Celeste', auditoria: 'Dante', pedidos: 'Elena', soporte: 'Facu', agenda: 'Gabi', gerencia: 'Hugo', diseno: 'Ivana', compras: 'Karen', presupuestos: 'Pablo', marketing: 'Marina' };
   const EXTRA_AGENTS = ['Iris', 'Joaquín', 'Kiara', 'Lautaro', 'Mora', 'Nico'];
   function agentName(room) {
     if (room.agent && room.agent.trim()) return room.agent.trim();
@@ -425,6 +426,7 @@
   const sales = window.createOfficeSales({
     isDemo: () => !state.authed || state.demo,
     canWalk: () => !!walk,
+    publication: () => state.office && state.office.business || null,
     visit: (boxes,key) => {
       const room = state.office.rooms.find(r=>r.key===state.selected && r.role==='ventas')
         || state.office.rooms.find(r=>r.role==='ventas');
@@ -796,10 +798,13 @@
   }
 
   // --- Negocios de DPIA Business (Operación diaria) ------------------------
-  // Cada negocio se ve solo con sus datos. Mientras no exista la persistencia por negocio,
-  // la oficina de un negocio nunca se guarda ni se reutiliza en otro, y la actividad compartida
-  // de B2B (que no distingue negocio) no se muestra junto a un negocio elegido.
-  const biz = { list: null, error: null, selected: null, seq: 0, timer: null, office: null, officeKey: null };
+  // Cada negocio tiene su propia oficina, actividad y puntos de venta, identificados por publicacion_id.
+  // Al cambiar de negocio, `biz.seq` descarta las respuestas pendientes del anterior y se vacía su estado.
+  const biz = { list: null, error: null, selected: null, seq: 0, timer: null, office: null, officeKey: null,
+    layout: 'idle', rooms: {}, abort: null, denied: false };
+  const BIZ_STORE = 'dpia-oficina-negocio';
+  const remembered = () => { try { return Number(localStorage.getItem(BIZ_STORE)) || null; } catch (_) { return null; } };
+  const remember = pid => { try { if (pid) localStorage.setItem(BIZ_STORE, String(pid)); else localStorage.removeItem(BIZ_STORE); } catch (_) { /* sin almacenamiento */ } };
   const CAP_LABELS = {
     catalogo: 'Productos del catálogo', categorias: 'Categorías', recursos: 'Recursos comerciales',
     proveedores: 'Proveedores', composiciones: 'Composiciones de productos', costos: 'Productos con historial de costos',
@@ -814,10 +819,12 @@
     const key = negocio ? 'negocio-' + negocio.publicacion_id : 'sin-negocio';
     if (biz.officeKey !== key) {
       biz.officeKey = key;
-      const rooms = negocio && negocio.tiene_micrositio
-        ? [{ key: 'diseno', name: 'Diseño', role: 'diseno', skills: ['editar_micrositio'] }] : [];
+      // Vacía hasta que responda su configuración: nunca se dibujan las salas de otro negocio.
+      biz.layout = negocio ? 'loading' : 'idle';
       biz.office = { business_type: 'negocio', business: negocio ? negocio.publicacion_id : null,
-        readonly: true, saved: true, revision: 0, rooms };
+        readonly: true, saved: true, revision: 0, rooms: [] };
+      clearBusinessState();
+      if (negocio) loadBusinessLayout();
     }
     return biz.office;
   }
@@ -825,6 +832,52 @@
   // (comportamiento de siempre) o una vacía. Nunca la plantilla de call center para un negocio real.
   function realOperationOffice() {
     return businessHasBusinesses() ? businessOffice() : (state.ownOffice || state.office);
+  }
+
+  function clearBusinessState() {
+    if (biz.abort) biz.abort.abort();
+    biz.abort = new AbortController();
+    biz.rooms = {}; biz.denied = false;
+    state.events = []; state.totals = {}; state.active = {}; state.unread = {}; state.ops = {}; state.lastId = 0;
+  }
+  const current = (seq, pid) => seq === biz.seq && biz.selected && biz.selected.publicacion_id === pid;
+
+  // Un 403 o 404 significa que el negocio ya no está autorizado: se borra todo lo que se había mostrado de él.
+  function denyBusiness() {
+    if (biz.denied) return;
+    clearBusinessState();
+    biz.denied = true; biz.layout = 'denied';
+    clearInterval(biz.timer); biz.timer = null;
+    const showing = state.office === biz.office;
+    biz.office = { ...biz.office, readonly: true, rooms: [] };
+    if (showing) { closePc(); select(null); state.office = state.realOffice = biz.office; computeLayout(); }
+    ['bizIndicators', 'bizCaps', 'bizAlerts', 'bizOps'].forEach(id => $(id).replaceChildren());
+    $('businessData').hidden = $('bizIndicators').hidden = true;
+    renderEvents($('feed'), []);
+    refreshBusinessStatus();
+  }
+  const rejected = response => response.status === 403 || response.status === 404;
+
+  async function loadBusinessLayout() {
+    const seq = biz.seq, pid = biz.selected.publicacion_id;
+    biz.layout = 'loading';
+    let office = null;
+    try {
+      const response = await fetch('/api/oficina/configuracion?publicacion_id=' + pid, { credentials: 'same-origin', cache: 'no-store', signal: biz.abort.signal });
+      const data = await response.json().catch(() => ({}));
+      if (rejected(response)) { if (current(seq, pid)) denyBusiness(); return; }
+      if (response.ok && data.success && data.office) office = data.office;
+    } catch (_) { /* se informa abajo */ }
+    if (!current(seq, pid) || biz.denied) return;
+    biz.layout = office ? (office.saved ? 'saved' : 'suggested') : 'error';
+    if (office) {
+      const showing = state.office === biz.office;
+      biz.office = { ...office, business: pid };
+      if (state.realOffice && state.realOffice.business === pid) state.realOffice = biz.office;
+      if (showing) { state.office = biz.office; $('businessType').value = office.business_type; computeLayout(); renderEditor(); }
+    }
+    refreshBusinessStatus();
+    if (state.office === biz.office) poll();
   }
 
   async function loadBusinesses() {
@@ -835,7 +888,7 @@
       else if (response.ok && data.success) { biz.list = data.negocios || []; biz.error = null; }
       else { biz.list = null; biz.error = data.error || 'business_unavailable'; }
     } catch (_) { biz.list = null; biz.error = 'business_unavailable'; }
-    if (biz.list && biz.list.length === 1 && !biz.selected) biz.selected = biz.list[0];
+    if (biz.list && !biz.selected) biz.selected = biz.list.length === 1 ? biz.list[0] : biz.list.find(n => n.publicacion_id === remembered()) || null;
     if (biz.selected && biz.list && !biz.list.some(n => n.publicacion_id === biz.selected.publicacion_id)) biz.selected = null;
     populateBusinessSelect();
     if (state.mode !== 'armado') applyBusinessContext();
@@ -854,8 +907,10 @@
   function selectBusiness(pid) {
     biz.selected = (biz.list || []).find(n => n.publicacion_id === pid) || null;
     biz.seq++;
+    remember(biz.selected && biz.selected.publicacion_id);
     if (state.mode === 'armado') setMode('operacion');
     if (state.demo) setDemo(false);
+    if (walking) setWalk(false);
     populateBusinessSelect();
     applyBusinessContext();
   }
@@ -876,20 +931,71 @@
     const hideLegacy = show && !state.demo;
     const negocio = biz.selected;
     $('businessPanel').hidden = !show;
+    const viewing = show && negocio && !state.demo && !biz.denied;
+    // Las cuatro cifras de 24 h salen de eventos de la oficina. Con un negocio real se muestran sus indicadores.
     document.querySelector('.of-metrics').hidden = hideLegacy;
-    $('feed').hidden = hideLegacy;
-    document.querySelector('.of-feed-title').hidden = hideLegacy;
-    $('tabSetup').hidden = state.mode === 'armado' || state.office === demoOffice || show;
-    const retry = biz.error !== null;
-    $('businessRetry').hidden = !retry;
-    const status = retry ? 'No pudimos consultar tus negocios en DPIA Business. Reintentá en unos minutos.'
-      : show && !negocio ? 'Elegí un negocio para ver sus datos, su micrositio y sus operaciones.'
-      : show ? 'Viendo los datos de ' + (negocio.titulo || 'tu negocio') + '.' : '';
-    $('businessStatus').textContent = status;
-    const viewing = show && negocio && !state.demo;
+    if (state.mode !== 'armado') document.querySelector('.of-board h2 small').hidden = hideLegacy;
+    $('bizIndicators').hidden = !viewing;
+    $('feed').hidden = hideLegacy && !negocio;
+    document.querySelector('.of-feed-title').hidden = hideLegacy && !negocio;
+    refreshBusinessStatus();
     $('businessData').hidden = !viewing;
     clearInterval(biz.timer); biz.timer = null;
-    if (viewing) { loadBusinessData(); biz.timer = setInterval(loadBusinessData, 30000); }
+    if (viewing) { renderIndicators(null); loadBusinessData(); biz.timer = setInterval(() => { if (!document.hidden) loadBusinessData(); }, 60000); }
+  }
+
+  function refreshBusinessStatus() {
+    const show = businessMode(), negocio = biz.selected, layout = negocio ? biz.layout : 'idle';
+    const listError = biz.error !== null;
+    $('tabSetup').hidden = state.mode === 'armado' || state.office === demoOffice || (show && layout !== 'saved' && layout !== 'suggested');
+    $('businessRetry').hidden = !(listError || (show && (layout === 'error' || layout === 'denied')));
+    $('businessSave').hidden = !(show && !state.demo && layout === 'suggested');
+    const name = negocio && (negocio.titulo || 'tu negocio');
+    $('businessStatus').textContent = listError ? 'No pudimos consultar tus negocios en DPIA Business. Reintentá en unos minutos.'
+      : !show ? ''
+      : state.demo ? 'Estás viendo la demostración. Los datos de tu negocio no se muestran.'
+      : !negocio ? 'Elegí un negocio para ver sus datos, su micrositio y sus operaciones.'
+      : layout === 'loading' ? 'Cargando la oficina de ' + name + '…'
+      : layout === 'denied' ? 'Este negocio no está disponible para tu cuenta. Elegí otro o reintentá.'
+      : layout === 'error' ? 'No pudimos cargar la oficina de ' + name + '. Tus datos no se modificaron.'
+      : layout === 'suggested' ? name + ' todavía no tiene una oficina guardada. Te proponemos estas salas: podés cambiarlas en «Armar oficina» o guardarlas así.'
+      : 'Viendo los datos de ' + name + '.';
+  }
+
+  function renderIndicators(fuentes) {
+    $('bizIndicators').replaceChildren(...rooms.indicadores(fuentes || {}).map(([label, value, detail]) => {
+      const tile = el('div');
+      tile.append(el('strong', value == null ? 'off' : null, value != null ? value : fuentes ? 'No disponible' : '…'), el('span', null, label));
+      if (value != null && detail) tile.append(el('small', null, detail));
+      return tile;
+    }));
+  }
+
+  // Datos de una sala, guardados por negocio y sala. Se renuevan al abrirla o a pedido.
+  const ROOM_TTL = 60000;
+  async function loadRoomData(role, force) {
+    const cached = biz.rooms[role];
+    if (cached && (cached.loading || (!force && performance.now() - cached.at < ROOM_TTL))) return;
+    const seq = biz.seq, pid = biz.selected.publicacion_id;
+    const entry = biz.rooms[role] = { loading: true, at: 0, data: cached ? cached.data : null };
+    let data = null;
+    try {
+      const response = await fetch('/api/oficina/negocios/' + pid + '/salas/' + role, { credentials: 'same-origin', cache: 'no-store', signal: biz.abort.signal });
+      if (rejected(response)) { if (current(seq, pid)) denyBusiness(); return; }
+      const body = await response.json().catch(() => null);
+      if (body && body.publicacion_id === pid && body.fuentes) data = body;
+    } catch (_) { /* la vista lo informa como no disponible */ }
+    if (!current(seq, pid) || biz.rooms[role] !== entry) return;
+    Object.assign(entry, { loading: false, at: performance.now(), data });
+    const room = pc.dialog.open && pcRoom();
+    if (room && room.role === role && pc.view === 'data') pcRender();
+  }
+  const hasRoomData = room => state.mode !== 'armado' && !state.demo && Boolean(state.office && state.office.business) && rooms.tiene(room.role);
+  function roomDataView(room) {
+    loadRoomData(room.role);
+    const entry = biz.rooms[room.role] || {};
+    if (entry.loading && !entry.data) return [el('p', 'pc-note', 'Consultando los datos de ' + (biz.selected.titulo || 'tu negocio') + '…')];
+    return rooms.vista(room.role, entry.data, () => { loadRoomData(room.role, true); pcRender(); });
   }
 
   function bizItem(text, extra) {
@@ -912,12 +1018,14 @@
       try {
         const response = await fetch(base + ruta, { credentials: 'same-origin', cache: 'no-store' });
         const data = await response.json().catch(() => ({}));
-        return response.ok && data.success ? { ok: true, data } : { ok: false };
+        return response.ok && data.success ? { ok: true, data } : { ok: false, rejected: rejected(response) };
       } catch (_) { return { ok: false }; }
     };
-    const [caps, alertas, ops] = await Promise.all([
-      pedir('/capacidades'), pedir('/alertas?estado=abierta&limite=20'), pedir('/operaciones?limite=20')]);
-    if (seq !== biz.seq) return;
+    const [caps, alertas, ops, resumen] = await Promise.all([
+      pedir('/capacidades'), pedir('/alertas?estado=abierta&limite=20'), pedir('/operaciones?limite=20'), pedir('/salas/resumen')]);
+    if (seq !== biz.seq || biz.denied) return;
+    if ([caps, alertas, ops, resumen].some(r => r.rejected)) { denyBusiness(); return; }
+    renderIndicators(resumen.ok ? resumen.data.fuentes : {});
 
     const capsList = $('bizCaps');
     if (!caps.ok) capsList.replaceChildren(bizItem('No pudimos consultar las capacidades de este negocio.'));
@@ -944,15 +1052,21 @@
     const value = Number(event.target.value);
     selectBusiness(Number.isInteger(value) && value > 0 ? value : null);
   });
-  $('businessRetry').addEventListener('click', () => { biz.error = null; loadBusinesses(); });
+  $('businessRetry').addEventListener('click', () => {
+    if (biz.error === null && biz.selected) { clearBusinessState(); loadBusinessLayout(); refreshBusinessUI(); return; }
+    biz.error = null; loadBusinesses();
+  });
+  $('businessSave').addEventListener('click', () => saveOffice(text => { $('businessStatus').textContent = text; }, $('businessSave')));
 
   async function poll() {
     if (state.mode === 'armado') return;
-    if (businessMode() && !state.demo) return;
+    const pid = businessMode() ? (biz.selected && biz.selected.publicacion_id) : null, seq = biz.seq;
+    if (businessMode() && (!pid || state.demo)) return;
     try {
-      const response = await fetch('/api/oficina/actividad?after=' + state.lastId, { credentials: 'same-origin' });
+      const response = await fetch('/api/oficina/actividad?after=' + state.lastId + (pid ? '&publicacion_id=' + pid : ''), { credentials: 'same-origin' });
       if (!response.ok) return;
       const data = await response.json();
+      if (pid && !current(seq, pid)) return;
       if (!state.demo) { state.totals = data.totals_24h || {}; renderMetrics(); }
       if (data.events.length) {
         state.lastId = data.events[data.events.length - 1].id;
@@ -976,7 +1090,7 @@
     const demo = isDemoView();
     $('demoBanner').hidden = !demo;
     document.body.classList.toggle('is-demo', demo);
-    if (state.mode !== 'armado') $('tabSetup').hidden = state.office === demoOffice || businessMode();
+    if (state.mode !== 'armado') refreshBusinessStatus();
   }
 
   function setDemo(on) {
@@ -1003,6 +1117,7 @@
     renderEvents($('feed'), []); renderMetrics();
     if (on) { state.demoTimer = setInterval(demoTick, reduceMotion.matches ? 4000 : 2200); demoTick(); }
     else if (state.authed) { state.lastId = 0; poll(); }
+    if (state.mode !== 'armado') refreshBusinessUI();
   }
   // Botón de demostración para mostrarle la oficina a un cliente. Vale para los dos modos y nunca
   // mezcla datos de ejemplo con los reales: al salir se vuelve exactamente a lo real.
@@ -1112,19 +1227,27 @@
   function status(text, kind) { $('saveStatus').textContent = text; $('saveStatus').dataset.kind = kind || ''; }
 
   async function saveOffice(report, button) {
-    // Un negocio no tiene oficina propia guardada todavía: nunca se escribe su configuración sobre la del usuario.
-    if (state.office && state.office.readonly) { report('Esta vista es de solo lectura. La oficina de cada negocio se guarda en una próxima versión.', 'error'); return false; }
+    // Sin la configuración del negocio ya cargada no se guarda nada: podría pisar la que tiene.
+    if (state.office && state.office.readonly) { report('Esperá a que cargue la oficina de este negocio para guardarla.', 'error'); return false; }
     if (!state.authed) { report('Iniciá sesión en DPIA para guardar tu oficina.', 'error'); return; }
     button.disabled = true; report('Guardando…');
+    const pid = state.office.business || null, seq = biz.seq;
     try {
       const response = await fetch('/api/oficina/configuracion', {
         method: 'PUT', credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-DPIA-Action': 'configure-office' },
-        body: JSON.stringify({ business_type: state.office.business_type, rooms: state.office.rooms, expected_revision: state.office.revision }),
+        body: JSON.stringify({ business_type: state.office.business_type, rooms: state.office.rooms, expected_revision: state.office.revision,
+          ...(pid ? { publicacion_id: pid } : {}) }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.success) throw new Error(data.error || 'No se pudo guardar.');
-      state.office = state.ownOffice = data.office; computeLayout(); renderEditor();
+      if (pid) {
+        if (!current(seq, pid)) return true;
+        biz.office = state.office = { ...data.office, business: pid };
+        biz.layout = 'saved';
+        refreshBusinessStatus();
+      } else state.office = state.ownOffice = data.office;
+      computeLayout(); renderEditor();
       report('Oficina guardada.', 'ok');
       return true;
     } catch (error) { report(error.message, 'error'); return false; }
@@ -1163,6 +1286,7 @@
   const ICONS = {
     live: '<circle cx="12" cy="12" r="3.5"/><path d="M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8"/>',
     chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+    data: '<path d="M4 5h16v14H4zM4 10h16M10 10v9"/>',
     results: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
     board: '<rect x="3" y="4" width="18" height="15" rx="2"/><path d="M8 4v15M13 4v15M5 8h1.5M10 8h1.5M15 8h3"/>',
     site: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
@@ -1172,6 +1296,7 @@
   const pc = { dialog: $('pcModal'), key: null, view: 'live', chat: [], queue: [], typing: false, timer: null, chatTimer: null };
 
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const rooms = window.createOfficeRooms({ el });
   const pcRoom = () => state.office && state.office.rooms.find(r => r.key === pc.key);
   const roomKinds = room => ROLE_KINDS[room.role] || [];
 
@@ -1196,8 +1321,10 @@
     state.unread[key] = 0;
     if (changed) { pc.chat = []; pc.queue = []; pc.typing = false; pcSeedChat(room); }
     const hasChat = roomKinds(room).length > 0;
-    pc.view = view || (changed || (!hasChat && pc.view === 'chat') ? 'live' : pc.view);
-    const apps = room.role === 'diseno' ? [['site', 'Micrositio'], ...APPS] : APPS;
+    const withData = hasRoomData(room);
+    pc.view = view || (changed || (!hasChat && pc.view === 'chat') || (!withData && pc.view === 'data') ? (withData ? 'data' : 'live') : pc.view);
+    const base = withData ? [['data', 'Datos'], ...APPS] : APPS;
+    const apps = room.role !== 'diseno' ? base : withData ? [base[0], ['site', 'Micrositio'], ...APPS] : [['site', 'Micrositio'], ...APPS];
     $('pcApps').replaceChildren(...apps.filter(([id]) => id !== 'chat' || hasChat).map(([id, label]) => {
       const button = el('button');
       button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.view = id;
@@ -1240,6 +1367,7 @@
     else if (pc.view === 'chat') view.replaceChildren(...pcChatView(room));
     else if (pc.view === 'results') view.replaceChildren(...pcResults(room));
     else if (pc.view === 'site') view.replaceChildren(...siteView());
+    else if (pc.view === 'data') view.replaceChildren(...roomDataView(room));
     else if (pc.view === 'board') view.replaceChildren(...dayBoard(room));
     else view.replaceChildren(...pcConfig(room));
     pcTick();
@@ -1511,7 +1639,8 @@
     const empty = !Object.values(state.ops).some(list => list.length);
     if (!state.demo && empty) {
       const note = el('div', 'pc-day-empty');
-      note.append(el('p', null, 'Todavía no llegan datos reales a la oficina. Los pedidos, cobros y presupuestos van a aparecer acá cuando conectemos Bot 421 y Business.'));
+      note.append(el('p', null, hasRoomData(room) ? 'Todavía no hay actividad de este agente. Los datos del negocio están en la pestaña Datos.'
+        : 'Todavía no hay actividad en la oficina.'));
       const demo = el('button', 'pc-task-button', 'Ver la demostración');
       demo.type = 'button';
       demo.addEventListener('click', () => { setDemo(true); pcRender(); });
@@ -2111,7 +2240,8 @@
   }
   function visitsChip(publicationId) {
     const v = state.visits[publicationId];
-    if (!v || v.count == null) return '👥 visitas recientes: calculando…';
+    if (!v || (v.count == null && v.loading)) return '👥 visitas recientes: calculando…';
+    if (v.count == null) return '👥 visitas recientes: no disponibles';
     return '👥 ' + v.count + (v.count === 1 ? ' persona en el sitio (5 min)' : ' personas en el sitio (5 min)');
   }
   const site = { publication: null, data: null, loading: false, error: null };
@@ -2489,7 +2619,7 @@
       $('officeHint').textContent = 'Tocá una sala para ver qué hace su agente, o su chat para abrir la computadora.';
     }
     $('demoToggle').hidden = mode === 'armado' && !state.authed;
-    $('tabSetup').hidden = mode === 'armado' || businessMode();
+    refreshBusinessStatus();
     showTab('live');
     if (mode === 'armado') { showArmado(); return; }
     computeLayout();
@@ -2498,7 +2628,6 @@
     exitPreview();
     buildRenderSwitch();
     setDemo(Boolean(state.demoMode));
-    refreshBusinessUI();
   }
 
   // Diseño forma parte de la oficina diaria incluso sin plan de armado.

@@ -119,6 +119,8 @@ AGENTS_INTERNAL_URL = os.environ.get('AGENTS_INTERNAL_URL', '')
 # (DPIA_BUSINESS_HMAC_SECRET, mínimo 32 bytes); nunca se envía al navegador.
 BUSINESS_INTERNAL_URL = os.environ.get('BUSINESS_INTERNAL_URL', '')
 DPIA_BUSINESS_HMAC_SECRET = os.environ.get('DPIA_BUSINESS_HMAC_SECRET', '')
+# Operación diaria en Bot421: usa el secreto ya compartido DPIA_BOT421_B2B_HMAC_SECRET.
+BOT421_INTERNAL_URL = os.environ.get('BOT421_INTERNAL_URL', '') or 'https://dpia.site'
 
 # Existing Redis connection used by email login when no dedicated URL is supplied.
 REDIS_HOST = os.environ.get('REDIS_HOST', '').strip()

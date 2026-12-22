@@ -82,33 +82,33 @@ def test_cursor_de_actividad_no_salta_eventos_de_otro_negocio(app):
 
 
 def test_mismo_punto_y_vendedor_pueden_existir_en_dos_negocios(app):
-    box_a = office_sales.create_box(db.session, USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=A)
-    box_b = office_sales.create_box(db.session, USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=B)
+    box_a = office_sales.create_box(USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=A)
+    box_b = office_sales.create_box(USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=B)
     assert box_a['key'] != box_b['key']
     with pytest.raises(OfficeError) as exc:
-        office_sales.create_box(db.session, USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=A)
+        office_sales.create_box(USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=A)
     assert exc.value.status == 409
 
 
 def test_resumen_de_ventas_solo_incluye_boxes_y_eventos_del_negocio(app):
-    box_a = office_sales.create_box(db.session, USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=A)
-    box_b = office_sales.create_box(db.session, USER, {'point': 'Sur', 'seller': 'Luis'}, publicacion_id=B)
+    box_a = office_sales.create_box(USER, {'point': 'Centro', 'seller': 'Ana'}, publicacion_id=A)
+    box_b = office_sales.create_box(USER, {'point': 'Sur', 'seller': 'Luis'}, publicacion_id=B)
     store = OfficeStore()
     store.add_event(USER, box_a['key'], 'venta', 'Venta A', 1000, publicacion_id=A)
     store.add_event(USER, box_b['key'], 'venta', 'Venta B', 500, publicacion_id=B)
-    summary_a = office_sales.daily_sales(db.session, USER, 'UTC', publicacion_id=A)
+    summary_a = office_sales.daily_sales(USER, 'UTC', publicacion_id=A)
     assert [b['key'] for b in summary_a['boxes']] == [box_a['key']]
     assert summary_a['totals']['sales'] == 1 and summary_a['totals']['amount'] == 1000
     assert all(e['key'] == box_a['key'] for e in summary_a['events'])
 
 
 def test_box_de_otro_negocio_no_se_renombra_ni_se_consulta(app):
-    box_b = office_sales.create_box(db.session, USER, {'point': 'Sur', 'seller': 'Luis'}, publicacion_id=B)
+    box_b = office_sales.create_box(USER, {'point': 'Sur', 'seller': 'Luis'}, publicacion_id=B)
     with pytest.raises(OfficeError) as exc:
-        office_sales.rename_box(db.session, USER, {'key': box_b['key'], 'seller': 'Otro'}, publicacion_id=A)
+        office_sales.rename_box(USER, {'key': box_b['key'], 'seller': 'Otro'}, publicacion_id=A)
     assert exc.value.status == 404
     with pytest.raises(OfficeError) as exc:
-        office_sales.daily_sales(db.session, USER, 'UTC', key=box_b['key'], publicacion_id=A)
+        office_sales.daily_sales(USER, 'UTC', key=box_b['key'], publicacion_id=A)
     assert exc.value.status == 404
 
 

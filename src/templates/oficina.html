@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=27">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=28">
 </head>
 <body>
 <header class="of-top">
@@ -101,6 +101,7 @@
         <div><strong id="mPayments">0</strong><span>Cobros</span></div>
         <div><strong id="mAlerts">0</strong><span>Alertas de auditoría</span></div>
       </div>
+      <div id="bizIndicators" class="of-metrics-business" aria-label="Situación actual del negocio" hidden></div>
     </div>
 
     <button id="showBoard" type="button" class="of-open-pc" hidden>Ver pizarra de tareas</button>
@@ -115,6 +116,7 @@
         <select id="businessSelect" disabled></select>
         <button id="businessRetry" type="button" class="of-ghost" hidden>Reintentar</button>
         <p id="businessStatus" class="of-muted" role="status"></p>
+        <button id="businessSave" type="button" class="of-open-pc" hidden>Guardar esta oficina</button>
         <div id="businessData" hidden>
           <h4>Capacidades</h4>
           <ul id="bizCaps" class="of-feed"></ul>
@@ -241,7 +243,8 @@
   });
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
-<script src="{{ url_for('static', filename='office-sales.js') }}?v=5"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=35"></script>
+<script src="{{ url_for('static', filename='office-sales.js') }}?v=6"></script>
+<script src="{{ url_for('static', filename='office-rooms.js') }}?v=2"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=36"></script>
 </body>
 </html>
