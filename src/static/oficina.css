@@ -428,3 +428,15 @@ body{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .of-business { display: grid; gap: .5rem; margin-bottom: 1rem; }
 .of-business[hidden], #businessData[hidden] { display: none; }
 .of-business select { min-height: 2.5rem; }
+
+/* Falla al cargar la oficina y acceso sin sesión */
+.of-login{background:#fff;color:var(--ink);font-weight:800;text-decoration:none;border-radius:20px;padding:8px 16px;min-height:40px;display:inline-flex;align-items:center}
+.of-login[hidden]{display:none}
+.of-load-error:not([hidden]){position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;color:#fff;background:#17132e}
+.of-load-error h2{margin:0;font-size:24px}
+.of-load-error p{margin:0;color:#d5cff3;max-width:420px}
+.of-load-error button{border:0;border-radius:20px;padding:10px 22px;min-height:44px;font-weight:800;background:var(--gold);color:var(--ink)}
+.is-load-error .of-layout{grid-template-columns:minmax(0,1fr)}
+.is-load-error .of-panel{display:none}
+.is-load-error .of-stage{min-height:60vh}
+@media(max-width:720px){.of-mode{flex-wrap:wrap}}

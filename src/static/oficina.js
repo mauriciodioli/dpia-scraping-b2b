@@ -2532,25 +2532,42 @@
   }
 
   // --- Arranque -------------------------------------------------------------
+  // Una falla del servidor nunca se muestra como demostración: se avisa y se ofrece reintentar.
+  function showLoadError() {
+    clearInterval(state.demoTimer);
+    clearInterval(state.pollTimer);
+    document.body.classList.remove('is-demo');
+    document.body.classList.add('is-load-error');
+    $('demoBanner').hidden = true;
+    $('demoToggle').hidden = true;
+    $('loginLink').hidden = true;
+    $('modeSwitch').hidden = true;
+    $('modeBadge').textContent = 'Sin conexión';
+    $('loadError').hidden = false;
+  }
+  $('loadRetry').addEventListener('click', () => location.reload());
+
   async function start() {
     const catalogResponse = await fetch('/api/oficina/catalogo');
+    if (!catalogResponse.ok) throw new Error('office_catalog_unavailable');
     state.catalog = await catalogResponse.json();
     for (const [value, label] of Object.entries(state.catalog.business_types)) $('businessType').add(new Option(label, value));
-    try {
-      const response = await fetch('/api/oficina/configuracion', { credentials: 'same-origin' });
-      if (response.ok) { const data = await response.json(); state.office = data.office; state.authed = true; }
-    } catch (_) { /* sin sesión: modo demostración */ }
+    // Solo un 401 significa «sin sesión» y abre la demostración. Cualquier otra falla llega a showLoadError.
+    const response = await fetch('/api/oficina/configuracion', { credentials: 'same-origin' });
+    if (response.ok) { const data = await response.json(); state.office = data.office; state.authed = true; }
+    else if (response.status !== 401) throw new Error('office_configuration_unavailable');
     if (!state.office) state.office = { business_type: 'call_center', rooms: state.catalog.presets.call_center.map(r => ({ ...r, skills: [...r.skills] })), revision: 0, saved: false };
     ensureDesignRoom();
     state.ownOffice = state.office;
     if (state.authed) await loadBusinesses();
     $('businessType').value = state.office.business_type;
     $('authNotice').hidden = state.authed;
+    $('loginLink').hidden = state.authed;
     computeLayout(); renderEditor();
     setDemo(!state.authed);
     if (state.authed) state.pollTimer = setInterval(poll, 5000);
     requestAnimationFrame(loop);
     buildStart();
   }
-  start().catch(() => { $('officeHint').textContent = 'No se pudo cargar la oficina. Recargá la página.'; });
+  start().catch(showLoadError);
 })();

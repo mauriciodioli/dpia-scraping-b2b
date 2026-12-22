@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#17132e">
 <title>DPIA · Oficina IA</title>
 <link rel="icon" type="image/png" href="/static/branding/favicon.png">
-<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=26">
+<link rel="stylesheet" href="{{ url_for('static', filename='oficina.css') }}?v=27">
 </head>
 <body>
 <header class="of-top">
@@ -21,12 +21,18 @@
       <button type="button" data-mode="operacion" aria-pressed="true"><span>Operación diaria</span><small>Business</small></button>
     </div>
     <span id="modeBadge" class="of-badge">Demostración</span>
+    <a id="loginLink" class="of-login" href="/#accountPage" hidden>Iniciar sesión</a>
     <button id="demoToggle" type="button" class="of-ghost" aria-pressed="true">Pausar demo</button>
   </div>
 </header>
 
 <main class="of-layout">
   <section class="of-stage" aria-label="Oficina y flujo de tareas">
+    <div id="loadError" class="of-load-error" role="alert" hidden>
+      <h2>No pudimos cargar tu oficina</h2>
+      <p>Hubo un problema al leer tus datos. Probá de nuevo en unos minutos.</p>
+      <button id="loadRetry" type="button">Reintentar</button>
+    </div>
     <p id="demoBanner" class="of-demo-banner" role="status" hidden><b>Demostración</b> Datos de ejemplo, no son de tu negocio</p>
     <section id="taskBoard" hidden aria-labelledby="boardTitle">
       <header class="kan-head">
@@ -236,6 +242,6 @@
 </script>
 <script src="{{ url_for('static', filename='business-plan.js') }}?v=3"></script>
 <script src="{{ url_for('static', filename='office-sales.js') }}?v=5"></script>
-<script src="{{ url_for('static', filename='oficina.js') }}?v=34"></script>
+<script src="{{ url_for('static', filename='oficina.js') }}?v=35"></script>
 </body>
 </html>
