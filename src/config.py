@@ -3,6 +3,7 @@ import os
 
 from pathlib import Path
 from utils.google_oauth import google_client_id
+from sqlalchemy.engine import URL
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -27,7 +28,13 @@ MYSQL_USER_PRODUCCION = os.environ["MYSQL_USER_PRODUCCION"]
 MYSQL_PASSWORD_PRODUCCION = os.environ["MYSQL_PASSWORD_PRODUCCION"]
 MYSQL_HOST_PRODUCCION = os.environ["MYSQL_HOST_PRODUCCION"]
 MYSQL_PORT_PRODUCCION = os.environ["MYSQL_PORT_PRODUCCION"]
-DATABASE_CONNECTION_URI = f'mysql+pymysql://{MYSQL_USER_PRODUCCION}:{MYSQL_PASSWORD_PRODUCCION}@{MYSQL_HOST_PRODUCCION}:{MYSQL_PORT_PRODUCCION}/{database}?charset=utf8mb4'
+# Keep the existing database selection; pass credentials as values, not URL syntax.
+DATABASE_CONNECTION_URI = URL.create(
+    "mysql+pymysql", username=MYSQL_USER_PRODUCCION,
+    password=MYSQL_PASSWORD_PRODUCCION, host=MYSQL_HOST_PRODUCCION,
+    port=int(MYSQL_PORT_PRODUCCION), database=database,
+    query={"charset": "utf8mb4"},
+)
 #DATABASE_CONNECTION_URI = f'mysql+pymysql://{user}:{password}@{host}/{database}'
 #DATABASE_CONNECTION_URI = f'mysql+pymysql://{user}:{password}@{host}:{port}/{database}'
 #DATABASE_CONNECTION_URI = f'mysql+pymysql://{user}:{password}@{host}:{port}/{database}?charset=utf8mb4'
@@ -61,7 +68,9 @@ GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip() or google_clie
 
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8301"))
-DEBUG = os.environ.get("FLASK_ENV", "development") != "production"
+# Debug is opt-in; a production deployment must never start the debugger.
+DEBUG = (os.environ.get("FLASK_ENV", "").strip().lower() != "production"
+         and os.environ.get("FLASK_DEBUG", "").strip().lower() in {"1", "true"})
 
 # Flask-SQLAlchemy lee específicamente SQLALCHEMY_DATABASE_URI
 SQLALCHEMY_DATABASE_URI = DATABASE_CONNECTION_URI

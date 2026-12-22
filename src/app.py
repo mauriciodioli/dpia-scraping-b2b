@@ -52,4 +52,7 @@ app = create_app()
 if __name__ == "__main__":
     from services.base44_images import start_image_worker
     start_image_worker(app)
-    app.run(debug=app.config["DEBUG"], host=app.config["HOST"], port=app.config["PORT"])
+    # The persistent worker is already started above. Do not fork a second
+    # worker via the Werkzeug reloader.
+    app.run(debug=app.config["DEBUG"], use_reloader=False,
+            host=app.config["HOST"], port=app.config["PORT"])

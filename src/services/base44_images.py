@@ -11,6 +11,9 @@ from uuid import UUID
 import requests
 from services.dpia_client import DPIAClient
 from services.query_preparation import PreparationError
+from sqlalchemy.exc import SQLAlchemyError
+from utils.db_session import get_db_session
+from utils.db_diagnostics import db_failure_details
 
 
 def valid_uuid(value):
@@ -108,7 +111,6 @@ def remote_gallery(job,product_id):
 def process_image_task(app,task):
     """One durable claim; only an explicit button action authorizes resubmission."""
     from model.usuario import Usuario
-    from utils.db import db
     quota=app.extensions['scraping_quota'];op=task['operation_id'];uid=task['user_id'];index=task['product_index']
     stage=quota.image_task(op,uid,index,claim=True)
     if not stage:return
@@ -118,8 +120,10 @@ def process_image_task(app,task):
     def finish(changes):
         return save({**changes,'lease_until':0,'next_check_at':time.time()+10})
     try:
-        user=db.session.get(Usuario,uid)
-        if not user or not user.activo:
+        with get_db_session() as db_session:
+            user=db_session.get(Usuario,uid)
+            active=bool(user and user.activo)
+        if not active:
             finish({'status':'failed','images':[],'error':'La cuenta ya no está activa.'});return
         client=Base44Images(app.config)
         job=client.job(stage['trabajo_id'])
@@ -151,7 +155,9 @@ def process_image_task(app,task):
             finish(found or {'status':'running' if getattr(exc,'remote_busy',False) else 'pending',
                 'error':'DPIA informó un conflicto. Se consultará el estado del trabajo.'})
         else:finish({'status':'pending','error':str(exc)})
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, SQLAlchemyError):
+            app.logger.warning('Image task database unavailable (%s)', db_failure_details(exc))
         # No exception repr: DB/provider exceptions may embed credentials.
         finish({'status':'pending','error':'No se pudo confirmar la preparación. Se recuperará desde el estado guardado.'})
 
@@ -171,7 +177,8 @@ def start_image_worker(app):
                     quota=app.extensions['scraping_quota']
                     for task in quota.image_tasks():
                         if task['stage'].get('status') in ('pending','running'):process_image_task(app,task)
-            except Exception:
-                app.logger.warning('No se pudo revisar la cola persistente de imágenes; se volverá a consultar.')
+            except Exception as exc:
+                app.logger.warning('No se pudo revisar la cola persistente de imágenes; se volverá a consultar. (%s)',
+                    db_failure_details(exc) if isinstance(exc, SQLAlchemyError) else type(exc).__name__)
     thread=threading.Thread(target=loop,name='dpia-persisted-images',daemon=True)
     app.extensions['image_worker_stop']=stop;thread.start()
