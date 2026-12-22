@@ -15,6 +15,8 @@ class OfficeLayout(db.Model):
     __tablename__ = 'oficina_layouts'
 
     user_id = db.Column(Integer, primary_key=True, autoincrement=False)
+    # 0 = oficina del usuario sin negocio (filas existentes). Un negocio real usa su publicacion_id.
+    publicacion_id = db.Column(BigInteger, primary_key=True, autoincrement=False, default=0, server_default='0')
     business_type = db.Column(String(30), nullable=False, default='call_center')
     rooms = db.Column(JSON, nullable=False)
     revision = db.Column(Integer, nullable=False, default=1)
@@ -26,6 +28,7 @@ class OfficeEvent(db.Model):
 
     id = db.Column(BigInteger().with_variant(Integer, 'sqlite'), primary_key=True, autoincrement=True)
     owner_id = db.Column(Integer, nullable=False, index=True)
+    publicacion_id = db.Column(BigInteger, nullable=False, default=0, server_default='0', index=True)
     room_key = db.Column(String(40), nullable=False)
     kind = db.Column(String(30), nullable=False)
     summary = db.Column(String(160), nullable=False)
@@ -36,9 +39,10 @@ class OfficeEvent(db.Model):
 class SalesBox(db.Model):
     """El punto conserva una clave estable para recibir eventos de su vendedor."""
     __tablename__ = 'oficina_boxes_ventas'
-    __table_args__ = (db.UniqueConstraint('owner_id', 'point', 'seller'),)
+    __table_args__ = (db.UniqueConstraint('owner_id', 'publicacion_id', 'point', 'seller'),)
     key = db.Column(String(40), primary_key=True)
     owner_id = db.Column(Integer, nullable=False, index=True)
+    publicacion_id = db.Column(BigInteger, nullable=False, default=0, server_default='0')
     point = db.Column(String(60), nullable=False)
     seller = db.Column(String(60), nullable=False)
 

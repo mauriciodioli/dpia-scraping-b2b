@@ -142,30 +142,39 @@ def validate_layout(body):
     return {'business_type': business_type, 'rooms': clean}
 
 
+def _publicacion(value):
+    """0 = oficina sin negocio; un negocio real es un entero positivo. Cualquier otro valor se rechaza."""
+    if type(value) is not int or not 0 <= value <= 9_223_372_036_854_775_807:
+        raise OfficeError('Negocio inválido.')
+    return value
+
+
 class OfficeStore:
-    """Acceso a oficinas y eventos. Cada método abre su transacción con get_db_session()."""
+    """Acceso a oficinas y eventos, aislados por publicacion_id. Cada método abre su transacción con get_db_session()."""
 
     def __init__(self):
         ensure_tables()
 
-    def get(self, user_id):
+    def get(self, user_id, publicacion_id=0):
+        pid = _publicacion(publicacion_id)
         with get_db_session() as session:
-            row = session.get(OfficeLayout, user_id)
+            row = session.get(OfficeLayout, (user_id, pid))
             if row is None:
                 return default_layout()
             return {'business_type': row.business_type, 'rooms': row.rooms, 'revision': row.revision, 'saved': True}
 
-    def save(self, user_id, layout, expected_revision):
+    def save(self, user_id, layout, expected_revision, publicacion_id=0):
         if type(expected_revision) is not int or expected_revision < 0:
             raise OfficeError('Revisá la versión de la oficina.')
+        pid = _publicacion(publicacion_id)
         with get_db_session() as session:
-            row = session.get(OfficeLayout, user_id, with_for_update=True)
+            row = session.get(OfficeLayout, (user_id, pid), with_for_update=True)
             current = row.revision if row else 0
             if current != expected_revision:
                 # Lanzar la excepción hace que el gestor revierta la transacción.
                 raise OfficeError('La oficina cambió en otra pestaña. Recargala antes de guardar.', 409)
             if row is None:
-                row = OfficeLayout(user_id=user_id, revision=1, **layout)
+                row = OfficeLayout(user_id=user_id, publicacion_id=pid, revision=1, **layout)
                 session.add(row)
             else:
                 row.business_type, row.rooms, row.revision = layout['business_type'], layout['rooms'], current + 1
@@ -173,9 +182,10 @@ class OfficeStore:
             revision = row.revision
         return {**layout, 'revision': revision, 'saved': True}
 
-    def add_event(self, owner_id, room_key, kind, summary, amount=None):
+    def add_event(self, owner_id, room_key, kind, summary, amount=None, publicacion_id=0):
         if type(owner_id) is not int or owner_id <= 0:
             raise OfficeError('Usuario inválido.')
+        pid = _publicacion(publicacion_id)
         if not isinstance(room_key, str) or not KEY_RE.match(room_key):
             raise OfficeError('Sala inválida.')
         if kind not in EVENT_KINDS:
@@ -185,19 +195,24 @@ class OfficeStore:
         if amount is not None and (type(amount) is not int or not 0 <= amount <= 10**9):
             raise OfficeError('Monto inválido.')
         with get_db_session() as session:
-            event = OfficeEvent(owner_id=owner_id, room_key=room_key, kind=kind, summary=summary.strip(), amount=amount)
+            event = OfficeEvent(owner_id=owner_id, publicacion_id=pid, room_key=room_key, kind=kind,
+                                summary=summary.strip(), amount=amount)
             session.add(event)
             session.flush()
             event_id = event.id
         return event_id
 
-    def activity(self, owner_id, after_id=0, limit=30):
+    def activity(self, owner_id, after_id=0, limit=30, publicacion_id=0):
+        pid = _publicacion(publicacion_id)
         with get_db_session() as session:
-            query = select(OfficeEvent).where(OfficeEvent.owner_id == owner_id, OfficeEvent.id > after_id)
+            query = select(OfficeEvent).where(OfficeEvent.owner_id == owner_id, OfficeEvent.publicacion_id == pid,
+                                              OfficeEvent.id > after_id)
             rows = session.execute(query.order_by(OfficeEvent.id.desc()).limit(limit)).scalars().all()
             since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=24)
             totals = dict(session.execute(
-                select(OfficeEvent.kind, func.count()).where(OfficeEvent.owner_id == owner_id, OfficeEvent.created_at >= since)
+                select(OfficeEvent.kind, func.count()).where(OfficeEvent.owner_id == owner_id,
+                                                             OfficeEvent.publicacion_id == pid,
+                                                             OfficeEvent.created_at >= since)
                 .group_by(OfficeEvent.kind)).all())
             events = [{'id': row.id, 'room_key': row.room_key, 'kind': row.kind, 'summary': row.summary,
                        'amount': row.amount, 'created_at': row.created_at.isoformat() + 'Z' if row.created_at else None}

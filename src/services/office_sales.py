@@ -8,21 +8,22 @@ from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 
 from model.office import OfficeEvent as Event, SalesBox, SalesHours, ensure_tables
-from services.office import OfficeError
+from services.office import OfficeError, _publicacion
 from utils.db_session import get_db_session
 
 
-def create_box(owner, body):
+def create_box(owner, body, publicacion_id=0):
     """Crea un box. El gestor confirma o revierte; un vendedor repetido en el punto responde 409."""
+    pid = _publicacion(publicacion_id)
     ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
     try:
         with get_db_session() as session:
-            return _create_box(session, owner, body)
+            return _create_box(session, owner, body, pid)
     except IntegrityError:
         raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409) from None
 
 
-def _create_box(session, owner, body):
+def _create_box(session, owner, body, pid):
     values = {}
     for field in ('point', 'seller'):
         raw = body.get(field)
@@ -31,7 +32,7 @@ def _create_box(session, owner, body):
             raise OfficeError('Completá el punto y el vendedor con hasta 60 caracteres.')
         values[field] = name
     key = 'box_' + uuid4().hex
-    session.add(SalesBox(key=key, owner_id=owner, **values))
+    session.add(SalesBox(key=key, owner_id=owner, publicacion_id=pid, **values))
     session.flush()
     return dict(key=key, **values)
 
@@ -61,24 +62,26 @@ def validate_schedule(schedule):
     return dict(zone=zone, days=days)
 
 
-def rename_box(owner, body):
+def rename_box(owner, body, publicacion_id=0):
     """Renombra un box y guarda su horario. Todo ocurre en una transacción del gestor."""
+    pid = _publicacion(publicacion_id)
     ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
     try:
         with get_db_session() as session:
-            return _rename_box(session, owner, body)
+            return _rename_box(session, owner, body, pid)
     except IntegrityError:
         raise OfficeError('Ese vendedor ya tiene un box en este punto.', 409) from None
 
 
-def _rename_box(session, owner, body):
+def _rename_box(session, owner, body, pid):
     key, name = body.get('key'), body.get('seller')
     if not isinstance(key, str) or not isinstance(name, str):
         raise OfficeError('Revisá el box y el nombre.')
     name = ' '.join(name.split())
     if not 1 <= len(name) <= 60 or chr(0) in name:
         raise OfficeError('Ingresá un nombre de hasta 60 caracteres.')
-    box = session.scalar(select(SalesBox).where(SalesBox.owner_id == owner, SalesBox.key == key))
+    box = session.scalar(select(SalesBox).where(SalesBox.owner_id == owner, SalesBox.publicacion_id == pid,
+                                                SalesBox.key == key))
     if box is None:
         raise OfficeError('Box no encontrado.', 404)
     if 'schedule' in body:
@@ -93,14 +96,15 @@ def _rename_box(session, owner, body):
     return dict(key=key, seller=name)
 
 
-def daily_sales(owner, zone, key=None, before=None):
+def daily_sales(owner, zone, key=None, before=None, publicacion_id=0):
     """Resumen del día en una sola lectura consistente; la sesión la abre y cierra el gestor."""
+    pid = _publicacion(publicacion_id)
     ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
     with get_db_session() as session:
-        return _daily_sales(session, owner, zone, key=key, before=before)
+        return _daily_sales(session, owner, zone, key=key, before=before, pid=pid)
 
 
-def _daily_sales(session, owner, zone, key=None, before=None):
+def _daily_sales(session, owner, zone, key=None, before=None, pid=0):
     try:
         tz = ZoneInfo(zone)
     except (ValueError, ZoneInfoNotFoundError):
@@ -108,9 +112,9 @@ def _daily_sales(session, owner, zone, key=None, before=None):
     now = datetime.now(timezone.utc)
     day = now.astimezone(tz).date()
     start = datetime.combine(day, time.min, tzinfo=tz).astimezone(timezone.utc)
-    filters = [Event.owner_id == owner, Event.created_at >= start.replace(tzinfo=None),
+    filters = [Event.owner_id == owner, Event.publicacion_id == pid, Event.created_at >= start.replace(tzinfo=None),
                Event.created_at <= now.replace(tzinfo=None)]
-    boxes = session.execute(select(SalesBox).where(SalesBox.owner_id == owner)
+    boxes = session.execute(select(SalesBox).where(SalesBox.owner_id == owner, SalesBox.publicacion_id == pid)
                             .order_by(SalesBox.point, SalesBox.seller)).scalars().all()
     if key and not any(box.key == key for box in boxes):
         raise OfficeError('Box no encontrado.', 404)
@@ -126,7 +130,7 @@ def _daily_sales(session, owner, zone, key=None, before=None):
     roster = [dict(key=b.key, point=b.point, seller=b.seller, **stats.get(b.key, empty)) for b in boxes]
     schedules = dict(session.execute(select(SalesHours.box_key, SalesHours.schedule)
                      .join(SalesBox, SalesBox.key == SalesHours.box_key)
-                     .where(SalesBox.owner_id == owner)).all())
+                     .where(SalesBox.owner_id == owner, SalesBox.publicacion_id == pid)).all())
     for item in roster:
         if item['key'] in schedules:
             item['schedule'] = schedules[item['key']]
