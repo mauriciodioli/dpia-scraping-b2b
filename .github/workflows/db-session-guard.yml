@@ -1,0 +1,8 @@
+name: DB session guard
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  db-session-guard:
+    uses: mauriciodioli/dpia-scraping-b2b/.github/workflows/shared-db-session-guard.yml@master
