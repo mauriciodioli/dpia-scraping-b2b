@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
-from services import business_client
+from services import business_client, operacion_diaria
 from services.business_client import BusinessError, BusinessForbidden, BusinessInvalid, BusinessNotFound
 from services.office import OfficeError, OfficeStore, catalog, validate_layout
 
@@ -256,9 +256,8 @@ def office_visitas():
                        ventana_minutos=window_minutes)
     except SQLAlchemyError:
         current_app.logger.exception('office visitas lookup failed')
-        # Si el log no está disponible, mostramos 0 en vez de romper la sala de Ventas.
-        return jsonify(success=True, publicacion_id=publication_id, visitas_recientes=0,
-                       ventana_minutos=window_minutes)
+        # Sin registro de visitas no hay dato: un 0 se leería como «nadie entró».
+        return jsonify(success=False, error='visitas_no_disponibles'), 503
 
 
 
@@ -312,7 +311,7 @@ def _business_error(exc):
         return jsonify(success=False, error='forbidden'), 403
     if isinstance(exc, BusinessInvalid):
         return jsonify(success=False, error='invalid_request'), 400
-    current_app.logger.warning('Business integration unavailable: %s', exc.code)
+    current_app.logger.warning('Business integration unavailable: %s (%s)', exc.code, exc.detalle)
     return jsonify(success=False, error='business_unavailable'), 503
 
 
@@ -395,3 +394,26 @@ def office_business_operations(publicacion_id):
     except ValueError:
         return jsonify(success=False, error='invalid_request'), 400
     return _negocio_lectura(publicacion_id, lambda owner, pid: business_client.operaciones(owner, pid, **filtros))
+
+
+@office_bp.get('/api/oficina/negocios/<int:publicacion_id>/salas/<sala>')
+def office_business_room(publicacion_id, sala):
+    """Datos reales de una sala (o `resumen` para la carga inicial), por fuente.
+
+    Cada servicio valida por su cuenta que el negocio pertenece al propietario de la sesión.
+    """
+    owner, failure = _business_owner()
+    if failure:
+        return failure
+    if publicacion_id <= 0 or sala not in operacion_diaria.FUENTES:
+        return jsonify(success=False, error='negocio_no_encontrado'), 404
+
+    def registrar(fuente, exc):
+        current_app.logger.warning('Operación diaria: %s no disponible: %s (%s)', fuente, exc.code, exc.detalle)
+
+    try:
+        fuentes = operacion_diaria.consultar(sala, owner, publicacion_id, registrar)
+    except BusinessError as exc:
+        return _business_error(exc)
+    disponible = any(f['estado'] != 'error' for f in fuentes.values())
+    return jsonify(success=disponible, publicacion_id=publicacion_id, sala=sala, fuentes=fuentes), 200 if disponible else 503

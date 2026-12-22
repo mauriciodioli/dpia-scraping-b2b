@@ -16,6 +16,7 @@ BUSINESS_TYPES = {
     'call_center': 'Call center',
     'tienda': 'Tienda o comercio',
     'servicios': 'Servicios profesionales',
+    'negocio': 'Negocio con catálogo',
 }
 
 ROLES = {
@@ -28,6 +29,9 @@ ROLES = {
     'agenda': {'label': 'Agenda', 'color': '#f08a3c', 'desc': 'Coordina turnos y citas.'},
     'diseno': {'label': 'Diseño', 'color': '#e5527a', 'desc': 'Cuida el micrositio: lo muestra y abre el editor.'},
     'gerencia': {'label': 'Gerencia', 'color': '#17132e', 'desc': 'Pizarra con los números del día.'},
+    'compras': {'label': 'Compras', 'color': '#148571', 'desc': 'Sigue insumos, proveedores y precios.'},
+    'presupuestos': {'label': 'Presupuestos', 'color': '#cb6244', 'desc': 'Muestra las proyecciones comerciales guardadas.'},
+    'marketing': {'label': 'Marketing', 'color': '#c2489b', 'desc': 'Reúne las promociones y los contenidos publicados.'},
 }
 
 SKILLS = {
@@ -64,6 +68,16 @@ PRESETS = {
         {'key': 'agenda', 'name': 'Agenda', 'role': 'agenda', 'skills': ['agendar']},
         {'key': 'cobranzas', 'name': 'Cobros', 'role': 'cobranzas', 'skills': ['link_pago']},
         {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': ['reporte_diario']},
+    ],
+    # Punto de partida de un negocio real: una sala por área que ya tiene datos en Business o Bot421.
+    'negocio': [
+        {'key': 'recepcion', 'name': 'Recepción', 'role': 'recepcion', 'skills': ['atender_whatsapp', 'responder_faq']},
+        {'key': 'gerencia', 'name': 'Gerencia', 'role': 'gerencia', 'skills': ['reporte_diario']},
+        {'key': 'presupuestos', 'name': 'Presupuestos', 'role': 'presupuestos', 'skills': []},
+        {'key': 'ventas', 'name': 'Ventas', 'role': 'ventas', 'skills': ['tomar_pedidos', 'link_pago']},
+        {'key': 'diseno', 'name': 'Diseño', 'role': 'diseno', 'skills': ['editar_micrositio']},
+        {'key': 'marketing', 'name': 'Marketing', 'role': 'marketing', 'skills': []},
+        {'key': 'compras', 'name': 'Compras', 'role': 'compras', 'skills': []},
     ],
 }
 
@@ -160,7 +174,8 @@ class OfficeStore:
         with get_db_session() as session:
             row = session.get(OfficeLayout, (user_id, pid))
             if row is None:
-                return default_layout()
+                # Un negocio sin oficina guardada recibe una propuesta propia (saved=False), nunca la de otro.
+                return default_layout('negocio' if pid else 'call_center')
             return {'business_type': row.business_type, 'rooms': row.rooms, 'revision': row.revision, 'saved': True}
 
     def save(self, user_id, layout, expected_revision, publicacion_id=0):

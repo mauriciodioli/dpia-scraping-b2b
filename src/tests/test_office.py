@@ -58,7 +58,7 @@ def layout(**changes):
 def test_page_and_catalog_are_public(client):
     assert client.get('/oficina').status_code == 200
     data = client.get('/api/oficina/catalogo').get_json()
-    assert set(data['presets']) == {'call_center', 'tienda', 'servicios'}
+    assert set(data['presets']) == {'call_center', 'tienda', 'servicios', 'negocio'}
     assert 'link_pago' in data['skills'] and data['limits']['rooms'] == 8
 
 
