@@ -1,0 +1,68 @@
+name: Shared DB session guard
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  db-session-guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check changed Python files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import ast
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          base = os.environ.get("BASE_SHA", "")
+          head = os.environ.get("HEAD_SHA", "")
+          if not base or not head:
+              print("ERROR: pull request SHAs unavailable; refusing to skip check.")
+              sys.exit(1)
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "--diff-filter=ACMR", base, head, "--", "*.py"],
+              text=True,
+          ).splitlines()
+          failures = []
+          for filename in changed:
+              path = pathlib.Path(filename)
+              if not path.is_file() or path.name == "db_session.py" and "utils" in path.parts:
+                  continue
+              try:
+                  tree = ast.parse(path.read_text(encoding="utf-8"), filename=filename)
+              except (SyntaxError, UnicodeError) as exc:
+                  failures.append(f"{filename}: cannot parse: {exc}")
+                  continue
+              for node in ast.walk(tree):
+                  if not isinstance(node, ast.Call):
+                      continue
+                  f = node.func
+                  if isinstance(f, ast.Name) and f.id in {
+                      "create_engine", "sessionmaker", "scoped_session", "Session",
+                      "create_async_engine", "async_sessionmaker", "text",
+                  }:
+                      failures.append(f"{filename}:{node.lineno}: forbidden database API {f.id}()")
+                  elif isinstance(f, ast.Attribute):
+                      if f.attr in {"commit", "rollback", "connect", "begin", "raw_connection"}:
+                          failures.append(f"{filename}:{node.lineno}: forbidden direct .{f.attr}()")
+                      if f.attr in {"execute", "executemany"} and isinstance(f.value, ast.Attribute) and f.value.attr == "session":
+                          failures.append(f"{filename}:{node.lineno}: forbidden direct db.session.{f.attr}()")
+                      if f.attr == "session" and isinstance(f.value, ast.Name) and f.value.id in {"db", "database"}:
+                          failures.append(f"{filename}:{node.lineno}: forbidden db.session()")
+              for node in ast.walk(tree):
+                  if isinstance(node, ast.Attribute) and node.attr == "session" and isinstance(node.value, ast.Name) and node.value.id in {"db", "database"}:
+                      failures.append(f"{filename}:{node.lineno}: forbidden db.session")
+          if failures:
+              print("DB session guard failed:\n" + "\n".join(sorted(set(failures))))
+              sys.exit(1)
+          print(f"DB session guard passed ({len(changed)} changed Python files).")
+          PY
