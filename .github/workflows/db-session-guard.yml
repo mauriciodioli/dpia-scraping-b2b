@@ -5,4 +5,4 @@ permissions:
   contents: read
 jobs:
   db-session-guard:
-    uses: mauriciodioli/dpia-scraping-b2b/.github/workflows/shared-db-session-guard.yml@master
+    uses: ./.github/workflows/shared-db-session-guard.yml
