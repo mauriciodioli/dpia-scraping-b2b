@@ -12,9 +12,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from services import business_client, operacion_diaria
 from services.business_client import BusinessError, BusinessForbidden, BusinessInvalid, BusinessNotFound
 from services.office import OfficeError, OfficeStore, catalog, validate_layout
+from utils.db_session import get_db_session
 
 office_bp = Blueprint('office', __name__)
 EVENTS_PATH = '/api/oficina/interno/eventos'
+SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 
 
 def _store():
@@ -153,6 +155,21 @@ def office_internal_event():
     return jsonify(success=True, id=event_id), 201
 
 
+def _slug_del_negocio(session, publicacion_id, user_id):
+    """(existe, slug) de una publicación del usuario. Ajena e inexistente dan el mismo resultado."""
+    from sqlalchemy import inspect
+    from model.publicaciones.micrositio_perfil import MicrositioPerfil
+    from model.publicaciones.publicaciones import Publicacion
+
+    propia = session.query(Publicacion.id).filter(Publicacion.id == publicacion_id, Publicacion.user_id == user_id).first()
+    if propia is None:
+        return False, None
+    if not inspect(session.connection()).has_table(MicrositioPerfil.__tablename__):
+        return True, None
+    slug = session.query(MicrositioPerfil.slug).filter(MicrositioPerfil.publicacion_id == publicacion_id).scalar()
+    return True, slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
+
+
 @office_bp.get('/api/oficina/micrositio')
 def office_microsite():
     """Datos para la sala de Diseño: el micrositio del dueño en Bot 421.
@@ -160,11 +177,6 @@ def office_microsite():
     Devuelve la vista embebible (sin sesión, la que Bot 421 permite mostrar en
     un iframe), el editor y el sitio público. Solo para publicaciones del usuario.
     """
-    import re
-    from sqlalchemy import inspect, text
-    from model.publicaciones.publicaciones import Publicacion
-    from utils.db import db
-
     user_id = _user_id()
     if user_id is None:
         return jsonify(success=False, error='session_required'), 401
@@ -174,17 +186,14 @@ def office_microsite():
     publication_id = int(raw)
     base = current_app.config.get('BOT421_PUBLIC_URL', 'https://dpia.site').rstrip('/')
     try:
-        publication = db.session.get(Publicacion, publication_id)
-        if publication is None or publication.user_id != user_id:
-            return jsonify(success=False, error='publication_not_found'), 404
-        slug = None
-        if inspect(db.session.connection()).has_table('micrositio_perfil'):
-            slug = db.session.execute(text('SELECT slug FROM micrositio_perfil WHERE publicacion_id = :pid'),
-                                      {'pid': publication_id}).scalar()
+        with get_db_session() as session:
+            propia, slug = _slug_del_negocio(session, publication_id, user_id)
     except SQLAlchemyError:
         current_app.logger.exception('office microsite lookup failed')
         return jsonify(success=False, error='microsite_unavailable'), 503
-    if isinstance(slug, str) and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug):
+    if not propia:
+        return jsonify(success=False, error='publication_not_found'), 404
+    if slug:
         return jsonify(success=True, publication_id=publication_id, slug=slug,
                        embed_url=f'{base}/p/{slug}?embed=1', editor_url=f'{base}/p/{slug}/administrar',
                        public_url=f'{base}/p/{slug}')
@@ -203,12 +212,9 @@ def office_visitas():
     navegando su panel, bots, tráfico sospechoso y respuestas con error. Es una
     foto de actividad reciente, no una cuenta de presencia en vivo al segundo.
     """
-    import re
     from datetime import datetime, timedelta
     from model.logs import Logs
-    from model.publicaciones.publicaciones import Publicacion
-    from sqlalchemy import inspect, or_, text
-    from utils.db import db
+    from sqlalchemy import or_
 
     user_id = _user_id()
     if user_id is None:
@@ -219,23 +225,19 @@ def office_visitas():
     publication_id = int(raw)
     window_minutes = 5
     try:
-        publication = db.session.get(Publicacion, publication_id)
-        if publication is None or publication.user_id != user_id:
-            return jsonify(success=False, error='publication_not_found'), 404
-        slug = None
-        if inspect(db.session.connection()).has_table('micrositio_perfil'):
-            slug = db.session.execute(text('SELECT slug FROM micrositio_perfil WHERE publicacion_id = :pid'),
-                                      {'pid': publication_id}).scalar()
-        if not (isinstance(slug, str) and re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug)):
-            slug = None
-        cutoff = datetime.utcnow() - timedelta(minutes=window_minutes)
-        pid = str(publication_id)
-        like_terms = ['/' + pid, '/publicacion/' + pid, '/catalogo/' + pid]
-        if slug:
-            like_terms.append('/p/' + slug)
-        rows = (db.session.query(Logs.ip, Logs.path, Logs.user_id, Logs.es_bot, Logs.trafico_sospechoso, Logs.status_code)
-                .filter(Logs.fecha_log >= cutoff, or_(*[Logs.path.like(term + '%') for term in like_terms]))
-                .limit(2000).all())
+        with get_db_session() as session:
+            propia, slug = _slug_del_negocio(session, publication_id, user_id)
+            if not propia:
+                return jsonify(success=False, error='publication_not_found'), 404
+            cutoff = datetime.utcnow() - timedelta(minutes=window_minutes)
+            pid = str(publication_id)
+            like_terms = ['/' + pid, '/publicacion/' + pid, '/catalogo/' + pid]
+            if slug:
+                like_terms.append('/p/' + slug)
+            # Columnas sueltas, no objetos ORM: se pueden recorrer después de cerrar la sesión.
+            rows = (session.query(Logs.ip, Logs.path, Logs.user_id, Logs.es_bot, Logs.trafico_sospechoso, Logs.status_code)
+                    .filter(Logs.fecha_log >= cutoff, or_(*[Logs.path.like(term + '%') for term in like_terms]))
+                    .limit(2000).all())
         layouts = r'(?:layout_dpi|vista-publica|layout_home|layout_detalle_productos|layout)'
         parts = [r'^/(?:publicacion/)?' + pid + r'(?:/' + layouts + r'(?:/\d+)?)?/?$',
                  r'^/catalogo/' + pid + r'/item/[1-9]\d*/?$']
@@ -342,6 +344,10 @@ def office_businesses():
     return jsonify(success=True, negocios=data.get('negocios', []))
 
 
+def _registrar_falla(fuente, exc):
+    current_app.logger.warning('Operación diaria: %s: %s (%s)', fuente, exc.code, exc.detalle)
+
+
 def _negocio_lectura(publicacion_id, leer):
     owner, failure = _business_owner()
     if failure:
@@ -350,6 +356,7 @@ def _negocio_lectura(publicacion_id, leer):
         return jsonify(success=False, error='negocio_no_encontrado'), 404
     try:
         _negocio_autorizado(owner, publicacion_id)
+        operacion_diaria.comprobar_acceso(['bot421'], owner, publicacion_id, _registrar_falla)
         return jsonify(success=True, **leer(owner, publicacion_id))
     except BusinessError as exc:
         return _business_error(exc)
@@ -408,11 +415,8 @@ def office_business_room(publicacion_id, sala):
     if publicacion_id <= 0 or sala not in operacion_diaria.FUENTES:
         return jsonify(success=False, error='negocio_no_encontrado'), 404
 
-    def registrar(fuente, exc):
-        current_app.logger.warning('Operación diaria: %s no disponible: %s (%s)', fuente, exc.code, exc.detalle)
-
     try:
-        fuentes = operacion_diaria.consultar(sala, owner, publicacion_id, registrar)
+        fuentes = operacion_diaria.consultar(sala, owner, publicacion_id, _registrar_falla)
     except BusinessError as exc:
         return _business_error(exc)
     disponible = any(f['estado'] != 'error' for f in fuentes.values())

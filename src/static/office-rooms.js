@@ -53,7 +53,7 @@ window.createOfficeRooms = function ({ el }) {
       caja.append(el('strong', null, a.titulo || 'Alerta'), el('p', null, a.mensaje || ''),
         el('small', null, (a.gravedad || 'sin gravedad') + ' · detectada ' + fecha(a.ultima_deteccion, true)));
       return caja;
-    }), ...mas(datos.hay_mas)];
+    }), ...(datos.hay_mas ? [nota('Mostramos ' + datos.items.length + ' de ' + datos.total + ' alertas abiertas.')] : [])];
   }
   function escenarios(p) {
     return [nota('Proyección mensual guardada el ' + fecha(p.creado_en) + '. No son ventas ni ganancias obtenidas.'),
@@ -193,7 +193,7 @@ window.createOfficeRooms = function ({ el }) {
     const cobrado = s && s.cobros.disponible ? s.cobros.confirmados : null;
     return [
       ['Productos publicados', b && String(b.productos.publicados), b && b.productos.total !== b.productos.publicados ? 'de ' + b.productos.total + ' cargados' : ''],
-      ['Alertas abiertas', b && String(b.alertas_abiertas.cantidad) + (b.alertas_abiertas.hay_mas ? '+' : ''), ''],
+      ['Alertas abiertas', b && String(b.alertas_abiertas.cantidad), ''],
       ['Pedidos pendientes', pendientes && String(pendientes.reduce((n, p) => n + p.cantidad, 0)), pendientes ? suma(pendientes, 'importe') : ''],
       ['Pagos acreditados', cobrado && String(cobrado.reduce((n, p) => n + p.cantidad, 0)), cobrado ? suma(cobrado, 'importe') : ''],
       ['Consultas nuevas', s && String(s.consultas.nuevas), s ? 'de ' + s.consultas.total + ' recibidas' : ''],

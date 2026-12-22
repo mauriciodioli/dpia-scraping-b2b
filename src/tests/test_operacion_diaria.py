@@ -8,6 +8,8 @@ import requests
 from flask import Flask
 
 from routes.office_routes import office_bp
+from model.office import _READY
+from services.operacion_diaria import FUENTES
 from services.office import OfficeStore, default_layout
 from utils.db import db
 
@@ -38,6 +40,8 @@ def servicios(monkeypatch):
             raise falla
         if falla:
             return Respuesta(falla, {'error': 'x'})
+        if partes.path.endswith('/negocios'):
+            return Respuesta(200, {'owner_id': USER, 'negocios': [{'publicacion_id': PID}, {'publicacion_id': OTRO}]})
         pid = int(partes.path.split('/negocios/')[1].split('/')[0])
         if pid == AJENO:
             return Respuesta(404, {'error': 'not_found'})
@@ -58,6 +62,8 @@ def client(tmp_path):
                       SQLALCHEMY_DATABASE_URI='sqlite:///' + str(tmp_path / 'o.sqlite'))
     db.init_app(app)
     app.register_blueprint(office_bp)
+    # El registro de tablas creadas usa id(motor), que Python puede repetir entre pruebas.
+    _READY.clear()
     with app.app_context():
         client = app.test_client()
         with client.session_transaction() as s:
@@ -80,7 +86,7 @@ def test_ventas_combina_catalogo_de_business_y_pedidos_de_bot421(client, servici
 
 def test_firma_de_bot421_cubre_metodo_ruta_y_propietario(client, servicios):
     sala(client, 'diseno')
-    _, ruta, h = servicios['llamadas'][0]
+    ruta, h = next((r, h) for fuente, r, h in servicios['llamadas'] if fuente == 'bot421')
     cadena = '\n'.join(('GET', ruta, h['X-DPIA-Timestamp'], h['X-DPIA-Request-ID'])).encode() + b'\n'
     assert h['X-DPIA-Signature'] == hmac.new(SECRETO_BOT.encode(), cadena, hashlib.sha256).hexdigest()
 
@@ -103,6 +109,39 @@ def test_todas_las_fuentes_caidas_responden_503(client, servicios):
 def test_respuesta_de_otro_negocio_o_contrato_se_descarta(client, servicios, alterar):
     servicios['alterar'] = alterar
     assert sala(client, 'compras').status_code == 503
+
+
+@pytest.mark.parametrize('sala_pedida', sorted(FUENTES))
+@pytest.mark.parametrize('rechaza', ['business', 'bot421'])
+@pytest.mark.parametrize('codigo', [403, 404])
+def test_un_rechazo_descarta_el_200_de_la_otra_fuente(client, servicios, sala_pedida, rechaza, codigo):
+    servicios[rechaza] = codigo
+    response = sala(client, sala_pedida)
+    body = response.get_json()
+    assert response.status_code == codigo and body['success'] is False
+    # Ni los datos ni el nombre de la fuente que sí respondió.
+    assert set(body) == {'success', 'error'}
+
+
+@pytest.mark.parametrize('codigo', [403, 404])
+@pytest.mark.parametrize('rechaza, caida', [('business', 'bot421'), ('bot421', 'business')])
+def test_un_rechazo_prevalece_sobre_una_caida(client, servicios, codigo, rechaza, caida):
+    servicios[rechaza], servicios[caida] = codigo, requests.ConnectionError()
+    response = sala(client, 'ventas')
+    assert response.status_code == codigo and 'fuentes' not in response.get_json()
+
+
+@pytest.mark.parametrize('primero, segundo, esperado', [(403, 404, 403), (404, 403, 404), (403, 403, 403), (404, 404, 404)])
+def test_rechazos_distintos_nunca_devuelven_datos(client, servicios, primero, segundo, esperado):
+    servicios['business'], servicios['bot421'] = primero, segundo
+    response = sala(client, 'ventas')
+    assert response.status_code == esperado and 'fuentes' not in response.get_json()
+
+
+def test_tras_un_rechazo_no_se_consulta_la_otra_fuente(client, servicios):
+    servicios['business'] = 404
+    sala(client, 'ventas')
+    assert [fuente for fuente, _, _ in servicios['llamadas']] == ['business']
 
 
 def test_negocio_ajeno_y_sala_desconocida_responden_404(client, servicios):
@@ -136,3 +175,17 @@ def test_negocio_sin_oficina_recibe_propuesta_propia_y_no_la_historica(client):
     assert propuesta['saved'] is False and propuesta['business_type'] == 'negocio'
     assert [r['key'] for r in propuesta['rooms']] == ['recepcion', 'gerencia', 'presupuestos', 'ventas', 'diseno', 'marketing', 'compras']
     assert store.get(USER)['business_type'] == 'call_center' and store.get(USER)['saved'] is True
+
+
+@pytest.mark.parametrize('ruta', ['capacidades', 'alertas', 'operaciones'])
+@pytest.mark.parametrize('codigo', [403, 404])
+def test_las_lecturas_de_business_tambien_respetan_el_rechazo_de_bot421(client, servicios, ruta, codigo):
+    servicios['bot421'] = codigo
+    response = client.get(f'/api/oficina/negocios/{PID}/{ruta}')
+    assert response.status_code == codigo and set(response.get_json()) == {'success', 'error'}
+
+
+def test_bot421_caido_no_bloquea_una_sala_que_es_solo_de_business(client, servicios):
+    servicios['bot421'] = requests.ConnectionError()
+    response = sala(client, 'compras')
+    assert response.status_code == 200 and set(response.get_json()['fuentes']) == {'business'}

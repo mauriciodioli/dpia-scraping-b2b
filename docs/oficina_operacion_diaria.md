@@ -12,12 +12,24 @@ El navegador solo habla con B2B. B2B consulta a cada servicio desde el servidor,
 | Marketing | | Publicación, promociones y contenidos |
 | Recepción | | Consultas, conversaciones, contactos y canales |
 
-`GET /api/oficina/negocios/<publicacion_id>/salas/<sala>` (o `resumen`) devuelve `fuentes`, con `estado` `disponible`, `vacio` o `error` por servicio. Si falla uno, el otro se muestra igual. Si fallan todos responde 503.
+`GET /api/oficina/negocios/<publicacion_id>/salas/<sala>` (o `resumen`) devuelve `fuentes`, con `estado` `disponible`, `vacio` o `error` por servicio. Si uno no responde, el otro se muestra igual. Si fallan todos responde 503.
+
+La autorización no es parcial. En cada sala se pregunta a los dos servicios, aunque uno no aporte datos. Si cualquiera contesta 403 o 404, la respuesta es ese código, sin datos ni nombres de fuentes, y el navegador borra lo que mostraba de ese negocio.
+
+| Business | Bot421 | Resultado |
+|---|---|---|
+| 200 | 200 | Datos de ambos |
+| 200 | caído | Datos de Business y «No disponible» para Bot421 |
+| 200 | 403 o 404 | 403 o 404, sin datos |
+| caído | 403 o 404 | 403 o 404, sin datos |
+| caído | caído | 503 |
+
+El orden inverso se comporta igual. Un servicio caído no autoriza ni rechaza.
 
 ## Contratos
 
 - Business: sección «Contrato interno Business → B2B» de `BUSINESS.md` en `dpia-business`. Versión `b2b.v1`.
-- Bot421: `GET /api/internal/b2b/v1/negocios/<publicacion_id>/<area>?owner_id=`, con áreas `resumen`, `ventas`, `diseno`, `marketing` y `recepcion`. Versión `bot421-b2b.v1`. Firma HMAC-SHA256 de `GET`, ruta con consulta, `X-DPIA-Timestamp`, `X-DPIA-Request-ID` y cuerpo vacío, separados por saltos de línea.
+- Bot421: `GET /api/internal/b2b/v1/negocios/<publicacion_id>/<area>?owner_id=`, con áreas `acceso` (solo autorización), `resumen`, `ventas`, `diseno`, `marketing` y `recepcion`. Versión `bot421-b2b.v1`. Firma HMAC-SHA256 de `GET`, ruta con consulta, `X-DPIA-Timestamp`, `X-DPIA-Request-ID` y cuerpo vacío, separados por saltos de línea.
 
 B2B descarta toda respuesta cuyo contrato, `owner_id` o `publicacion_id` no sea el pedido.
 

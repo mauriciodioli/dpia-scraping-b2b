@@ -265,3 +265,36 @@ def test_sales_schedule(client):
     assert client.get(url).get_json()['boxes'][0]['schedule'] == schedule
     assert client.patch(url, json=dict(box, schedule=None), headers=headers).status_code == 200
     assert 'schedule' not in client.get(url).get_json()['boxes'][0]
+
+
+def test_office_routes_use_only_the_session_manager_and_the_orm():
+    """Micrositio, visitas y el resto de las rutas: sin db.session, sin SQL crudo y sin conexiones propias."""
+    import ast
+    from pathlib import Path
+
+    for name in ('routes/office_routes.py', 'services/operacion_diaria.py', 'services/bot421_client.py',
+                 'services/business_client.py', 'model/publicaciones/micrositio_perfil.py'):
+        tree = ast.parse((Path(__file__).resolve().parents[1] / name).read_text(encoding='utf-8'))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'db':
+                assert node.attr not in ('session', 'engine'), f'{name}:{node.lineno}'
+            if isinstance(node, ast.Call):
+                called = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, 'attr', '')
+                assert called not in ('text', 'table', 'column', 'create_engine', 'raw_connection'), f'{name}:{node.lineno}'
+
+
+def test_microsite_and_visits_report_failures_and_release_connections(client, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+    from routes import office_routes
+
+    login(client)
+
+    def broken(*_args):
+        raise OperationalError('SELECT', {}, Exception('conexión rota'))
+
+    monkeypatch.setattr(office_routes, '_slug_del_negocio', broken)
+    for path, error in (('micrositio', 'microsite_unavailable'), ('visitas', 'visitas_no_disponibles')):
+        response = client.get(f'/api/oficina/{path}?publicacion_id=1521')
+        # Una falla nunca se informa como «0 visitas».
+        assert response.status_code == 503 and response.get_json() == {'success': False, 'error': error}
+    assert db.engine.pool.checkedout() == 0

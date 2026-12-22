@@ -36,7 +36,7 @@ def office_html():
     return client.get('/oficina').get_data(as_text=True), client.get('/api/oficina/catalogo').get_data(as_text=True)
 
 
-def run(scenario, business='ok', slow=False):
+def run(scenario, business='ok', slow=False, rejected=None):
     import time
 
     def page_wait():
@@ -84,10 +84,12 @@ def run(scenario, business='ok', slow=False):
             pid = int(url.split('/api/oficina/negocios/')[1].split('/')[0])
             seen.append(('negocio', pid))
             datos = DATOS[pid]
+            if '/salas/' in url and rejected and rejected.get('status'):
+                return route.fulfill(status=rejected['status'], content_type='application/json', body='{"success":false,"error":"negocio_no_encontrado"}')
             if '/salas/' in url:
                 fuentes = {'business': {'estado': 'disponible', 'monedas': ['MXN'], 'datos': {
                     'productos': {'total': pid, 'publicados': pid}, 'recursos_activos': 0,
-                    'alertas_abiertas': {'cantidad': 0, 'hay_mas': False}}}, 'bot421': {'estado': 'error', 'error': 'bot421_unavailable'}}
+                    'alertas_abiertas': {'cantidad': 0}}}, 'bot421': {'estado': 'error', 'error': 'bot421_unavailable'}}
                 return route.fulfill(content_type='application/json', body=json.dumps(
                     {'success': True, 'publicacion_id': pid, 'fuentes': fuentes}))
             if url.endswith('/capacidades'):
@@ -158,6 +160,31 @@ def switching_quickly_discards_the_previous_office(page, seen):
     expect(page.locator('#bizIndicators')).to_be_hidden()
     page.reload()
     expect(page.locator('#businessSelect')).to_have_value('102')
+
+
+def test_a_rejected_business_clears_everything_already_shown():
+    from playwright.sync_api import expect
+    rejected = {}
+
+    def scenario(page, seen):
+        page.locator('#businessSelect').select_option('101')
+        expect(page.locator('#bizIndicators')).to_contain_text('101')
+        expect(page.locator('#bizAlerts')).to_contain_text('Stock bajo Taller Norte')
+        for status in (404, 403):
+            rejected['status'] = status
+            page.locator('#businessSelect').select_option('102')
+            page.locator('#businessSelect').select_option('101')
+            expect(page.locator('#businessStatus')).to_contain_text('no está disponible para tu cuenta')
+            page.wait_for_timeout(500)
+            expect(page.locator('#bizIndicators')).to_be_hidden()
+            expect(page.locator('#businessData')).to_be_hidden()
+            expect(page.locator('#businessSave')).to_be_hidden()
+            assert 'Stock bajo Taller Norte' not in page.locator('body').inner_html()
+        rejected.clear()
+        page.locator('#businessRetry').click()
+        expect(page.locator('#bizIndicators')).to_contain_text('101')
+
+    run(scenario, rejected=rejected)
 
 
 def test_switching_quickly_discards_the_previous_office():
