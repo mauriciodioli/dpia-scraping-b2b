@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from flask import Blueprint, current_app, jsonify, render_template, request, session
+from flask import Blueprint, current_app, g, jsonify, render_template, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
 from services import business_client, operacion_diaria, presupuesto_agents
@@ -463,13 +463,20 @@ def _cotizar(publicacion_id):
     return negocio, business_client.cotizacion(owner, publicacion_id, items)['datos'], body
 
 
-def _presupuestar(accion):
-    """Sesión, origen y traducción de errores comunes a todo lo que hace la sala Presupuestos."""
-    if _user_id() is None:
-        return jsonify(success=False, error='session_required'), 401
-    if not _same_origin_action('quote'):
-        return jsonify(success=False, error='forbidden'), 403
+def _presupuestar(accion, desde_business=False):
+    """Sesión, origen y traducción de errores comunes a todo lo que hace la sala Presupuestos.
+
+    Con `desde_business` también vale un pedido firmado por Business en nombre del propietario, en vez de la sesión.
+    """
     try:
+        if desde_business and 'X-DPIA-Signature' in request.headers:
+            g.propietario_business = business_client.pedido_de_business(request)
+            if g.propietario_business is None:
+                return jsonify(success=False, error='invalid_signature'), 401
+        elif _user_id() is None:
+            return jsonify(success=False, error='session_required'), 401
+        elif not _same_origin_action('quote'):
+            return jsonify(success=False, error='forbidden'), 403
         return accion()
     except AsistenteError as exc:
         return jsonify(success=False, error='assistant_unavailable', mensaje=str(exc)), exc.status
@@ -492,7 +499,7 @@ def _cuerpo(publicacion_id, campos):
         raise OfficeError('Pedido inválido.', 400)
     if publicacion_id <= 0:
         raise BusinessNotFound('negocio_no_encontrado')
-    owner = _user_id()
+    owner = g.get('propietario_business') or _user_id()
     _negocio_autorizado(owner, publicacion_id)
     return owner, body
 
@@ -522,9 +529,11 @@ def office_quote_assistant(publicacion_id):
                 or not isinstance(f['cantidad'], str) or not CANTIDAD.fullmatch(f['cantidad']) for f in borrador)):
             raise OfficeError('Revisá las cantidades.', 400)
         datos = business_client.area(owner, publicacion_id, 'presupuestos')['datos']
-        return jsonify(success=True, draft_id=presupuesto_agents.pedir(
-            owner, publicacion_id, body['request_id'], pedido.strip(), borrador, datos)), 202
-    return _presupuestar(encargar)
+        draft_id, enviado = presupuesto_agents.pedir(owner, publicacion_id, body['request_id'], pedido.strip(), borrador, datos)
+        # Business necesita saber qué recibió Agents para no quitar lo que no llegó a ver.
+        extra = {'borrador': enviado} if g.get('propietario_business') else {}
+        return jsonify(success=True, draft_id=draft_id, **extra), 202
+    return _presupuestar(encargar, desde_business=True)
 
 
 @office_bp.post('/api/oficina/negocios/<int:publicacion_id>/asistente/estado')
@@ -534,7 +543,7 @@ def office_quote_assistant_status(publicacion_id):
         if not _es_uuid(body['draft_id']):
             raise OfficeError('Pedido inválido.', 400)
         return jsonify(success=True, **presupuesto_agents.estado(owner, publicacion_id, body['draft_id']))
-    return _presupuestar(consultar)
+    return _presupuestar(consultar, desde_business=True)
 
 
 def _es_uuid(valor):

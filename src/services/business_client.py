@@ -12,6 +12,7 @@ owner_id sale siempre de la sesión de DPIA B2B.
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from urllib.parse import urlencode, urlsplit
@@ -24,6 +25,7 @@ CONTRATO = 'b2b.v1'
 CONNECT_TIMEOUT = 3.05
 READ_TIMEOUT = 10
 MIN_SECRET_BYTES = 32
+SIGNATURE_WINDOW = 60
 LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
 
 
@@ -62,6 +64,25 @@ def firma(secret, path_and_query, stamp, nonce, body=b'', metodo='GET'):
     digest = hashlib.sha256(body).hexdigest()
     payload = '\n'.join(['v1', metodo, path_and_query, stamp, nonce, digest]).encode('utf-8')
     return hmac.new(secret, payload, hashlib.sha256).hexdigest()
+
+
+def pedido_de_business(peticion):
+    """owner_id de un pedido que firmó Business, o None si la firma no vale. Misma cadena y clave que en sentido contrario.
+
+    La firma cubre la ruta, owner_id y el cuerpo. Repetir un pedido no hace nada nuevo: Agents lo reconoce por su request_id.
+    """
+    stamp, nonce = peticion.headers.get('X-DPIA-Timestamp', ''), peticion.headers.get('X-DPIA-Nonce', '')
+    if (not re.fullmatch(r'[0-9]{10}', stamp) or abs(time.time() - int(stamp)) > SIGNATURE_WINDOW
+            or not re.fullmatch(r'[a-f0-9]{32}', nonce) or 'Origin' in peticion.headers
+            or not 0 < (peticion.content_length or 0) <= 20000):
+        return None
+    owner = re.fullmatch(rb'owner_id=([1-9][0-9]{0,9})', peticion.query_string)
+    if not owner:
+        return None
+    esperada = firma(_secret(), peticion.path + '?' + peticion.query_string.decode(), stamp, nonce,
+                     peticion.get_data(cache=True), peticion.method)
+    valida = hmac.compare_digest(esperada.encode(), peticion.headers.get('X-DPIA-Signature', '').encode())
+    return int(owner[1]) if valida else None
 
 
 def url_base(valor, codigo):
