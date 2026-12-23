@@ -181,3 +181,41 @@ def test_consulta_el_borrador_y_explica_los_errores(client, business, agents):  
     agents['respuesta'] = Respuesta(500, {'error': 'interno: secreto'})
     respuesta = pedir(client, {'draft_id': UID}, ruta='asistente/estado')
     assert respuesta.status_code == 503 and 'secreto' not in respuesta.get_json()['mensaje']
+
+
+def firmado(client, cuerpo, owner=USER, pid=PID, ruta='asistente', cambiar=None, **headers):  # noqa: F811
+    """Lo que manda Business: sin sesión ni origen de navegador."""
+    import time
+    from services.business_client import firma
+    camino = f'/api/oficina/negocios/{pid}/{ruta}?owner_id={owner}'
+    crudo, marca = json.dumps(cuerpo).encode(), str(int(time.time()) - headers.pop('atraso', 0))
+    clave = headers.pop('clave', client.application.config['DPIA_BUSINESS_HMAC_SECRET']).encode()
+    cabeceras = {'X-DPIA-Timestamp': marca, 'X-DPIA-Nonce': 'a' * 32, 'X-DPIA-Signature': firma(clave, camino, marca, 'a' * 32, crudo, 'POST')}
+    limpio = client.application.test_client()
+    return limpio.post((cambiar or (lambda x: x))(camino), data=crudo, content_type='application/json', headers={**cabeceras, **headers})
+
+
+def test_business_usa_el_mismo_asistente_con_su_firma(client, business, agents):  # noqa: F811
+    business['datos'] = CATALOGO
+    pedido = {'pedido': '3 docenas de pollo', 'borrador': [{'ref': 'p4', 'cantidad': '1'}, {'ref': 'p11', 'cantidad': '1'}], 'request_id': UID}
+    r = firmado(client, pedido)
+    assert r.status_code == 202 and r.get_json() == {'success': True, 'draft_id': UID, 'borrador': [{'ref': 'p4', 'cantidad': '1'}]}
+    assert (agents['enviado'][0]['owner_id'], agents['enviado'][0]['publicacion_id']) == (USER, PID)
+    agents['respuesta'] = Respuesta(200, {'estado': 'en_curso'})
+    assert firmado(client, {'draft_id': UID}, ruta='asistente/estado').get_json() == {'success': True, 'estado': 'en_curso'}
+    assert firmado(client, pedido, pid=999).status_code == 404  # Business dice qué negocios son de ese usuario.
+
+
+def test_una_firma_que_no_vale_no_entra_ni_con_sesion(client, business, agents):  # noqa: F811
+    pedido = {'draft_id': UID}
+    malos = [dict(clave='otra-clave-' * 5), dict(atraso=61), dict(atraso=-61), dict(Origin='https://s.dpia.site'),
+             dict(cambiar=lambda c: c.replace(f'owner_id={USER}', 'owner_id=999')), dict(cambiar=lambda c: c + '&owner_id=999'),
+             dict(cambiar=lambda c: c.replace(f'/{PID}/', '/999/'))]
+    assert [firmado(client, pedido, ruta='asistente/estado', **m).status_code for m in malos] == [401] * len(malos)
+    assert pedir(client, pedido, ruta='asistente/estado', headers={**HEADERS, 'X-DPIA-Signature': 'x'}).status_code == 401
+    # La firma abre solo el asistente, y sin firma sigue haciendo falta la sesión.
+    assert firmado(client, PEDIDO, ruta='cotizacion').status_code == 401
+    assert client.application.test_client().post(f'/api/oficina/negocios/{PID}/asistente', json={}, headers=HEADERS).status_code == 401
+    client.application.config['DPIA_BUSINESS_HMAC_SECRET'] = ''
+    assert firmado(client, pedido, ruta='asistente/estado', clave='x' * 40).status_code == 503
+    assert not agents['enviado']

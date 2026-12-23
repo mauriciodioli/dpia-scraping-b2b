@@ -89,13 +89,14 @@ def _enviar(payload):
 
 
 def pedir(owner, publicacion_id, request_id, pedido, borrador, datos):
+    """(número del pedido, lo que Agents recibió del borrador)."""
     productos = catalogo(datos, pedido, {fila['ref'] for fila in borrador})
     refs = {p['ref'] for p in productos}
+    borrador = [fila for fila in borrador if fila['ref'] in refs]
     respuesta = _enviar({'operation': 'quote_draft', 'owner_id': owner, 'publicacion_id': publicacion_id,
-                         'request_id': request_id, 'pedido': pedido, 'catalogo': productos,
-                         'borrador': [fila for fila in borrador if fila['ref'] in refs]})
+                         'request_id': request_id, 'pedido': pedido, 'catalogo': productos, 'borrador': borrador})
     try:
-        return str(UUID(respuesta['draft_id']))
+        return str(UUID(respuesta['draft_id'])), borrador
     except (KeyError, ValueError, TypeError, AttributeError):
         raise AsistenteError(NO_DISPONIBLE) from None
 
