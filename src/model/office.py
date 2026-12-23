@@ -1,6 +1,5 @@
 """Oficina IA: distribución de salas por usuario y eventos de actividad de sus agentes."""
 from datetime import datetime, timezone
-from weakref import WeakSet
 
 from sqlalchemy import JSON, BigInteger, DateTime, Integer, String
 
@@ -55,13 +54,13 @@ class SalesHours(db.Model):
     schedule = db.Column(JSON, nullable=False)
 
 
-_READY = WeakSet()  # Por motor vivo: un id() se reutiliza cuando el motor anterior ya no existe.
+_READY = set()
 
 
 def ensure_tables(engine=None):
     """Crea las tablas de la oficina si no existen (no toca otras tablas). Se verifica una vez por motor."""
     bind = engine or db.engine
-    marker = getattr(bind, 'engine', bind)
+    marker = id(getattr(bind, 'engine', bind))
     if marker in _READY:
         return
     OfficeLayout.__table__.create(bind=bind, checkfirst=True)
