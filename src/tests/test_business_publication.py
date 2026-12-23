@@ -608,5 +608,5 @@ def test_same_user_can_publish_twice_in_one_scope_without_reassigning_it(app):
     with app.app_context(), get_db_session() as session:
         assert session.query(Ambito_usuario).one().publicacion_id is None
         for pid in ids:
-            metadata = publicaciones._publication_metadata(session.get(Publicacion, pid))
+            metadata = publicaciones._publication_metadata(session, session.get(Publicacion, pid))
             assert (metadata['ambito'], metadata['categoria']) == ('servicios', 'reparación')

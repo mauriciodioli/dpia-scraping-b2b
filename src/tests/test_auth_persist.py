@@ -32,11 +32,11 @@ def test_retries_once_when_mysql_dropped_the_connection(app):
     real = auth._google_user
     calls = []
 
-    def flaky(info):
+    def flaky(session, info):
         calls.append(1)
         if len(calls) == 1:
             raise dropped_connection()
-        return real(info)
+        return real(session, info)
 
     with mock.patch.object(auth, '_google_user', side_effect=flaky):
         user = auth.persist_google_user(INFO)
@@ -44,7 +44,7 @@ def test_retries_once_when_mysql_dropped_the_connection(app):
 
 
 def test_reports_storage_error_after_second_failure(app, caplog):
-    with mock.patch.object(auth, '_google_user', side_effect=lambda info: (_ for _ in ()).throw(dropped_connection())):
+    with mock.patch.object(auth, '_google_user', side_effect=lambda session, info: (_ for _ in ()).throw(dropped_connection())):
         with pytest.raises(auth.AuthError) as exc:
             auth.persist_google_user(INFO)
     assert exc.value.status_code == 503

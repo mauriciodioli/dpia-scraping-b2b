@@ -12,8 +12,8 @@ from sqlalchemy import Table, Column, MetaData, Integer, String, Text, DateTime,
 from sqlalchemy.dialects.mysql import CHAR, insert
 from sqlalchemy.exc import IntegrityError
 from services.query_preparation import PreparationError
-from utils.db import db
 from utils.db_session import get_db_session
+from services.active_user import active_user
 from contextlib import nullcontext
 
 metadata = MetaData()
@@ -47,8 +47,8 @@ def topup_package(amount_cents):
 
 
 def self_topup_allowed(user_id):
-    user=db.session.get(Usuario,user_id)
-    return bool(user and user.activo and privileged_credit_role(user.roll))
+    user=active_user(user_id)
+    return bool(user and privileged_credit_role(user.roll))
 
 def privileged_credit_role(role):
     return str(role or '').strip().casefold() in {'administrador','admin','avanzado','advanced'}
@@ -75,9 +75,10 @@ def fingerprint(prepared):
 
 class MySQLScrapingQuota:
     def _engine(self):
-        if db.engine.dialect.name != 'mysql':
-            raise PreparationError('El contador requiere MySQL.', 503)
-        return db.engine
+        """Comprueba que el almacenamiento sea MySQL. No entrega el motor: las consultas van por el gestor."""
+        with get_db_session() as session:
+            if session.get_bind().dialect.name != 'mysql':
+                raise PreparationError('El contador requiere MySQL.', 503)
 
     def _lock(self, conn, user_id):
         stmt = insert(cupos).values(usuario_id=user_id, ejecuciones_habilitadas=6)

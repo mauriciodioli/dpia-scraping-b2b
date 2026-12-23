@@ -3,8 +3,8 @@ from flask import Blueprint, jsonify, request, session, current_app
 from sqlalchemy.exc import SQLAlchemyError
 from services.dpia_client import CatalogError
 from services.query_preparation import PreparationError, prepare_context, public_summary, build_private_prompt
-from utils.db import db
 from utils.db_session import get_db_session
+from services.active_user import active_user
 from services.scraping_quota import self_topup_allowed
 from services.result_generation import generate, sheet_rows
 
@@ -262,9 +262,7 @@ def query_history():
         return jsonify(success=False,error='Página inválida.'),400
     try:
         with get_db_session():
-            from model.usuario import Usuario
-            user=db.session.get(Usuario,session['user_id'])
-            if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
+            if not active_user(session['user_id']):return jsonify(success=False,error='Iniciá sesión.'),401
             return jsonify(success=True,**quota.history(session['user_id'],int(offset)))
     except PreparationError as exc:
         return jsonify(success=False,error=str(exc)),exc.status
@@ -286,10 +284,8 @@ def query_product_images(operation_id):
     if quota is None:return persistence_unavailable()
     try:
         if request.method=='GET':
-            from model.usuario import Usuario
             from services.base44_images import public_stage
-            user=db.session.get(Usuario,session['user_id'])
-            if not user or not user.activo:raise PreparationError('Iniciá sesión.',401)
+            if not active_user(session['user_id']):raise PreparationError('Iniciá sesión.',401)
             value=request.args.get('product_index','')
             if set(request.args)!={'product_index'} or not value.isdigit() or len(value)>8:
                 raise PreparationError('Seleccioná un producto válido.')
@@ -329,10 +325,8 @@ def image_tracking():
     if quota is None:return persistence_unavailable()
     try:
         import time
-        from model.usuario import Usuario
         from services.base44_images import public_stage
-        user=db.session.get(Usuario,session['user_id'])
-        if not user or not user.activo:raise PreparationError('Iniciá sesión.',401)
+        if not active_user(session['user_id']):raise PreparationError('Iniciá sesión.',401)
         tasks=quota.image_tasks(session['user_id'])
         tasks=[dict(operation_id=t['operation_id'],product_index=t['product_index'],product=t['product'],
                     stage=public_stage(t['stage'])) for t in tasks
@@ -391,23 +385,21 @@ def agent_response_history(job_id=None):
     user_id=session.get('user_id')
     if type(user_id) is not int:return jsonify(success=False,error='Iniciá sesión.'),401
     from services.agent_history import read_agent_history
-    from model.usuario import Usuario
     try:
-        with get_db_session():
-            user=db.session.get(Usuario,user_id)
-            if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
-            if set(request.args)-({'offset'} if job_id is None else set()):
-                raise PreparationError('Parámetros inválidos.')
-            offset=request.args.get('offset','0')
-            if not offset.isdecimal() or len(offset)>6:raise PreparationError('Página inválida.')
-            if job_id is not None:
-                from uuid import UUID
-                try:
-                    if str(UUID(job_id))!=job_id:raise ValueError()
-                except ValueError:raise PreparationError('Trabajo inválido.')
-            data=read_agent_history(user_id,offset=int(offset),job_id=job_id)
-            # Owner identity always comes from the authenticated session, never the browser.
-            return jsonify(success=True,**{k:v for k,v in data.items() if k not in ('owner_id','api_version')})
+        if not active_user(user_id):return jsonify(success=False,error='Iniciá sesión.'),401
+        if set(request.args)-({'offset'} if job_id is None else set()):
+            raise PreparationError('Parámetros inválidos.')
+        offset=request.args.get('offset','0')
+        if not offset.isdecimal() or len(offset)>6:raise PreparationError('Página inválida.')
+        if job_id is not None:
+            from uuid import UUID
+            try:
+                if str(UUID(job_id))!=job_id:raise ValueError()
+            except ValueError:raise PreparationError('Trabajo inválido.')
+        # Sin transacción abierta: esto llama a Agents por HTTP.
+        data=read_agent_history(user_id,offset=int(offset),job_id=job_id)
+        # Owner identity always comes from the authenticated session, never the browser.
+        return jsonify(success=True,**{k:v for k,v in data.items() if k not in ('owner_id','api_version')})
     except PreparationError as exc:return jsonify(success=False,error=str(exc)),exc.status
     except SQLAlchemyError:
         return jsonify(success=False,error='No se pudo verificar el acceso al historial.'),503
@@ -425,13 +417,11 @@ def agent_result_interaction(job_id):
     from urllib.parse import urlsplit
     from uuid import UUID
     from services.agent_history import read_agent_history
-    from model.usuario import Usuario
     owner=session.get('user_id')
     if type(owner) is not int:return jsonify(success=False,error='Iniciá sesión.'),401
     try:
-        with get_db_session():
-            if str(UUID(job_id))!=job_id:raise ValueError()
-            if request.args:raise ValueError()
+        if str(UUID(job_id))!=job_id:raise ValueError()
+        if request.args:raise ValueError()
     except (ValueError,TypeError):return jsonify(success=False,error='Trabajo inválido.'),400
     if request.method!='GET':
         origin=request.headers.get('Origin')
@@ -441,8 +431,7 @@ def agent_result_interaction(job_id):
             return jsonify(success=False,error='Solicitud no autorizada.'),403
         if not request.is_json or (request.content_length or 0)>65536 or len(request.get_data(cache=True))>65536:return jsonify(success=False,error='Solicitud inválida.'),400
     try:
-        user=db.session.get(Usuario,owner)
-        if not user or not user.activo:return jsonify(success=False,error='Iniciá sesión.'),401
+        if not active_user(owner):return jsonify(success=False,error='Iniciá sesión.'),401
         body=request.get_json(silent=True) if request.method!='GET' else {}
         if not isinstance(body,dict):raise PreparationError('Solicitud inválida.')
         if request.path.endswith('/revision'):

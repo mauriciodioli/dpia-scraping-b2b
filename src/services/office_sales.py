@@ -15,7 +15,7 @@ from utils.db_session import get_db_session
 def create_box(owner, body, publicacion_id=0):
     """Crea un box. El gestor confirma o revierte; un vendedor repetido en el punto responde 409."""
     pid = _publicacion(publicacion_id)
-    ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
+    ensure_tables()  # DDL en su propia transacción, antes de abrir la de trabajo
     try:
         with get_db_session() as session:
             return _create_box(session, owner, body, pid)
@@ -65,7 +65,7 @@ def validate_schedule(schedule):
 def rename_box(owner, body, publicacion_id=0):
     """Renombra un box y guarda su horario. Todo ocurre en una transacción del gestor."""
     pid = _publicacion(publicacion_id)
-    ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
+    ensure_tables()  # DDL en su propia transacción, antes de abrir la de trabajo
     try:
         with get_db_session() as session:
             return _rename_box(session, owner, body, pid)
@@ -99,7 +99,7 @@ def _rename_box(session, owner, body, pid):
 def daily_sales(owner, zone, key=None, before=None, publicacion_id=0):
     """Resumen del día en una sola lectura consistente; la sesión la abre y cierra el gestor."""
     pid = _publicacion(publicacion_id)
-    ensure_tables()  # DDL con el motor, antes de abrir la transacción del gestor
+    ensure_tables()  # DDL en su propia transacción, antes de abrir la de trabajo
     with get_db_session() as session:
         return _daily_sales(session, owner, zone, key=key, before=before, pid=pid)
 

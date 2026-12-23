@@ -10,7 +10,6 @@ from model.usuario import Usuario
 from services.locations import cities_for_country, city_key
 from services.dpia_client import DPIAClient, catalog_filters
 from services.query_preparation import PreparationError, COUNTRIES
-from utils.db import db
 from utils.db_session import get_db_session
 from services.task_names import task_name, validate_task_name
 from services.task_name_backfill import fill_missing_v1_names
@@ -168,11 +167,6 @@ class AgentConfigurationStore:
                 presupuesto_puntos_periodo=points, configuracion=config, version_config=expected_revision+1,
                 actualizado_en=datetime.now(timezone.utc).replace(tzinfo=None)))
             return {'points': points, 'available': available, 'revision': expected_revision+1}
-
-    def _engine(self):
-        if db.engine.dialect.name!='mysql':
-            bad('El guardado del agente requiere MySQL.',503)
-        return db.engine
 
     @staticmethod
     def _user(conn,user_id,lock=False):

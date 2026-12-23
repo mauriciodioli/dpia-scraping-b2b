@@ -11,6 +11,7 @@ from flask import Blueprint, current_app, jsonify, request
 
 from model.publicaciones.publicaciones import Publicacion
 from model.usuario import Usuario
+from utils.db_session import get_db_session
 from services import email_login
 
 bot421_auth = Blueprint('bot421_auth', __name__, url_prefix='/api/internal/bot421/auth')
@@ -139,12 +140,11 @@ def delegate(action):
         if not redis.set('dpia:bot421:nonce:' + nonce, '1', ex=125, nx=True):
             return jsonify(error='replay'), 409
         owner = body['usuario_id']
-        user = Usuario.query.with_entities(Usuario.id, Usuario.correo_electronico).filter_by(
-            id=owner, activo=True
-        ).first()
-        if not user or not Publicacion.query.with_entities(Publicacion.id).filter_by(
-            id=body['publicacion_id'], user_id=owner
-        ).first():
+        with get_db_session() as db_session:
+            user = db_session.query(Usuario.id, Usuario.correo_electronico).filter_by(id=owner, activo=True).first()
+            allowed = user and db_session.query(Publicacion.id).filter_by(
+                id=body['publicacion_id'], user_id=owner).first()
+        if not allowed:
             return jsonify(error='forbidden'), 403
         if action == 'generation_notifications':
             # Signed, owner-scoped metadata for the inbox after a new login.

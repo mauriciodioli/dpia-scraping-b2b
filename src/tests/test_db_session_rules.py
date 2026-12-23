@@ -2,7 +2,8 @@
 
 1) Prohibido llamar .commit() o .rollback() fuera de utils/db_session.py (gestor autorizado).
    Se verifica con AST en todo el repositorio: no hay excepciones.
-2) El gestor anidado, el rollback ante error y la liberación de conexiones.
+2) Prohibido usar db.session, db.engine o Modelo.query, o abrir conexiones propias, fuera del gestor.
+3) El gestor anidado, el rollback ante error y la liberación de conexiones.
 """
 import ast
 import pathlib
@@ -37,6 +38,33 @@ def test_no_hay_commit_ni_rollback_fuera_del_gestor_autorizado():
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr in FORBIDDEN):
                 violations.append(f'{path.relative_to(ROOT)}:{node.lineno} .{node.func.attr}()')
+    assert not violations, 'Usar get_db_session() en vez de:\n' + '\n'.join(violations)
+
+
+def test_no_hay_acceso_a_la_base_fuera_del_gestor_autorizado():
+    """El código de la aplicación usa la sesión que entrega get_db_session(); nunca db.session, db.engine ni Modelo.query."""
+    models, trees = set(), {}
+    for path in (ROOT / 'src').rglob('*.py'):
+        if 'tests' in path.parts or '__pycache__' in path.parts or path.resolve() == MANAGER.resolve():
+            continue
+        trees[path] = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+        models |= {n.name for n in ast.walk(trees[path]) if isinstance(n, ast.ClassDef)
+                   and any(isinstance(b, ast.Attribute) and b.attr == 'Model' for b in n.bases)}
+    violations = []
+    for path, tree in trees.items():
+        for node in ast.walk(tree):
+            what = None
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                if node.value.id == 'db' and node.attr in {'session', 'engine', 'engines', 'create_all', 'drop_all'}:
+                    what = 'db.' + node.attr
+                elif node.attr == 'query' and node.value.id in models:
+                    what = node.value.id + '.query'
+            elif isinstance(node, ast.Call):
+                name = getattr(node.func, 'id', getattr(node.func, 'attr', ''))
+                if name in {'create_engine', 'sessionmaker', 'scoped_session', 'raw_connection'}:
+                    what = name + '()'
+            if what:
+                violations.append(f'{path.relative_to(ROOT)}:{node.lineno} {what}')
     assert not violations, 'Usar get_db_session() en vez de:\n' + '\n'.join(violations)
 
 
