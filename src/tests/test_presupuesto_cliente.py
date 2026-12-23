@@ -172,6 +172,9 @@ def test_consulta_el_borrador_y_explica_los_errores(client, business, agents):  
     borrador = {'items': [], 'faltantes': [], 'preguntas': [], 'mensaje': 'Listo'}
     agents['respuesta'] = Respuesta(200, {'estado': 'listo', 'borrador': borrador})
     assert pedir(client, {'draft_id': UID}, ruta='asistente/estado').get_json() == {'success': True, 'estado': 'listo', 'borrador': borrador}
+    agents['respuesta'] = Respuesta(200, {'estado': 'fallido', 'motivo': 'respuesta_invalida'})
+    fallo = pedir(client, {'draft_id': UID}, ruta='asistente/estado').get_json()
+    assert fallo['estado'] == 'fallido' and 'catálogo' in fallo['mensaje']
     agents['respuesta'] = Respuesta(409, {'error': {'code': 'quote_draft_pending'}})
     respuesta = pedir(client, {'draft_id': UID}, ruta='asistente/estado')
     assert respuesta.status_code == 409 and 'en curso' in respuesta.get_json()['mensaje']

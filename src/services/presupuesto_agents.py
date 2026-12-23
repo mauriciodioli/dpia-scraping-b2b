@@ -33,6 +33,12 @@ class AsistenteError(Exception):
         self.status = status
 
 
+# Por qué Agents no pudo terminar el borrador.
+MOTIVOS = {
+    'planificacion': 'Agents no pudo planificar este pedido. Probá decirlo de otra forma o seguí a mano.',
+    'respuesta_invalida': 'La propuesta no coincidía con tu catálogo y se descartó. Probá decirlo de otra forma o seguí a mano.',
+    'sin_respuesta': 'La IA no respondió a tiempo. Probá de nuevo o seguí a mano.',
+}
 NO_DISPONIBLE = 'El asistente no respondió. Probá de nuevo o seguí a mano.'
 
 
@@ -101,4 +107,8 @@ def estado(owner, publicacion_id, draft_id):
     if respuesta.get('estado') not in ('en_curso', 'listo', 'fallido') or (
             respuesta['estado'] == 'listo' and not isinstance(borrador, dict)):
         raise AsistenteError(NO_DISPONIBLE)
-    return {'estado': respuesta['estado'], **({'borrador': borrador} if respuesta['estado'] == 'listo' else {})}
+    if respuesta['estado'] == 'listo':
+        return {'estado': 'listo', 'borrador': borrador}
+    if respuesta['estado'] == 'fallido':
+        return {'estado': 'fallido', 'mensaje': MOTIVOS.get(respuesta.get('motivo'), MOTIVOS['sin_respuesta'])}
+    return {'estado': 'en_curso'}
