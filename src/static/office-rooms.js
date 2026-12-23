@@ -1,6 +1,6 @@
 // Datos reales de cada sala en «Operación diaria». Solo dibuja lo que responden Business y Bot421:
 // un error se muestra como no disponible, nunca como cero, y las monedas no se suman.
-window.createOfficeRooms = function ({ el, negocio = () => null }) {
+window.createOfficeRooms = function ({ el }) {
   const FUENTE = { business: 'DPIA Business', bot421: 'tu micrositio' };
   const ESTADOS = { pendiente: 'Pendientes', terminado: 'Terminados', enviado: 'Enviados', entregado: 'Entregados',
     cancelado: 'Cancelados', sin_estado: 'Sin estado' };
@@ -85,8 +85,6 @@ window.createOfficeRooms = function ({ el, negocio = () => null }) {
     return [grilla, ...mas(c.hay_mas)];
   }
 
-  const presupuestos = window.createOfficeBudgets({ el, negocio, plata, porciento, fecha, tabla, lista, titulo, nota, vacio, escenarios });
-
   const VISTAS = {
     gerencia: {
       business: d => [
@@ -127,7 +125,19 @@ window.createOfficeRooms = function ({ el, negocio = () => null }) {
         }) : [vacio('Ningún producto tiene composición cargada.')]),
       ],
     },
-    presupuestos: { business: d => presupuestos(d) },
+    presupuestos: {
+      business: d => [
+        ...(d.items.length ? d.items.flatMap(p => [
+          titulo('Presupuesto comercial #' + p.operacion_id), ...escenarios(p),
+          ...(p.lineas.length ? [tabla([{ t: 'Producto' }, { t: 'Costo', num: 1 }, { t: 'Precio', num: 1 }, { t: 'Margen', num: 1 }],
+            p.lineas.map(l => [l.nombre || 'Producto ' + l.producto_id, plata(l.costo_unitario, p.moneda), plata(l.precio_unitario, p.moneda), porciento(l.margen_porcentual)]), 'Productos del presupuesto'),
+          nota('Valores del día en que se guardó. La rentabilidad vigente está en Gerencia.')] : []),
+          ...(p.supuestos.length ? [el('h4', null, 'Supuestos'), lista(p.supuestos)] : []),
+          ...(p.pendientes.length ? [el('h4', null, 'Pendientes'), lista(p.pendientes)] : [])]) : [vacio('Todavía no hay presupuestos comerciales guardados.')]),
+        ...mas(d.hay_mas),
+        titulo('Cotizaciones para clientes'), vacio('DPIA Business calcula cotizaciones, pero todavía no las guarda. Por eso no hay un historial para mostrar.'),
+      ],
+    },
     ventas: {
       business: d => [titulo('Catálogo'), d.catalogo.length ? tabla([{ t: 'Producto' }, { t: 'Precio', num: 1 }, { t: 'Estado' }],
         d.catalogo.map(p => [p.nombre, plata(p.precio, p.moneda) + (p.precio_promocional ? ' · promo ' + plata(p.precio_promocional, p.moneda) : ''), p.publicado ? 'Publicado' : p.estado]), 'Catálogo')

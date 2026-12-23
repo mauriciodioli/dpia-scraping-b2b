@@ -1297,7 +1297,7 @@
   const pc = { dialog: $('pcModal'), key: null, view: 'live', chat: [], queue: [], typing: false, timer: null, chatTimer: null };
 
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
-  const rooms = window.createOfficeRooms({ el, negocio: () => biz.selected });
+  const rooms = window.createOfficeRooms({ el });
   const pcRoom = () => state.office && state.office.rooms.find(r => r.key === pc.key);
   const roomKinds = room => ROLE_KINDS[room.role] || [];
 
@@ -1368,10 +1368,7 @@
     else if (pc.view === 'chat') view.replaceChildren(...pcChatView(room));
     else if (pc.view === 'results') view.replaceChildren(...pcResults(room));
     else if (pc.view === 'site') view.replaceChildren(...siteView());
-    else if (pc.view === 'data') {
-      // Mientras se escribe un presupuesto, una actualización no puede quitar el foco ni mover la página.
-      if (!view.querySelector('.budget:focus-within')) view.replaceChildren(...roomDataView(room));
-    }
+    else if (pc.view === 'data') view.replaceChildren(...roomDataView(room));
     else if (pc.view === 'board') view.replaceChildren(...dayBoard(room));
     else view.replaceChildren(...pcConfig(room));
     pcTick();
