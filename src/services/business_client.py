@@ -1,4 +1,4 @@
-"""Cliente interno de DPIA Business (solo lectura).
+"""Cliente interno de DPIA Business: lectura, y recordar un producto de reventa (`guardar_reventa`).
 
 Contrato: BUSINESS.md de dpia-business, sección «Contrato interno Business → B2B».
 Cada solicitud va firmada con HMAC-SHA256 y un nonce de un solo uso. La cadena
@@ -11,6 +11,7 @@ owner_id sale siempre de la sesión de DPIA B2B.
 
 import hashlib
 import hmac
+import json
 import secrets
 import time
 from urllib.parse import urlencode, urlsplit
@@ -56,10 +57,10 @@ class BusinessInvalid(BusinessError):
     mensaje = ''
 
 
-def firma(secret, path_and_query, stamp, nonce, body=b''):
+def firma(secret, path_and_query, stamp, nonce, body=b'', metodo='GET'):
     """Firma de la cadena canónica. Debe coincidir con services/internal_auth.py de Business."""
     digest = hashlib.sha256(body).hexdigest()
-    payload = '\n'.join(['v1', 'GET', path_and_query, stamp, nonce, digest]).encode('utf-8')
+    payload = '\n'.join(['v1', metodo, path_and_query, stamp, nonce, digest]).encode('utf-8')
     return hmac.new(secret, payload, hashlib.sha256).hexdigest()
 
 
@@ -82,13 +83,13 @@ def _secret():
     return raw
 
 
-def consultar(url, headers, codigo):
-    """GET entre servidores. Traduce toda falla a una clase de error, sin filtrar la respuesta ajena."""
+def consultar(url, headers, codigo, cuerpo=None):
+    """GET (o POST si hay cuerpo) entre servidores. Traduce toda falla a una clase de error, sin filtrar la respuesta ajena."""
     try:
         with requests.Session() as session:
             session.trust_env = False
-            response = session.get(url, headers=headers, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT),
-                                   allow_redirects=False)
+            opciones = dict(headers=headers, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT), allow_redirects=False)
+            response = session.get(url, **opciones) if cuerpo is None else session.post(url, data=cuerpo, **opciones)
     except requests.Timeout:
         raise BusinessUnavailable(codigo, 'tiempo_agotado') from None
     except requests.RequestException:
@@ -127,7 +128,7 @@ def validar_sobre(data, contrato, owner_id, publicacion_id, codigo):
     return data
 
 
-def _get(path, owner_id, params=()):
+def _get(path, owner_id, params=(), cuerpo=None):
     query = urlencode([('owner_id', str(owner_id))] + [(k, str(v)) for k, v in params if v not in (None, '')])
     path_and_query = f'{BASE_PATH}{path}?{query}'
     base = url_base(current_app.config.get('BUSINESS_INTERNAL_URL'), 'business_integration_unavailable')
@@ -137,9 +138,10 @@ def _get(path, owner_id, params=()):
     headers = {
         'X-DPIA-Timestamp': stamp,
         'X-DPIA-Nonce': nonce,
-        'X-DPIA-Signature': firma(secret, path_and_query, stamp, nonce),
+        'X-DPIA-Signature': firma(secret, path_and_query, stamp, nonce, cuerpo or b'', 'GET' if cuerpo is None else 'POST'),
+        **({'Content-Type': 'application/json'} if cuerpo is not None else {}),
     }
-    return consultar(base + path_and_query, headers, 'business_unavailable')
+    return consultar(base + path_and_query, headers, 'business_unavailable', cuerpo)
 
 
 def listar_negocios(owner_id):
@@ -159,10 +161,16 @@ def operaciones(owner_id, publicacion_id, **filtros):
 
 
 def cotizacion(owner_id, publicacion_id, items):
-    """Calcula un pedido en Business, sin guardarlo. `items`: [(producto_id, cantidad, precio o None)]."""
+    """Calcula un pedido en Business, sin guardarlo. `items`: [(producto_id o 'r<recurso_id>', cantidad, precio o None)]."""
     params = [('item', f'{producto}:{cantidad}' + (f':{precio}' if precio is not None else ''))
               for producto, cantidad, precio in items]
     return validar_sobre(_get(f'/negocios/{publicacion_id}/cotizacion', owner_id, params),
+                         CONTRATO, owner_id, publicacion_id, 'business_unavailable')
+
+
+def guardar_reventa(owner_id, publicacion_id, producto):
+    """Recuerda en Business un producto que no está en el catálogo. No lo publica."""
+    return validar_sobre(_get(f'/negocios/{publicacion_id}/reventa', owner_id, cuerpo=json.dumps(producto).encode()),
                          CONTRATO, owner_id, publicacion_id, 'business_unavailable')
 
 
