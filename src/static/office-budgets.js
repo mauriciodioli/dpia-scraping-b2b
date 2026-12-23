@@ -72,7 +72,7 @@ window.createOfficeBudgets = function ({ el, negocio, plata, porciento, fecha, t
       if (!texto) { avisarAsistente('Escribí qué necesita tu cliente.'); encargo.focus(); return; }
       const pedido = e.pedido = {}, limite = Date.now() + ESPERA;
       const vigente = () => e.pedido === pedido;
-      ayuda.replaceChildren(); avisarAsistente('Agents está armando el borrador. Puede tardar cerca de un minuto.'); dibujarAsistente();
+      ayuda.replaceChildren(); avisarAsistente('Agents está armando el borrador. Puede tardar uno o dos minutos.'); dibujarAsistente();
       let error = '', cuerpo = null;
       try {
         const alta = await enviar('/asistente', { pedido: texto, request_id: identificador(), borrador: validos()
@@ -86,7 +86,7 @@ window.createOfficeBudgets = function ({ el, negocio, plata, porciento, fecha, t
             const respuesta = await enviar('/asistente/estado', { draft_id });
             const datos = respuesta.ok ? await respuesta.json() : null;
             if (datos && datos.estado === 'listo') cuerpo = datos.borrador;
-            else if (datos && datos.estado === 'fallido') error = 'No se pudo armar el borrador. Probá decirlo de otra forma o seguí a mano.';
+            else if (datos && datos.estado === 'fallido') error = datos.mensaje;
             else if (respuesta.status === 401 || respuesta.status === 404) error = await motivo(respuesta);
             else if (Date.now() > limite) error = 'Está tardando más de lo normal. Probá de nuevo más tarde o seguí a mano.';
           }
