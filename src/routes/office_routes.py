@@ -5,12 +5,14 @@ import json
 import re
 import time
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from flask import Blueprint, current_app, jsonify, render_template, request, session
 from sqlalchemy.exc import SQLAlchemyError
 
-from services import business_client, operacion_diaria
+from services import business_client, operacion_diaria, presupuesto_agents
 from services.business_client import BusinessError, BusinessForbidden, BusinessInvalid, BusinessNotFound
+from services.presupuesto_agents import AsistenteError
 from services.office import OfficeError, OfficeStore, catalog, validate_layout
 from utils.db_session import get_db_session
 
@@ -438,11 +440,13 @@ def _pedido(body):
     items = []
     for fila in filas:
         fila = fila if isinstance(fila, dict) else {}
-        producto, cantidad, precio = fila.get('producto_id'), fila.get('cantidad'), fila.get('precio_unitario') or None
+        reventa = 'recurso_id' in fila  # Producto que no está en el catálogo.
+        producto = fila.get('recurso_id' if reventa else 'producto_id')
+        cantidad, precio = fila.get('cantidad'), fila.get('precio_unitario') or None
         if (type(producto) is not int or producto <= 0 or not isinstance(cantidad, str) or not CANTIDAD.fullmatch(cantidad)
                 or (precio is not None and (not isinstance(precio, str) or not PRECIO.fullmatch(precio)))):
             raise OfficeError('Revisá las cantidades y los precios.', 400)
-        items.append((producto, cantidad, precio))
+        items.append((f'r{producto}' if reventa else producto, cantidad, precio))
     return items
 
 
@@ -459,19 +463,85 @@ def _cotizar(publicacion_id):
     return negocio, business_client.cotizacion(owner, publicacion_id, items)['datos'], body
 
 
-def _respuesta_cotizacion(publicacion_id, armar):
+def _presupuestar(accion):
+    """Sesión, origen y traducción de errores comunes a todo lo que hace la sala Presupuestos."""
     if _user_id() is None:
         return jsonify(success=False, error='session_required'), 401
     if not _same_origin_action('quote'):
         return jsonify(success=False, error='forbidden'), 403
     try:
-        return armar(*_cotizar(publicacion_id))
+        return accion()
+    except AsistenteError as exc:
+        return jsonify(success=False, error='assistant_unavailable', mensaje=str(exc)), exc.status
     except OfficeError as exc:
         return jsonify(success=False, error='invalid_request', mensaje=str(exc)), exc.status
     except BusinessInvalid as exc:
         return jsonify(success=False, error='invalid_request', mensaje=exc.mensaje or 'Revisá el pedido.'), 400
     except BusinessError as exc:
         return _business_error(exc)
+
+
+def _respuesta_cotizacion(publicacion_id, armar):
+    return _presupuestar(lambda: armar(*_cotizar(publicacion_id)))
+
+
+def _cuerpo(publicacion_id, campos):
+    """(propietario, cuerpo) de un negocio propio, con exactamente esos campos."""
+    body = request.get_json(silent=True) if (request.content_length or 0) <= 20000 else None
+    if not isinstance(body, dict) or set(body) != set(campos):
+        raise OfficeError('Pedido inválido.', 400)
+    if publicacion_id <= 0:
+        raise BusinessNotFound('negocio_no_encontrado')
+    owner = _user_id()
+    _negocio_autorizado(owner, publicacion_id)
+    return owner, body
+
+
+@office_bp.post('/api/oficina/negocios/<int:publicacion_id>/reventa')
+def office_resale_product(publicacion_id):
+    """Algo que el negocio vende sin tenerlo en el catálogo. Business valida y lo recuerda."""
+    def guardar():
+        owner, body = _cuerpo(publicacion_id, ('nombre', 'costo', 'precio', 'moneda'))
+        return jsonify(success=True, producto=business_client.guardar_reventa(owner, publicacion_id, body)['datos'])
+    return _presupuestar(guardar)
+
+
+REF = re.compile(r'[pr][1-9][0-9]{0,9}')
+
+
+@office_bp.post('/api/oficina/negocios/<int:publicacion_id>/asistente')
+def office_quote_assistant(publicacion_id):
+    """Encarga a Agents el borrador. Responde enseguida; el resultado se consulta en /asistente/estado."""
+    def encargar():
+        owner, body = _cuerpo(publicacion_id, ('pedido', 'borrador', 'request_id'))
+        pedido, borrador = body['pedido'], body['borrador']
+        if not isinstance(pedido, str) or not pedido.strip() or len(pedido) > 2000:
+            raise OfficeError('Contá qué necesita tu cliente, en hasta 2000 caracteres.', 400)
+        if (not _es_uuid(body['request_id']) or not isinstance(borrador, list) or len(borrador) > MAX_ITEMS or any(
+                not isinstance(f, dict) or set(f) != {'ref', 'cantidad'} or not isinstance(f['ref'], str) or not REF.fullmatch(f['ref'])
+                or not isinstance(f['cantidad'], str) or not CANTIDAD.fullmatch(f['cantidad']) for f in borrador)):
+            raise OfficeError('Revisá las cantidades.', 400)
+        datos = business_client.area(owner, publicacion_id, 'presupuestos')['datos']
+        return jsonify(success=True, draft_id=presupuesto_agents.pedir(
+            owner, publicacion_id, body['request_id'], pedido.strip(), borrador, datos)), 202
+    return _presupuestar(encargar)
+
+
+@office_bp.post('/api/oficina/negocios/<int:publicacion_id>/asistente/estado')
+def office_quote_assistant_status(publicacion_id):
+    def consultar():
+        owner, body = _cuerpo(publicacion_id, ('draft_id',))
+        if not _es_uuid(body['draft_id']):
+            raise OfficeError('Pedido inválido.', 400)
+        return jsonify(success=True, **presupuesto_agents.estado(owner, publicacion_id, body['draft_id']))
+    return _presupuestar(consultar)
+
+
+def _es_uuid(valor):
+    try:
+        return isinstance(valor, str) and str(UUID(valor)) == valor
+    except ValueError:
+        return False
 
 
 @office_bp.post('/api/oficina/negocios/<int:publicacion_id>/cotizacion')
