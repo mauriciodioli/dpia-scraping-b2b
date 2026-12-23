@@ -6,7 +6,7 @@ from uuid import UUID
 
 from flask import current_app, jsonify, request
 
-from model.usuario import Usuario
+from services.active_user import active_user
 
 PNG = b'\x89PNG\r\n\x1a\n'
 BUCKET = 'bucket_202404'
@@ -28,7 +28,7 @@ def ingest(raw):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
         return jsonify(error='invalid_business_image'), 400
-    if not Usuario.query.with_entities(Usuario.id).filter_by(id=owner, activo=True).first():
+    if not active_user(owner):
         return jsonify(error='business_owner_unavailable'), 403
     if str(current_app.config.get('DPIA_BUSINESS_MEDIA_ENABLED', '')).lower() != 'true':
         return jsonify(error='business_media_disabled'), 503

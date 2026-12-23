@@ -8,11 +8,12 @@ from model.codigoPostal import CodigoPostal, GeoPais
 from model.publicaciones.publicaciones import Publicacion
 from model.publicaciones.publicacionCodigoPostal import PublicacionCodigoPostal
 from services.locations import postal_ids_for_city
-from utils.db import db
+from utils.db_session import get_db_session
 
 
-def listing_query(category_id=None, category_ids=None):
-    query = db.session.query(
+def listing_query(session, category_id=None, category_ids=None):
+    """Consulta sobre la sesión del gestor que recibe: hay que ejecutarla dentro del mismo bloque."""
+    query = session.query(
         Publicacion.id, Publicacion.titulo, Publicacion.descripcion,
         Publicacion.imagen, Publicacion.precio, Publicacion.moneda,
     ).filter(func.lower(func.trim(Publicacion.estado)) == 'activo')
@@ -21,7 +22,7 @@ def listing_query(category_id=None, category_ids=None):
     ids = category_ids if category_id is None else [category_id]
     if category_id is not None and category_ids is not None and category_id not in category_ids:
         ids = []
-    return query.filter(db.session.query(CategoriaPublicacion.id).filter(
+    return query.filter(select(CategoriaPublicacion.id).where(
         CategoriaPublicacion.publicacion_id == Publicacion.id,
         CategoriaPublicacion.categoria_id.in_(ids),
     ).exists())
@@ -29,7 +30,7 @@ def listing_query(category_id=None, category_ids=None):
 
 def _postal_scope(country, city, scope):
     def associated(ids):
-        return db.session.query(PublicacionCodigoPostal.id).filter(
+        return select(PublicacionCodigoPostal.id).where(
             PublicacionCodigoPostal.publicacion_id == Publicacion.id,
             PublicacionCodigoPostal.codigoPostal_id.in_(ids),
         ).exists()
@@ -46,8 +47,13 @@ def _postal_scope(country, city, scope):
     return and_(associated(postals.where(name != country_key)), ~domestic)
 
 
-def publications_for_city(country, city, offset=0, category_id=None, terms=None, category_ids=None, rotate=False, promoted_only=False, viewer_id=None, scope='local'):
-    query = listing_query(category_id, category_ids).filter(_postal_scope(country, city, scope))
+def publications_for_city(*args, **kwargs):
+    with get_db_session() as session:
+        return _publications_for_city(session, *args, **kwargs)
+
+
+def _publications_for_city(session, country, city, offset=0, category_id=None, terms=None, category_ids=None, rotate=False, promoted_only=False, viewer_id=None, scope='local'):
+    query = listing_query(session, category_id, category_ids).filter(_postal_scope(country, city, scope))
     if promoted_only:
         from services.publication_promotions import active_publication_ids
         query = query.filter(Publicacion.id.in_(active_publication_ids(viewer_id)))

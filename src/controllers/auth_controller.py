@@ -20,9 +20,11 @@ def login_local():
     if request.headers.get('Origin') != request.host_url.rstrip('/'):
         return jsonify(error='Origen inválido'), 403
     from model.usuario import Usuario
-    user = Usuario.query.filter_by(
-        correo_electronico=current_app.config['LOCAL_DEV_LOGIN_EMAIL']).one_or_none()
-    if user is None or not user.activo:
+    from utils.db_session import get_db_session
+    with get_db_session() as db_session:
+        user = db_session.query(Usuario.id, Usuario.correo_electronico).filter_by(
+            correo_electronico=current_app.config['LOCAL_DEV_LOGIN_EMAIL'], activo=True).one_or_none()
+    if user is None:
         return jsonify(error='Configurá un usuario local existente y activo.'), 403
     session.clear()
     session['email'] = user.correo_electronico

@@ -5,6 +5,7 @@ from weakref import WeakSet
 from sqlalchemy import JSON, BigInteger, DateTime, Integer, String
 
 from utils.db import db
+from utils.db_session import get_db_session
 
 
 def _now():
@@ -58,14 +59,17 @@ class SalesHours(db.Model):
 _READY = WeakSet()  # Por motor vivo: un id() se reutiliza cuando el motor anterior ya no existe.
 
 
-def ensure_tables(engine=None):
-    """Crea las tablas de la oficina si no existen (no toca otras tablas). Se verifica una vez por motor."""
-    bind = engine or db.engine
-    marker = getattr(bind, 'engine', bind)
-    if marker in _READY:
-        return
-    OfficeLayout.__table__.create(bind=bind, checkfirst=True)
-    OfficeEvent.__table__.create(bind=bind, checkfirst=True)
-    SalesBox.__table__.create(bind=bind, checkfirst=True)
-    SalesHours.__table__.create(bind=bind, checkfirst=True)
+def ensure_tables():
+    """Crea las tablas de la oficina si no existen (no toca otras tablas). Se verifica una vez por motor.
+
+    Usa su propia transacción del gestor: hay que llamarla antes de abrir otra, porque MySQL confirma al crear tablas.
+    """
+    with get_db_session() as session:
+        bind = session.get_bind()
+        marker = getattr(bind, 'engine', bind)
+        if marker in _READY:
+            return
+        conn = session.connection()
+        for model in (OfficeLayout, OfficeEvent, SalesBox, SalesHours):
+            model.__table__.create(bind=conn, checkfirst=True)
     _READY.add(marker)

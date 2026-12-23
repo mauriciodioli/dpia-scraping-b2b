@@ -11,7 +11,6 @@ from typing import NamedTuple
 from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from model.usuario import Usuario
-from utils.db import db
 from utils.db_session import get_db_session
 from utils.db_diagnostics import db_failure_details
 
@@ -49,12 +48,12 @@ def verify_google_credential(credential, client_id):
     return info
 
 
-def _google_user(info):
+def _google_user(session, info):
     """Find by Google's stable subject; link email only when Google owns it."""
     email, subject = info['email'].strip().lower(), info['sub']
-    user = Usuario.query.filter_by(google_id=subject).one_or_none()
+    user = session.query(Usuario).filter_by(google_id=subject).one_or_none()
     if user is None:
-        user = Usuario.query.filter_by(correo_electronico=email).one_or_none()
+        user = session.query(Usuario).filter_by(correo_electronico=email).one_or_none()
         if user is not None:
             # Legacy email registrations stored the literal text '(NULL)'.
             # It is not a Google binding; never replace a genuine different ID.
@@ -66,7 +65,7 @@ def _google_user(info):
                 raise AuthError("Esta cuenta requiere verificar el acceso antes de vincular Google.", 409)
         else:
             user = Usuario(correo_electronico=email, auth_provider='google', google_id=subject)
-            db.session.add(user)
+            session.add(user)
     if not user.activo:
         raise AuthError("La cuenta está deshabilitada.", 403)
     user.google_id = subject
@@ -94,7 +93,7 @@ def persist_google_user(info):
     for attempt in range(2):
         try:
             with get_db_session() as session:
-                user = _google_user(info)
+                user = _google_user(session, info)
                 session.flush()
                 snapshot = GoogleUser(id=user.id, correo_electronico=user.correo_electronico,
                                       auth_provider=user.auth_provider, google_id=user.google_id)

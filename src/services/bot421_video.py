@@ -63,9 +63,9 @@ def dispatch(action, owner, publication_id, body, *, business=False):
         except PreparationError as error:
             return {'error': 'invalid_amount'}, error.status
     if action in ('billing', 'billing_credit'):
-        from services.scraping_quota import Usuario, db
-        user = db.session.get(Usuario, owner)
-        can_credit = bool(user and user.activo and str(user.roll or '').strip().casefold() in {'administrador','admin'})
+        from services.active_user import active_user
+        user = active_user(owner)
+        can_credit = bool(user and str(user.roll or '').strip().casefold() in {'administrador','admin'})
         if action == 'billing_credit':
             if not can_credit:
                 return {'error':'forbidden'}, 403

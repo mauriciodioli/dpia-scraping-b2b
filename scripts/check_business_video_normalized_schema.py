@@ -49,8 +49,7 @@ def test_operation36_reads_normalized_language_without_legacy_columns():
             def __getitem__(self, key):
                 return {'id': 42, 'configuracion': {}}[key]
 
-        with patch.object(store, '_engine', return_value=engine), \
-             patch.object(store, '_user') as user, \
+        with patch.object(store, '_user') as user, \
              patch.object(store, '_existing', return_value=ExistingAgent()), \
              patch('services.agent_configuration.datetime') as now:
             import sqlalchemy
@@ -76,10 +75,9 @@ def test_operation36_reads_normalized_language_without_legacy_columns():
 def test_wrong_owner_is_rejected_before_task_access():
     app = _sqlite_app()
     with app.app_context():
-        engine = _database()
+        _database()
         store = AgentConfigurationStore()
-        with patch.object(store, '_engine', return_value=engine), \
-             patch.object(store, '_user'), patch.object(store, '_existing') as existing:
+        with patch.object(store, '_user'), patch.object(store, '_existing') as existing:
             try:
                 store.prepare_publication_video(33, 1521)
             except PreparationError as error:

@@ -19,9 +19,10 @@ def internal_results(source,prepared):
         # Same existing postal scope, with keyword filtering before pagination.
         rows,_=publications_for_city(ctx['pais'],ctx['ciudad'],category_id=cat,terms=terms)
         return rows
-    query = listing_query(cat)
-    if terms:query=query.filter(or_(*(or_(Publicacion.titulo.ilike('%'+t+'%'),Publicacion.descripcion.ilike('%'+t+'%')) for t in terms)))
-    rows=query.order_by(Publicacion.fecha_creacion.desc(),Publicacion.id.desc()).limit(24).all()
+    with get_db_session() as session:
+        query = listing_query(session,cat)
+        if terms:query=query.filter(or_(*(or_(Publicacion.titulo.ilike('%'+t+'%'),Publicacion.descripcion.ilike('%'+t+'%')) for t in terms)))
+        rows=query.order_by(Publicacion.fecha_creacion.desc(),Publicacion.id.desc()).limit(24).all()
     return [dict(id=row.id,titulo=row.titulo,descripcion=row.descripcion,imagen=row.imagen,precio=row.precio,moneda=row.moneda) for row in rows]
 
 
