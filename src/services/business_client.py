@@ -51,7 +51,9 @@ class BusinessForbidden(BusinessError):
 
 
 class BusinessInvalid(BusinessError):
-    """Business rechazó los parámetros (400)."""
+    """Business rechazó los parámetros (400). `mensaje` es la explicación para el comerciante, si la hay."""
+
+    mensaje = ''
 
 
 def firma(secret, path_and_query, stamp, nonce, body=b''):
@@ -105,7 +107,13 @@ def consultar(url, headers, codigo):
     if response.status_code == 403:
         raise BusinessForbidden('forbidden')
     if response.status_code == 400:
-        raise BusinessInvalid('invalid_request')
+        exc = BusinessInvalid('invalid_request')
+        try:
+            mensaje = response.json().get('mensaje')
+            exc.mensaje = mensaje[:200] if isinstance(mensaje, str) else ''
+        except (ValueError, AttributeError):
+            pass
+        raise exc
     # 401: la firma no coincide (secretos distintos o reloj desfasado). 503: el otro servicio no está listo.
     raise BusinessUnavailable(codigo, f'http_{response.status_code}')
 
@@ -148,6 +156,14 @@ def alertas(owner_id, publicacion_id, **filtros):
 
 def operaciones(owner_id, publicacion_id, **filtros):
     return _get(f'/negocios/{publicacion_id}/operaciones', owner_id, filtros.items())
+
+
+def cotizacion(owner_id, publicacion_id, items):
+    """Calcula un pedido en Business, sin guardarlo. `items`: [(producto_id, cantidad, precio o None)]."""
+    params = [('item', f'{producto}:{cantidad}' + (f':{precio}' if precio is not None else ''))
+              for producto, cantidad, precio in items]
+    return validar_sobre(_get(f'/negocios/{publicacion_id}/cotizacion', owner_id, params),
+                         CONTRATO, owner_id, publicacion_id, 'business_unavailable')
 
 
 def area(owner_id, publicacion_id, nombre):
