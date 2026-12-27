@@ -98,8 +98,9 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 .business-step-title,.business-step-detail{min-width:0}
 .business-step-detail{grid-column:1/-1}
 .business-step-detail:empty{display:none}
-.business-step-controls{display:flex;align-items:center;justify-content:flex-end;gap:6px;max-width:50vw}
+.business-step-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;max-width:50vw}
 .business-prototype .business-step-controls button{width:auto;margin:0;padding:4px 8px;white-space:nowrap}
+.business-prototype .business-step-controls small{white-space:nowrap;flex-shrink:0}
 .business-prototype small[data-state="scheduled"]{color:#c4b5fd}
 .business-prototype small[data-state="queued"]{color:#93c5fd}
 .business-prototype small[data-state="running"],.business-prototype small[data-state="requesting"]{color:#67e8f9}
