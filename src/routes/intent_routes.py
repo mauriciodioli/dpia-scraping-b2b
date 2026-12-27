@@ -111,6 +111,7 @@ def business_progress():
     resume = False
     operation_id = None
     publication_context = None
+    authorization = None
     if request.method == 'GET' and 'schedule_id' in request.args:
         schedule_id = request.args['schedule_id']
         try:
@@ -125,7 +126,7 @@ def business_progress():
         except ValueError:
             same_origin = False
         action = request.headers.get('X-DPIA-Action')
-        if (action not in ('start-business', 'continue-business', 'continue-operation')
+        if (action not in ('start-business', 'continue-business', 'continue-operation', 'authorize-operation')
                 or request.headers.get('Sec-Fetch-Site') == 'cross-site'
                 or not same_origin):
             return jsonify(error='invalid_origin'), 403
@@ -133,7 +134,22 @@ def business_progress():
             return jsonify(error='invalid_payload'), 400
         payload = request.get_json(silent=True)
         resume = action in ('continue-business', 'continue-operation')
-        if resume:
+        if action == 'authorize-operation':
+            # Owner authorizes one recurring operation: exact fields only, the timetable is built by Agents.
+            fields = {'schedule_id', 'operation_id', 'authorization_id', 'expected_revision'}
+            if not isinstance(payload, dict) or set(payload) != fields:
+                return jsonify(error='invalid_payload'), 400
+            if payload['operation_id'] != 30 or type(payload['expected_revision']) is not int or payload['expected_revision'] < 1:
+                return jsonify(error='invalid_operation'), 400
+            try:
+                for key in ('schedule_id', 'authorization_id'):
+                    if str(UUID(payload[key])) != payload[key]:
+                        raise ValueError()
+            except (TypeError, ValueError, AttributeError):
+                return jsonify(error='invalid_payload'), 400
+            authorization = {key: payload[key] for key in fields}
+            schedule_id = payload['schedule_id']
+        elif resume:
             fields = {'schedule_id', 'operation_id'} if action == 'continue-operation' else {'schedule_id'}
             if isinstance(payload, dict) and action == 'continue-operation' and 'publication_context' in payload:
                 if payload.get('operation_id') != 10 or not isinstance(payload['publication_context'], dict):
@@ -169,7 +185,11 @@ def business_progress():
             else:
                 publication_context = None
         video_request = resume and operation_id == 36
-        if video_request:
+        if authorization is not None:
+            business = relay_business(owner, schedule_id=schedule_id, authorization=authorization)
+            if not business:
+                return jsonify(error='schedule_not_found'), 404
+        elif video_request:
             business = relay_business(owner, schedule_id=schedule_id)
             if not business:
                 return jsonify(error='schedule_not_found'), 404

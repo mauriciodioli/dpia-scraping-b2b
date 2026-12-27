@@ -431,7 +431,7 @@
        || (evidence?.task_id&&task.id===evidence.task_id));
      const site=operation===10 ? evidence?.publication?.url : null;
      const signature=JSON.stringify([displayStatus,mayContinue,mayRetry,showContinue,waitingFor,reason,diagnostic,legacyContinuation,site,evidence?.needs_confirmation,
-       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,ownTasks,evidence?.request_preview,evidence?.catalog,evidence?.catalog_persisted,catalog,
+       evidence?.text,evidence?.task_id,evidence?.result_id,monitor,assessment,evidence?.authorization,ownTasks,evidence?.request_preview,evidence?.catalog,evidence?.catalog_persisted,catalog,
        operation===12?[evidence?.payments,evidence?.needs_payment_setup,evidence?.configure_url]:null]);
      if(operation===12&&evidence?.needs_payment_setup===true&&!paymentNotices.has(scheduleId)){
       paymentNotices.add(scheduleId);queueMicrotask(()=>paymentsNotice(evidence));
@@ -448,7 +448,10 @@
      }
      const badge=node('small',labels[displayStatus],controls);badge.dataset.state=displayStatus;
      badge.setAttribute('role','status');
-     if(showContinue&&!submitting){
+     const needsAuthorization=operation===30&&evidence?.authorization?.state==='REQUIRED'&&evidence?.continuation_supported===true;
+     if(needsAuthorization&&!submitting){
+      action('Autorizar',()=>authorizeMonitor(operation,evidence),controls).disabled=!scheduleId;
+     }else if(showContinue&&!submitting){
       const needsConfirmation=operation===10&&evidence?.needs_confirmation;
       const next=action(evidence?.can_regenerate===true&&mayContinue?'Generar de nuevo'
        :(operation===36 ? mayRetry : status==='error'&&!needsConfirmation)?'Reintentar':'Continuar',
@@ -754,6 +757,64 @@
     options(country,countries.map(item=>[item.pais,item.pais]),match?.pais);
     await loadCountry(id,true);
    });
+  }
+  const authorizeTitles={30:'Programar benchmarking periódico'};
+  function newUuid(){
+   const bytes=crypto.getRandomValues(new Uint8Array(16));
+   bytes[6]=(bytes[6]&0x0f)|0x40;bytes[8]=(bytes[8]&0x3f)|0x80;
+   const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+   return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
+  }
+  function authorizeMonitor(operation, evidence){
+   const revision=evidence?.authorization?.revision;
+   if(!current()||!scheduleId||submissions.has(operation))return;
+   if(!Number.isSafeInteger(revision)||revision<1){operationErrors.set(operation,'business_integration_unavailable');progress(lastPlan);return;}
+   // One id per dialog: a retry of the same click reuses it, so Agents answers the same grant.
+   const authorizationId=newUuid();
+   const wizard=document.createElement('dialog');
+   wizard.className='business-authorize-dialog';
+   const heading=document.createElement('h3');
+   heading.textContent='Autorizar: '+(authorizeTitles[operation]||'operación del negocio');
+   const body=document.createElement('p');
+   const problem=document.createElement('p');problem.setAttribute('role','alert');
+   const footer=document.createElement('div');footer.className='business-authorize-actions';
+   const button=(label,fn,kind)=>{const b=document.createElement('button');b.type='button';b.textContent=label;
+    if(kind)b.className=kind;b.addEventListener('click',fn);footer.append(b);return b;};
+   const close=()=>{wizard.close();wizard.remove();};
+   const showStepOne=()=>{
+    body.textContent='Se repite todos los días a las 09:00, según la zona horaria del agente. Respeta el presupuesto de puntos del agente y se detiene si no alcanza.';
+    footer.replaceChildren();
+    button('Cancelar',close);
+    button('Siguiente',showStepTwo,'primary');
+   };
+   const showStepTwo=()=>{
+    body.textContent='Al autorizar, el dueño permite esta programación para este negocio. Sigue activa hasta que la pauses o la revoques. Si cambian las condiciones, hay que volver a autorizarla.';
+    footer.replaceChildren();
+    button('Volver',showStepOne);
+    button('Cancelar',close);
+    const confirm=button('Autorizar',()=>submit(confirm),'primary');
+   };
+   const submit=async(confirm)=>{
+    confirm.disabled=true;problem.textContent='';
+    try{
+     const response=await fetch('/api/consultas/negocio/progreso',{method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'Content-Type':'application/json','X-DPIA-Action':'authorize-operation'},
+      body:JSON.stringify({schedule_id:scheduleId,operation_id:operation,authorization_id:authorizationId,expected_revision:revision})});
+     const data=await response.json();
+     if(!response.ok)throw Error(data.error||'business_integration_unavailable');
+     close();
+     if(current()&&data.business){lastPlan=data.business;progress(lastPlan);}
+     await continueOperation(operation);
+    }catch(error){
+     problem.textContent=businessErrors[error.message]||'No se pudo registrar la autorización. Revisá el estado e intentá de nuevo.';
+     confirm.disabled=false;
+    }
+   };
+   wizard.append(heading,body,problem,footer);
+   document.body.append(wizard);
+   wizard.addEventListener('close',()=>wizard.remove());
+   showStepOne();
+   wizard.showModal();
   }
   async function continueOperation(operation, publicationContext){
    if(!current()||submissions.has(operation)||!scheduleId)return;

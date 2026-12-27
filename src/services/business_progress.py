@@ -11,14 +11,16 @@ from services.agent_activation import PATH
 from services.query_preparation import PreparationError
 
 
-def relay_business(owner, objective=None, schedule_id=None, *, resume=False, operation_id=None, publication_context=None):
+def relay_business(owner, objective=None, schedule_id=None, *, resume=False, operation_id=None, publication_context=None,
+                   authorization=None):
     base = current_app.config.get('AGENTS_INTERNAL_URL', '').rstrip('/')
     secret = current_app.config.get('PWA_ACTIVATION_SECRET', '')
     location = urlsplit(base)
     if (not secret or location.scheme not in ('http', 'https') or not location.hostname
             or location.username or location.password or location.path or location.query or location.fragment):
         raise PreparationError('business_integration_unavailable', 503)
-    operation = 'continue_business' if resume else 'start_business' if objective is not None else 'business_progress'
+    operation = ('authorize_business_operation' if authorization is not None else
+                 'continue_business' if resume else 'start_business' if objective is not None else 'business_progress')
     payload = {'operation': operation, 'owner_id': owner}
     if objective is not None:
         payload['objective'] = objective
@@ -28,6 +30,8 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
         payload['operation_id'] = operation_id
     if publication_context is not None:
         payload['publication_context'] = publication_context
+    if authorization is not None:
+        payload.update(authorization)
     raw = json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     stamp = str(int(time.time()))
     signature = hmac.new(secret.encode(), stamp.encode() + b'\n' + PATH.encode() + b'\n' + raw,
@@ -48,7 +52,8 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
                 raise PreparationError('business_operation_continuation_unavailable', 409)
             if code in ('business_agent_required', 'business_budget_insufficient', 'agent_paused',
                         'business_dependencies_pending', 'business_codex_unavailable',
-                        'business_publication_context_missing', 'business_operation_not_ready', 'business_operation_already_active', 'schedule_not_found'):
+                        'business_publication_context_missing', 'business_operation_not_ready', 'business_operation_already_active', 'schedule_not_found',
+                        'revision_conflict', 'idempotency_conflict'):
                 raise PreparationError(code, response.status_code)
         if response.status_code != 200 or not isinstance(data, dict) or data.get('owner_id') != owner:
             raise ValueError()

@@ -170,3 +170,7 @@ html[data-theme="light"] #queryConversation .intent-preview-state,body[data-them
 .business-payments-dialog h2{font-weight:700}
 .business-payments-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
 .business-payments-actions a.primary{background:#ffd449;color:#171717;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:700}
+
+.business-authorize-dialog{max-width:min(92vw,28rem);border-radius:12px;padding:20px}
+.business-authorize-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
+.business-authorize-actions button{width:auto;padding:6px 12px;white-space:nowrap}
