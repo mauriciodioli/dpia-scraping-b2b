@@ -18,7 +18,7 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
     location = urlsplit(base)
     if (not secret or location.scheme not in ('http', 'https') or not location.hostname
             or location.username or location.password or location.path or location.query or location.fragment):
-        raise PreparationError('business_integration_unavailable', 503)
+        raise PreparationError('business_integration_not_configured', 503)
     operation = ('authorize_business_operation' if authorization is not None else
                  'continue_business' if resume else 'start_business' if objective is not None else 'business_progress')
     payload = {'operation': operation, 'owner_id': owner}
@@ -40,7 +40,10 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
         response = requests.post(base + PATH, data=raw, headers={'Content-Type': 'application/json',
             'X-DPIA-Timestamp': stamp, 'X-DPIA-Signature': signature},
             timeout=(3.05, 12), allow_redirects=False)
-        data = response.json()
+        try:
+            data = response.json()
+        except ValueError:
+            data = None
         if response.status_code in (400, 404, 409) and isinstance(data, dict):
             error = data.get('error')
             code = error.get('code') if isinstance(error, dict) else error
@@ -55,11 +58,21 @@ def relay_business(owner, objective=None, schedule_id=None, *, resume=False, ope
                         'business_publication_context_missing', 'business_operation_not_ready', 'business_operation_already_active', 'schedule_not_found',
                         'revision_conflict', 'idempotency_conflict'):
                 raise PreparationError(code, response.status_code)
+        if response.status_code != 200 and isinstance(data, dict):
+            # Show the real code Agents returned instead of a generic message.
+            error = data.get('error')
+            code = error.get('code') if isinstance(error, dict) else error
+            if isinstance(code, str) and code:
+                raise PreparationError(code, response.status_code)
         if response.status_code != 200 or not isinstance(data, dict) or data.get('owner_id') != owner:
-            raise ValueError()
+            raise PreparationError('business_agents_bad_response', response.status_code)
         business = data['business']
         if business is not None and not isinstance(business, dict):
             raise ValueError()
         return business
-    except (requests.RequestException, ValueError, KeyError) as error:
-        raise PreparationError('business_integration_unavailable', 503) from error
+    except PreparationError:
+        raise
+    except requests.RequestException as error:
+        raise PreparationError('business_agents_unreachable', 503) from error
+    except (ValueError, KeyError) as error:
+        raise PreparationError('business_agents_bad_response', 502) from error
